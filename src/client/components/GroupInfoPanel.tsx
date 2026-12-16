@@ -10,6 +10,9 @@ interface GroupInfoPanelProps {
   chatTitle?: string;
   chatKind?: 'chat' | 'channel' | 'saved';
   messages?: TimelineItem[];
+  /** Live-session peers with safety numbers (ephemeral keys). */
+  peers?: Array<{ id: string; name: string; fingerprint?: string; verified: boolean }>;
+  onSetVerified?: (peerId: string, verified: boolean) => void;
   onClose: () => void;
 }
 
@@ -20,6 +23,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   chatTitle,
   chatKind = 'chat',
   messages = [],
+  peers = [],
+  onSetVerified,
   onClose,
 }) => {
   const [group, setGroup] = useState<ChatGroup | null>(null);
@@ -95,7 +100,38 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
 
         <div className="flex-1 overflow-auto p-5 space-y-4">
           {tab === 'info' && (
-            !group ? (
+            <>
+            {chatKind !== 'saved' && (
+              <div className="border border-black/30 rounded-xl p-3 space-y-2">
+                <h3 className="font-medium text-sm">Encryption — safety numbers</h3>
+                <p className="text-xs text-[#8B9BAB]">Safety number sirf is session ke liye hai — reconnect ya naye session par badal jayega, dobara compare karna hoga. Dusre channel (call / in-person) par compare karo; match ho tabhi verified mark karo.</p>
+                {peers.length === 0 && <p className="text-xs text-[#8B9BAB]">Abhi koi peer online nahi hai — safety number live key exchange ke baad hi banta hai.</p>}
+                {peers.map((peer) => (
+                  <div key={peer.id} className="bg-[#242F3D] rounded-xl p-2.5 space-y-1.5">
+                    <div className="flex items-center gap-2 text-sm">
+                      <span className="font-medium truncate">{peer.name}</span>
+                      <span className={peer.verified ? 'text-[11px] text-emerald-400' : 'text-[11px] text-amber-400'}>
+                        {peer.fingerprint ? (peer.verified ? '✓ verified (is session)' : 'not verified') : 'key exchange pending'}
+                      </span>
+                    </div>
+                    {peer.fingerprint && (
+                      <>
+                        <div className="font-mono text-[13px] tracking-wide break-all">{peer.fingerprint}</div>
+                        <div className="flex gap-3 text-xs">
+                          <button type="button" className="text-[#6AB3F3] cursor-pointer" onClick={() => { void navigator.clipboard?.writeText(peer.fingerprint || '').then(() => setNote('Safety number copied.')).catch(() => setNote('Copy failed.')); }}>Copy</button>
+                          {onSetVerified && (
+                            <button type="button" className="text-[#6AB3F3] cursor-pointer" onClick={() => onSetVerified(peer.id, !peer.verified)}>
+                              {peer.verified ? 'Unmark verified' : 'Mark verified'}
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {!group ? (
               <div className="space-y-2 text-sm text-[#8B9BAB]">
                 <p className="text-white font-medium">{heading}</p>
                 <p>Room Code: <span className="text-[#6AB3F3] font-mono">{roomCode}</span></p>
@@ -154,7 +190,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                 )}
                 {note && <p className="text-sm text-[#8B9BAB]">{note}</p>}
               </>
-            )
+            )}
+            </>
           )}
 
           {tab === 'media' && (
