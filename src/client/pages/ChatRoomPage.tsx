@@ -22,6 +22,7 @@ interface ChatRoomPageProps {
   onLeave: () => void;
   /** Phase 2: channel / Saved Messages use stored posts. */
   chatKind?: 'chat' | 'channel' | 'saved';
+  storedChat?: boolean;
   chatTitle?: string;
   chatSubtitle?: string;
   embedded?: boolean;
@@ -33,11 +34,12 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   displayName,
   onLeave,
   chatKind = 'chat',
+  storedChat: storedChatProp = false,
   chatTitle,
   chatSubtitle,
   embedded = false,
 }) => {
-  const storedChat = chatKind === 'channel' || chatKind === 'saved';
+  const storedChat = storedChatProp || chatKind === 'channel' || chatKind === 'saved';
   // Modal & Drawer State
   const [isLeaveConfirmOpen, setIsLeaveConfirmOpen] = useState(false);
 
@@ -348,11 +350,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   } else if (status === 'disconnected') {
     disabledReason = 'You are offline';
   } else if (!isReadyToSend) {
-    disabledReason = otherParticipantCount === 0
-      ? 'Waiting for the other person to join…'
-      : missingKeyCount > 0
-        ? 'Setting up encryption with the other person…'
-        : 'Preparing secure chat…';
+    disabledReason = missingKeyCount > 0
+      ? 'Setting up encryption…'
+      : 'Preparing secure chat…';
   }
 
   return (
@@ -373,7 +373,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             : chatKind === 'saved' ? 'Your saved messages'
             : roomMode === 'group' ? `${participants.length} ${participants.length === 1 ? 'member' : 'members'}${participants.length > 1 ? `, ${participants.length} online` : ''}`
             : participants.length >= 2 ? 'online'
-            : peerLastSeen ? 'last seen recently' : 'waiting to join'
+            : 'last seen recently'
           }
           participantCount={participants.length}
           onToggleSearch={() => { setIsSearchOpen((v) => !v); if (isSearchOpen) setSearchQuery(''); }}
