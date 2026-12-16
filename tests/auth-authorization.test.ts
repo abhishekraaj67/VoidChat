@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { AuthDurableObject, PBKDF2_ITERATIONS } from '../worker/auth-do.ts';
+import { AuthDurableObject, PBKDF2_ITERATIONS, sessionStorageKey } from '../worker/auth-do.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 import worker from '../worker/index.ts';
 
@@ -68,11 +68,33 @@ describe('Auth hardening', () => {
     const { state, map } = fakeState();
     const auth = new AuthDurableObject(state as never);
     const { token } = await signup(auth, 'bob');
-    const sess = map.get(`session:${token}`) as { expiresAt: number };
+    // Bearer token itself is never a storage key (sha256 key only).
+    expect(map.has(`session:${token}`)).toBe(false);
+    const key = await sessionStorageKey(token);
+    const sess = map.get(key) as { expiresAt: number };
     sess.expiresAt = Date.now() - 1000;
     const verify = await auth.fetch(req('/verify', { token }));
     expect(verify.status).toBe(401);
-    expect(map.has(`session:${token}`)).toBe(false);
+    expect(map.has(key)).toBe(false);
+  });
+
+  it('legacy plaintext session key still authenticates and migrates to hashed key', async () => {
+    const { state, map } = fakeState();
+    const auth = new AuthDurableObject(state as never);
+    const { token } = await signup(auth, 'carol');
+    const hashed = await sessionStorageKey(token);
+    const sess = map.get(hashed);
+    map.delete(hashed);
+    map.set(`session:${token}`, sess); // simulate pre-upgrade storage
+    const verify = await auth.fetch(req('/verify', { token }));
+    expect(verify.status).toBe(200);
+    expect(map.has(`session:${token}`)).toBe(false); // migrated away
+    expect(map.has(hashed)).toBe(true);
+    const out = await auth.fetch(req('/logout', { method: 'POST', token, body: {} }));
+    expect(out.status).toBe(200);
+    expect(map.has(hashed)).toBe(false);
+    const after = await auth.fetch(req('/verify', { token }));
+    expect(after.status).toBe(401);
   });
 });
 
@@ -188,6 +210,24 @@ describe('Worker router auth gates', () => {
     }
     const hist = await worker.fetch(new Request('https://voidchat.test/api/rooms/TEAM12/history'), env as never);
     expect(hist.status).toBe(401);
+  });
+
+  it('GET /api/health is public liveness, POST is not', async () => {
+    const authFake = fakeState();
+    const auth = new AuthDurableObject(authFake.state as never);
+    const env = {
+      ACCOUNTS: { idFromName: (n: string) => n, get: () => ({ fetch: (r: Request) => auth.fetch(r) }) },
+      ROOMS: { idFromName: (n: string) => n, get: () => ({ fetch: async () => new Response('{}') }) },
+    };
+    const res = await worker.fetch(new Request('https://voidchat.test/api/health'), env as never);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    const body = (await res.json()) as { ok: boolean; service: string };
+    expect(body.ok).toBe(true);
+    expect(body.service).toBe('voidchat');
+    const post = await worker.fetch(new Request('https://voidchat.test/api/health', { method: 'POST' }), env as never);
+    expect(post.status).toBe(404);
   });
 });
 
