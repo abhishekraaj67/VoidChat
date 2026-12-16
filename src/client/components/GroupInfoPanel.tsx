@@ -167,6 +167,11 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                     onChange={(e) => act('permission', undefined, e.target.checked)} />
                   Only admins can post {!isAdmin && <span className="text-[#8B9BAB]">(admin only setting)</span>}
                 </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={group.visibility === 'private'} disabled={!isAdmin}
+                    onChange={(e) => act('visibility', undefined, e.target.checked)} />
+                  Private group (invite link only) {!isAdmin && <span className="text-[#8B9BAB]">(admin only setting)</span>}
+                </label>
                 <div>
                   <h3 className="font-medium mb-1">Topics</h3>
                   <div className="flex flex-wrap gap-1.5">
