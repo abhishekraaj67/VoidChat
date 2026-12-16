@@ -1,5 +1,5 @@
 /**
- * NEXUS Protocol & Message Types
+ * VoidChat Protocol & Message Types
  */
 
 /**
@@ -35,6 +35,8 @@ export type ClientMessage =
       roomCode: string;
       participantId: string;
       displayName: string;
+      /** Session token; required for personal/saved (allowedUsers) rooms. */
+      authToken?: string;
     }
   | {
       type: 'key-exchange';
@@ -54,6 +56,10 @@ export type ClientMessage =
       iv: string;
       ciphertext: string;
       timestamp: number;
+      /** Monotonic per-sender sequence, bound into the AAD. Relay should
+          pass it through verbatim; until it does, receivers fall back to
+          the frame timestamp (which the sender also binds as seq). */
+      seq?: number;
       /** Group rooms only: word-to-word text stored server-side for
           documentation (Abhishek, 2026-12-15). Private rooms never send it. */
       plainText?: string;
@@ -109,6 +115,7 @@ export type ServerMessage =
       iv: string;
       ciphertext: string;
       timestamp: number;
+      seq?: number;
       expiresAt?: number;
     }
   | {
@@ -183,6 +190,8 @@ export interface ChatMessage {
   messageType?: 'text' | 'file';
   timestamp: number;
   isOwn?: boolean;
+  /** Arrived via peer history_sync: sender attribution is unverified. */
+  isUnverifiedHistory?: boolean;
   status?: MessageDeliveryStatus;
   replyTo?: ReplyReference;
   reactions?: ReactionMap;
@@ -279,7 +288,8 @@ export type EncryptedV2Payload =
       version: 2;
       kind: 'history_sync';
       /** Previous text messages, sent encrypted to a late joiner by the
-          oldest existing participant. Server never stores history. */
+          oldest existing participant. Sender attribution inside is
+          unverified (the syncing peer could forge it). */
       messages: Array<{
         messageId: string;
         senderId: string;
