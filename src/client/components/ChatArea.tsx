@@ -53,6 +53,9 @@ interface ChatAreaProps {
   onForward?: (message: ChatMessage) => void;
   chatKind?: 'chat' | 'channel' | 'saved';
   chatTitle?: string;
+  hasMoreHistory?: boolean;
+  loadingOlderHistory?: boolean;
+  onLoadOlder?: () => Promise<void>;
 }
 
 function getFileIcon(filename: string, mimeType: string) {
@@ -164,6 +167,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onForward,
   chatKind = 'chat',
   chatTitle = '',
+  hasMoreHistory = false,
+  loadingOlderHistory = false,
+  onLoadOlder,
 }) => {
   const [activeActionMenuId, setActiveActionMenuId] = React.useState<string | null>(null);
   const [hoveredId, setHoveredId] = React.useState<string | null>(null);
@@ -217,6 +223,30 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     }
   };
 
+  // Scroll-load older history near the top, preserving the reading
+  // position: capture height before the prepend, then shift scrollTop
+  // by the added height once the new page has rendered.
+  const loadOlderPreservingScroll = React.useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el || !onLoadOlder) return;
+    const prevHeight = el.scrollHeight;
+    const prevTop = el.scrollTop;
+    void onLoadOlder().then(() => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const node = scrollContainerRef.current;
+        if (node) node.scrollTop = prevTop + (node.scrollHeight - prevHeight);
+      }));
+    });
+  }, [onLoadOlder]);
+
+  // Short content (few visible messages but older pages exist) never
+  // fires a scroll event — load until the viewport can scroll.
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || !hasMoreHistory || loadingOlderHistory || searchQuery) return;
+    if (timeline.length > 0 && el.scrollHeight <= el.clientHeight + 40) loadOlderPreservingScroll();
+  }, [timeline, hasMoreHistory, loadingOlderHistory, searchQuery, loadOlderPreservingScroll]);
+
   // Check if there are actual active chat messages (excluding system notices & deleted items)
   const hasChatMessages = timeline.some(
     (item) => item.kind === 'message' && !(item as ChatMessage).isDeleted
@@ -231,6 +261,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         if (el) {
           nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
           setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 320);
+          if (el.scrollTop < 120 && hasMoreHistory && !loadingOlderHistory && !searchQuery) {
+            loadOlderPreservingScroll();
+          }
         }
       }}
       className="flex-1 overflow-y-auto overflow-x-hidden px-9 py-3 sm:px-12 sm:py-5 text-sm font-sans select-text flex flex-col"
@@ -250,6 +283,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           <p className="text-sm text-[#8B9BAB] mt-1">
             Send a message to start chatting.
           </p>
+        </div>
+      )}
+
+      {(loadingOlderHistory || (hasMoreHistory && timeline.length > 0)) && (
+        <div className="flex justify-center py-2" role="status" aria-label={loadingOlderHistory ? 'Loading older messages' : 'Older messages available'}>
+          <span className="text-xs text-[#8B9BAB]">{loadingOlderHistory ? 'Loading older messages…' : 'Scroll up for older messages'}</span>
         </div>
       )}
 
