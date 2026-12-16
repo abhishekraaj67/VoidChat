@@ -10,12 +10,17 @@ export function fakeState() {
     state: {
       id: { toString: () => 'test' },
       storage: {
-        get: async (k: string) => map.get(k),
-        put: async (k: string, v: unknown) => { map.set(k, v); },
+        // Real DO storage structured-clones on get/put/list: two
+        // handlers never share an object reference. Clone here too,
+        // or lost-update races cannot reproduce in tests and racy
+        // code passes with false confidence.
+        get: async (k: string) => structuredClone(map.get(k)),
+        put: async (k: string, v: unknown) => { map.set(k, structuredClone(v)); },
         delete: async (k: string) => map.delete(k),
         deleteAll: async () => { map.clear(); },
         list: async (o?: { prefix?: string }) =>
-          new Map([...map.entries()].filter(([k]) => !o?.prefix || k.startsWith(o.prefix))),
+          new Map([...map.entries()].filter(([k]) => !o?.prefix || k.startsWith(o.prefix))
+            .map(([k, v]) => [k, structuredClone(v)] as const)),
         setAlarm: async (t: number) => { alarm = t; },
         getAlarm: async () => alarm,
         deleteAlarm: async () => { alarm = null; },
