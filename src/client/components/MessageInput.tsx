@@ -116,18 +116,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     const key = `voidchat-scheduled:${roomCode}`;
     let cancelled = false;
     void (async () => {
-      let queue = await secureGet<SchedItem[]>(key);
-      if (!queue) {
-        // Migrate legacy plaintext queue (old key) into encrypted storage.
-        try {
-          const legacy = JSON.parse(localStorage.getItem(`teamchat-scheduled:${roomCode}`) || '[]') as SchedItem[];
-          if (Array.isArray(legacy) && legacy.length) {
-            queue = legacy;
-            await secureSet(key, queue);
-          }
-        } catch { /* ignore */ }
-        localStorage.removeItem(`teamchat-scheduled:${roomCode}`);
-      }
+      const queue = await secureGet<SchedItem[]>(key);
       if (cancelled || !queue?.length) return;
       queue.forEach((item) => armScheduled(roomCode, item));
       setScheduledNote(`${queue.length} scheduled message(s) pending`);
