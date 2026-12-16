@@ -456,7 +456,19 @@ export async function setup2fa(): Promise<{secret:string;otpauth:string}> {
 }
 export async function enable2fa(code: string): Promise<void> { await apiJson('/api/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) }); }
 export async function disable2fa(code: string): Promise<void> { await apiJson('/api/2fa/disable', { method: 'POST', body: JSON.stringify({ code }) }); }
-export async function logout(): Promise<void> { await apiJson('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => undefined); }
+export async function logout(): Promise<void> {
+  await apiJson('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => undefined);
+  // Shared-browser safety: drafts + scheduled messages must not leak to
+  // the next account that logs in on this device.
+  try {
+    for (const store of [localStorage, sessionStorage]) {
+      for (let i = store.length - 1; i >= 0; i -= 1) {
+        const k = store.key(i);
+        if (k && (k.startsWith('voidchat-draft:') || k.startsWith('voidchat-scheduled') || k.startsWith('voidchat-secure:'))) store.removeItem(k);
+      }
+    }
+  } catch { /* storage unavailable */ }
+}
 
 /** Phase 5: group management. */
 export async function manageGroup(id: string, action: string, target?: string, value?: boolean): Promise<ChatGroup> {
