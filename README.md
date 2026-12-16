@@ -9,8 +9,8 @@
   ╚═══╝   ╚═════╝ ╚═╝╚═════╝  ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝   
 ```
 
-### **VoidChat v1.0.0**
-### **EPHEMERAL • ZERO-KNOWLEDGE • CLIENT-SIDE ENCRYPTED CHAT**
+### **VoidChat v1.0.5**
+### **EPHEMERAL ROOMS • CLIENT-SIDE ENCRYPTED CHAT**
 
 [![Live Deployment](https://img.shields.io/badge/Live-voidchat.bholu12.workers.dev-38BDF8?style=for-the-badge&logo=cloudflare&logoColor=white)](https://voidchat.bholu12.workers.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -36,18 +36,18 @@
 
 | Feature | Description | Cryptographic / Technical Mechanism |
 | :--- | :--- | :--- |
-| **✅ Delivery States** | Real-time state transitions (`sending` → `sent` → `delivered` → `read`) with retry support. | Zero-knowledge client-to-client encrypted delivery and read receipt frames. |
+| **✅ Delivery States** | Real-time state transitions (`sending` → `sent` → `delivered` → `read`) with retry support. | Encrypted client-to-client delivery and read receipt frames. |
 | **🟢 Presence & Last Seen** | Real-time peer online indicator and last-seen status. | Ephemeral WebSocket lifecycle presence. |
 | **💬 Quoted Replies** | Reply context banner in composer with click-to-scroll and highlight. | Encrypted inside payload envelope with parent ID and snippet. |
 | **👁️ 1× View-Once Media** | Ephemeral photo viewer that self-destructs upon close, revokes memory blobs, and sends view ACK. | Client-side memory blob; zero disk caching; recipient ACK locks card. |
 | **🔥 Reactions & Polls** | Quick reaction bar (`❤️`, `👍`, `😂`, `😮`, `😢`, `🔥`) and live interactive polls (`PollCard`). | Transmitted via authenticated encrypted envelopes. |
-| **🎙️ Voice Notes & Calls** | In-chat voice note recording/playback (`VoiceNotePlayer`) and encrypted voice call modal (`VoiceCallModal`). | Client-side media capture & WebSocket signaling. |
+| **🎙️ Voice Notes & Calls** | In-chat voice note recording/playback (`VoiceNotePlayer`) and voice call modal (`VoiceCallModal`, WebRTC media). | Client-side media capture & WebSocket signaling. |
 | **✏️ Message Editing & Deletion** | In-place text editing with `(edited)` tags, **"Delete for me"**, and **"Delete for everyone"**. | Encrypted edit/deletion frames; author-only validation. |
 | **📌 Pinned Messages & Search** | Multi-pin header carousel (`PinnedBar`) and local in-memory search (`Ctrl+K`/`Ctrl+F`). | Operates solely on already-decrypted timeline in browser memory. |
 | **⏱️ Disappearing Messages** | Configurable self-destruct timers with automated client-side pruning. | Timestamp-based pruning on client and ephemeral room lifecycle. |
 | **🛡️ Privacy & Settings** | Theme/accent customization (`SettingsPanel`), group info (`GroupInfoPanel`), and local participant blocking. | Client-side filtering without leaking block status. |
 | **📎 Safe Attachments** | Strict whitelist validation (`JPG`, `PNG`, `WEBP`, `GIF`, `PDF`, `TXT` up to 3MB). | Dangerous MIME types and executables rejected locally and on relay. |
-| **🔒 Zero-Knowledge Relay** | WebSocket relay forwards encrypted envelopes without holding private keys. | Server never receives private keys or plaintext. |
+| **🔒 Encrypted Relay** | Live messages travel as AES-256-GCM envelopes; the relay never holds private keys. Stored group/channel history is kept server-side for members only and deleted when the room expires — see Privacy Model below. | ECDH P-256 + HKDF + AES-256-GCM, room-bound keys. |
 | **📱 Mobile & PWA Ready** | Standalone progressive web app & native Android APK build via Capacitor. | Full secure-context Web Crypto API support on mobile browsers and Android. |
 
 ---
@@ -83,6 +83,20 @@ Participant A (Browser)                                Participant B (Browser)
 
 ---
 
+## 🛡️ Privacy Model (honest version)
+
+- **Live 1-on-1 and group messages** are end-to-end encrypted in the browser
+  (ECDH P-256 + HKDF-SHA-256 + AES-256-GCM, keys bound to the room).
+  Verify the safety fingerprint with your peer — key exchange itself is
+  unauthenticated, so fingerprint verification is what stops a relay MITM.
+- **Stored history:** group/channel/Saved/personal chats keep a server-side
+  history (last 1000 entries) so members can read back. It is behind login
+  + membership checks and is deleted when the room expires after
+  inactivity. This means stored history is **not** zero-knowledge.
+- **Accounts:** username + PBKDF2-HMAC-SHA256 (600k iterations) password,
+  optional TOTP 2FA, 30-day sessions (HttpOnly cookie on web).
+- **Rooms** expire after 15 minutes of inactivity, including stored history.
+
 ## 📁 Repository Structure
 
 ```
@@ -102,7 +116,7 @@ VoidChat/
 │   │   │   ├── SettingsPanel.tsx      # Theme, accent, notifications & session controls
 │   │   │   ├── Toast.tsx              # Floating status/error notifications
 │   │   │   ├── ViewOnceModal.tsx      # Ephemeral full-screen one-time viewer
-│   │   │   ├── VoiceCallModal.tsx     # Encrypted voice call UI
+│   │   │   ├── VoiceCallModal.tsx     # Voice call UI (WebRTC media, encrypted signaling)
 │   │   │   └── VoiceNotePlayer.tsx    # Inline voice note audio player
 │   │   └── pages/
 │   │       ├── AuthPage.tsx           # Account sign-in / registration
@@ -124,7 +138,7 @@ VoidChat/
 ├── worker/
 │   ├── index.ts                       # Cloudflare Worker router & asset handler
 │   ├── auth-do.ts                     # Auth Durable Object (accounts, sessions, 2FA)
-│   ├── room-do.ts                     # Room Durable Object (zero-knowledge relay)
+│   ├── room-do.ts                     # Room Durable Object (encrypted relay + member-only history)
 │   ├── validation.ts                  # Server-side input & payload validation
 │   ├── rate-limit.ts                  # Sliding-window rate limiters
 │   └── types.ts                       # Worker environment & DO types
@@ -132,7 +146,7 @@ VoidChat/
 │   ├── relay.ts                       # Standalone Node WebSocket relay engine
 │   └── dev-plugin.ts                  # Vite development WebSocket bridge
 ├── android/                           # Capacitor Android native project
-├── tests/                             # Vitest unit & integration test suite (19 files)
+├── tests/                             # Vitest unit & integration test suite (21 files, 156 tests)
 ├── wrangler.jsonc                     # Cloudflare Workers & Durable Objects config
 └── package.json
 ```
@@ -142,7 +156,7 @@ VoidChat/
 ## 🛡️ Honest Threat Model
 
 ### Cryptographic Guarantees
-* **Content Confidentiality**: Plaintext messages and decrypted attachments exist only in volatile client browser memory.
+* **Content Confidentiality (live messages)**: Live E2EE messages and decrypted attachments exist only in volatile client browser memory. Stored group/channel history is the exception — it is kept server-side for members (see Privacy Model) and is not zero-knowledge.
 * **Integrity & Authenticity**: Tampered ciphertext or mismatched authentication tags are rejected before timeline rendering.
 * **Cryptographic Envelope Binding (AAD)**: Protocol version, `roomCode`, `senderId`, and `messageId` are bound via AES-GCM Additional Authenticated Data.
 * **Non-Extractable Private Keys**: ECDH private keys are created with `extractable: false`.
@@ -158,7 +172,7 @@ VoidChat/
 ## 🚀 Quick Start & Local Setup
 
 ### Prerequisites
-* **Node.js**: v20.0+
+* **Node.js**: v22.0+ (see `.node-version` / `engines`)
 * **npm**: v10.0+
 
 ### 1. Clone & Install
@@ -169,7 +183,7 @@ npm install
 ```
 
 ### 2. Run Local Development Server
-Starts the Vite dev server with integrated zero-knowledge WebSocket relay:
+Starts the Vite dev server with integrated WebSocket relay:
 ```bash
 npm run dev
 ```
@@ -178,6 +192,15 @@ Open **`http://localhost:3000`** in two browser windows or private tabs to test 
 ### 3. Run Automated Tests
 ```bash
 npm run test
+npm run test:coverage   # coverage report (reported, not gated yet)
+```
+
+### 3b. Browser Smoke Test (Playwright, optional)
+```bash
+npm i -D @playwright/test   # one-time, not a default dependency
+npx playwright install chromium
+npm run build && npm run preview   # terminal 1
+npm run e2e                        # terminal 2
 ```
 
 ### 4. Type Check
@@ -194,7 +217,7 @@ npm run build
 
 ## ☁️ Cloudflare Deployment
 
-VoidChat runs on its own Cloudflare Worker — **https://voidchat.bholu12.workers.dev** — with Durable Objects support. This repository's `main` branch is connected to Cloudflare Workers Builds, so every push to `main` automatically builds and deploys to the `voidchat` Worker.
+VoidChat runs on its own Cloudflare Worker — **https://voidchat.bholu12.workers.dev** — with Durable Objects support. **Deploy is manual for now**: pushing to `main` does not deploy anything until Cloudflare Workers Builds is connected to this repository (planned; until then use the manual steps below).
 
 Manual deploy:
 
@@ -209,7 +232,7 @@ VITE_API_BASE_URL=https://voidchat.bholu12.workers.dev npm run build
 npx wrangler deploy --name voidchat
 ```
 
-Configuration is managed via [`wrangler.jsonc`](wrangler.jsonc). Note: the `--name voidchat` flag and `VITE_API_BASE_URL` above are required until the worker name and default API URL inside the repo are renamed from the legacy `nexus` values.
+Configuration is managed via [`wrangler.jsonc`](wrangler.jsonc) (worker name is already `voidchat`; `VITE_API_BASE_URL` is only needed for Capacitor/native or split-origin builds — same-origin web builds use relative API paths).
 
 ---
 
