@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { AuthDurableObject } from '../worker/auth-do.ts';
+import { AuthDurableObject, PBKDF2_ITERATIONS } from '../worker/auth-do.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 import worker from '../worker/index.ts';
 
@@ -304,5 +304,13 @@ describe('Deep-audit backend fixes', () => {
     ]);
     const statuses = results.map((r) => r.status).sort();
     expect(statuses).toEqual([201, 409, 409]);
+  });
+});
+
+describe('Workers platform limits', () => {
+  it('PBKDF2 iterations stay within the Cloudflare Workers 100k cap', () => {
+    // deriveBits throws NotSupportedError above 100,000 on Workers;
+    // local workerd does not enforce it, so this guards production.
+    expect(PBKDF2_ITERATIONS).toBeLessThanOrEqual(100_000);
   });
 });
