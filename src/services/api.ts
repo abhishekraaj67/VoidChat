@@ -224,11 +224,20 @@ export async function ensureRoom(code: string): Promise<void> {
   }
 }
 
-/** Stored group chat history (word-to-word) for Telegram-style reading. */
-export async function getRoomHistory(code: string): Promise<Array<{messageId:string;senderId:string;senderName:string;plainText:string|null;timestamp:number;storedAt?:number;attachment?:{name:string;size:number;type:string;ref:string;chunks:number}|null;isVoiceNote?:boolean;voiceDurationSec?:number}>> {
+export interface HistoryEntry { messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number }
+export interface HistoryPage { messages: HistoryEntry[]; hasMore: boolean; nextCursor: string | null }
+
+/** Stored chat history (word-to-word), newest page first via cursor:
+ *  pass limit for the latest page, then before=nextCursor to walk
+ *  older. Without limit the server returns the full stored history. */
+export async function getRoomHistory(code: string, opts?: { limit?: number; before?: string }): Promise<HistoryPage> {
   const normalized = normalizeRoomCode(code);
   const base = getApiBaseUrl();
-  const res = await fetchWithTimeout(`${base}/api/rooms/${normalized}/history`, {
+  const params = new URLSearchParams();
+  if (opts?.limit) params.set('limit', String(opts.limit));
+  if (opts?.before) params.set('before', opts.before);
+  const query = params.toString();
+  const res = await fetchWithTimeout(`${base}/api/rooms/${normalized}/history${query ? `?${query}` : ''}`, {
     method: 'GET',
     credentials: 'include',
     headers: { ...authHeaders() },
@@ -238,11 +247,11 @@ export async function getRoomHistory(code: string): Promise<Array<{messageId:str
     const data = await res.json().catch(() => ({})) as { error?: string };
     throw new ApiError(data.error || 'Could not load chat history', res.status);
   }
-  const data = await res.json().catch(() => null) as { messages?: unknown[] } | null;
+  const data = await res.json().catch(() => null) as { messages?: unknown[]; hasMore?: unknown; nextCursor?: unknown } | null;
   if (!data || !Array.isArray(data.messages)) {
     throw new ApiError('History server returned an invalid response.', res.status);
   }
-  return data.messages.filter((m): m is {messageId:string;senderId:string;senderName:string;plainText:string|null;timestamp:number;storedAt?:number} =>
+  const messages = data.messages.filter((m): m is HistoryEntry =>
     !!m && typeof m === 'object' &&
     typeof (m as {messageId?: unknown}).messageId === 'string' &&
     typeof (m as {senderId?: unknown}).senderId === 'string' &&
@@ -250,6 +259,11 @@ export async function getRoomHistory(code: string): Promise<Array<{messageId:str
     typeof (m as {plainText?: unknown}).plainText === 'string' &&
     isFiniteNumber((m as {timestamp?: unknown}).timestamp))
     .map((m) => ({ ...m, timestamp: m.storedAt && Math.abs(m.storedAt - m.timestamp) > 30 * 24 * 3600_000 ? m.storedAt : m.timestamp }));
+  return {
+    messages,
+    hasMore: data.hasMore === true,
+    nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
+  };
 }
 
 export interface ChatGroup { id: string; name: string; createdBy: string; members: string[]; memberCount?: number; roomCode: string; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string; visibility?: 'public' | 'private' }
