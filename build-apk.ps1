@@ -1,6 +1,6 @@
-# NEXUS Android APK Build Script
+# VoidChat Android APK Build Script
 Write-Host "========================================" -ForegroundColor Cyan
-Write-Host "   NEXUS Android APK Build Pipeline     " -ForegroundColor Cyan
+Write-Host "   VoidChat Android APK Build Pipeline     " -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 
 Write-Host "`n[1/3] Building web bundle and syncing to Android project..." -ForegroundColor Yellow
@@ -33,8 +33,8 @@ Pop-Location
 if ($gradleStatus -eq 0) {
     $apkSource = "android\app\build\outputs\apk\debug\app-debug.apk"
     if (Test-Path $apkSource) {
-        Copy-Item -Path $apkSource -Destination ".\NEXUS-debug.apk" -Force
-        Write-Host "`n[SUCCESS] APK created successfully at .\NEXUS-debug.apk!" -ForegroundColor Green
+        Copy-Item -Path $apkSource -Destination ".\VoidChat-debug.apk" -Force
+        Write-Host "`n[SUCCESS] APK created successfully at .\VoidChat-debug.apk!" -ForegroundColor Green
     }
 } else {
     Write-Host "`nGradle build exited with code $gradleStatus." -ForegroundColor Red
