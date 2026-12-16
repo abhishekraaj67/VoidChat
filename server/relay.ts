@@ -1,10 +1,10 @@
 /**
- * NEXUS Server Relay (Zero-Knowledge Room Relay Engine)
+ * VoidChat Server Relay — DEV ONLY (production is the Cloudflare Worker)
  *
  * Implements the server-side room management and WebSocket relay for
  * Node/Vite environments. Behaves identically to the Cloudflare RoomDurableObject:
  * - Dual mode: Private rooms max 2 participants; Group rooms max 10
- * - Zero-knowledge message relay (only forwards encrypted payloads)
+ * - Forwards encrypted payloads; no auth/accounts (dev only, never deploy)
  * - Inactivity expiration (15 minutes default)
  * - Validates all frames server-side
  * - Disconnect / reconnect resilience
@@ -44,13 +44,13 @@ interface RoomRecord {
   timer: NodeJS.Timeout | null;
 }
 
-export class NexusRelayServer {
+export class VoidChatRelayServer {
   private rooms: Map<string, RoomRecord> = new Map();
   public wss: WebSocketServer;
   private sweepTimer: NodeJS.Timeout | null = null;
 
   constructor() {
-    this.wss = new WebSocketServer({ noServer: true });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 }); // same 8MB frame cap as worker
     this.setupWss();
     // Prune half-open sessions even when no new frame arrives to trigger it.
     this.sweepTimer = setInterval(() => {

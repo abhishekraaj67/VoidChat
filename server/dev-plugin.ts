@@ -1,24 +1,25 @@
 /**
- * Vite Dev & Preview Server Plugin for NEXUS
+ * Vite Dev & Preview Server Plugin for VoidChat
  *
- * Mounts the zero-knowledge WebSocket relay and REST API directly to Vite's HTTP server.
+ * Mounts the WebSocket relay (dev only) and REST API directly to Vite's HTTP server.
  */
 
 import { Plugin } from 'vite';
-import { NexusRelayServer } from './relay.ts';
+import { VoidChatRelayServer } from './relay.ts';
 
-export function nexusRelayPlugin(): Plugin {
-  const relay = new NexusRelayServer();
+export function voidChatRelayPlugin(): Plugin {
+  const relay = new VoidChatRelayServer();
 
   return {
-    name: 'vite-plugin-nexus-relay',
+    name: 'vite-plugin-voidchat-relay',
     configureServer(server) {
       // Handle API REST requests
       server.middlewares.use((req, res, next) => {
         if (req.url && req.url.startsWith('/api/')) {
-          const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() ||
-            req.socket.remoteAddress ||
-            '127.0.0.1';
+          // x-forwarded-for is spoofable: trust it only behind our proxy.
+          const clientIp = process.env.TRUST_PROXY === '1'
+            ? (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() || req.socket.remoteAddress || '127.0.0.1'
+            : req.socket.remoteAddress || '127.0.0.1';
 
           const handled = relay.handleHttpRequest(req, clientIp, (statusCode, headers, body) => {
             res.writeHead(statusCode, {
