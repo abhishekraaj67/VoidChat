@@ -12,6 +12,7 @@
 ### **VoidChat v1.0.0**
 ### **EPHEMERAL • ZERO-KNOWLEDGE • CLIENT-SIDE ENCRYPTED CHAT**
 
+[![Live Deployment](https://img.shields.io/badge/Live-voidchat.bholu12.workers.dev-38BDF8?style=for-the-badge&logo=cloudflare&logoColor=white)](https://voidchat.bholu12.workers.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![React 19](https://img.shields.io/badge/React-19.0-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
 [![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4.0-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
@@ -24,6 +25,8 @@
 **VoidChat** is a minimalist, privacy-focused real-time messaging application with client-side end-to-end encryption. Built on the browser's native **W3C Web Crypto API**, **Cloudflare Workers**, and **Durable Objects**.
 
 > *"Private conversations. Ephemeral rooms. Client-side encryption. Nothing unnecessary."*
+
+[🌐 **Launch VoidChat**](https://voidchat.bholu12.workers.dev)
 
 </div>
 
@@ -191,18 +194,22 @@ npm run build
 
 ## ☁️ Cloudflare Deployment
 
-Deploy to Cloudflare Workers with Durable Objects support:
+VoidChat runs on its own Cloudflare Worker — **https://voidchat.bholu12.workers.dev** — with Durable Objects support. This repository's `main` branch is connected to Cloudflare Workers Builds, so every push to `main` automatically builds and deploys to the `voidchat` Worker.
+
+Manual deploy:
 
 ```bash
 # 1. Login to Cloudflare
 npx wrangler login
 
-# 2. Build and deploy
-npm run build
-npx wrangler deploy
+# 2. Build (API base points at the VoidChat Worker)
+VITE_API_BASE_URL=https://voidchat.bholu12.workers.dev npm run build
+
+# 3. Deploy to the voidchat Worker
+npx wrangler deploy --name voidchat
 ```
 
-Configuration is managed via [`wrangler.jsonc`](wrangler.jsonc).
+Configuration is managed via [`wrangler.jsonc`](wrangler.jsonc). Note: the `--name voidchat` flag and `VITE_API_BASE_URL` above are required until the worker name and default API URL inside the repo are renamed from the legacy `nexus` values.
 
 ---
 
