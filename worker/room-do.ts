@@ -78,6 +78,25 @@ export class RoomDurableObject {
     return Boolean(username) && this.allowedUsers.includes((username as string).toLowerCase());
   }
 
+  /** In-memory dedupe index (dedupe -> storage key), built once per DO
+   *  lifetime inside the write queue. The DO is the sole writer and all
+   *  appends are serialized, so this stays exact; eviction/restart
+   *  rebuilds it with one list scan. Replaces a full msg: list (values
+   *  included, up to ~1000 entries) on every single message. */
+  private msgIndex: Map<string, string> | null = null;
+  private async ensureMsgIndex(): Promise<Map<string, string>> {
+    if (!this.msgIndex) {
+      const existing = await this.state.storage.list({ prefix: 'msg:' });
+      this.msgIndex = new Map();
+      for (const k of existing.keys()) this.msgIndex.set(k.slice(20), k); // strip `msg:<15-digit ts>:`
+    }
+    return this.msgIndex;
+  }
+  /** True when this sender+messageId is already stored (retry check). */
+  private async hasStoredMessage(dedupe: string): Promise<boolean> {
+    return this.enqueueWrite(async () => (await this.ensureMsgIndex()).has(dedupe));
+  }
+
   /** Append one history entry as its own key (no giant-value rewrite).
    *  Entry size is capped: oversized ciphertext/plainText are not stored. */
   /** True when stored, false when this sender+messageId already exists. */
@@ -88,12 +107,16 @@ export class RoomDurableObject {
     const dedupe = `${String(capped.senderId)}:${String(capped.recipientId ?? '')}:${String(capped.messageId)}`;
     const key = `msg:${String(capped.storedAt).padStart(15, '0')}:${dedupe}`;
     return this.enqueueWrite(async () => {
-      const existing = await this.state.storage.list({ prefix: 'msg:' });
-      for (const k of existing.keys()) if (k.endsWith(`:${dedupe}`)) return false; // duplicate
+      const index = await this.ensureMsgIndex();
+      if (index.has(dedupe)) return false; // duplicate
       await this.state.storage.put(key, capped);
-      if (existing.size >= 1100) { // prune oldest beyond the 1000 cap
-        const keys = [...existing.keys()].sort();
-        for (const k of keys.slice(0, existing.size - 999)) await this.state.storage.delete(k);
+      index.set(dedupe, key);
+      if (index.size > 1100) { // prune oldest beyond the 1000 cap
+        const keys = [...index.values()].sort();
+        for (const k of keys.slice(0, index.size - 1000)) {
+          await this.state.storage.delete(k);
+          index.delete(k.slice(20));
+        }
       }
       return true;
     });
@@ -116,6 +139,7 @@ export class RoomDurableObject {
   }
 
   private async clearStoredHistory(): Promise<void> {
+    this.msgIndex = null;
     await this.state.storage.delete('chatlog');
     await this.state.storage.delete('polls');
     const msgs = await this.state.storage.list({ prefix: 'msg:' });
@@ -293,11 +317,8 @@ export class RoomDurableObject {
       if (clientId) {
         // Retry of an already-stored post: answer success without
         // re-storing attachment chunks or re-broadcasting.
-        const existing = await this.state.storage.list({ prefix: 'msg:' });
-        for (const k of existing.keys()) {
-          if (k.endsWith(`:${senderName}::${messageId}`)) {
-            return new Response(JSON.stringify({ ok: true, messageId, duplicate: true }), { headers: { 'Content-Type': 'application/json' } });
-          }
+        if (await this.hasStoredMessage(`${senderName}::${messageId}`)) {
+          return new Response(JSON.stringify({ ok: true, messageId, duplicate: true }), { headers: { 'Content-Type': 'application/json' } });
         }
       }
       await this.touchActivity();
@@ -331,6 +352,8 @@ export class RoomDurableObject {
         return new Response(JSON.stringify({ error: 'Could not store message. Retry.' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
       }
       if (!stored) {
+        // Concurrent retry won the append; do not leak our chunks.
+        if (attachmentMeta) for (let i = 0; i < attachmentMeta.chunks; i += 1) await this.state.storage.delete(`att:${attachmentMeta.ref}:${i}`);
         return new Response(JSON.stringify({ ok: true, messageId, duplicate: true }), { headers: { 'Content-Type': 'application/json' } });
       }
       this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' ? b.voiceDurationSec : undefined, expiresAt: this.expiresAt() });
@@ -468,6 +491,7 @@ export class RoomDurableObject {
     if (this.persistent) return; // persistent chats never self-destruct
     const now = Date.now();
     if (!this.isInitialized()) {
+      this.msgIndex = null;
       await this.state.storage.deleteAll();
       return;
     }
@@ -494,6 +518,7 @@ export class RoomDurableObject {
       this.allowedUsers = null;
       this.persistent = false;
       // Ephemeral means ephemeral: chatlog and polls die with the room.
+      this.msgIndex = null;
       await this.state.storage.deleteAll();
     } else {
       await this.state.storage.setAlarm(this.lastActiveAt + this.inactivityTimeoutMs);
