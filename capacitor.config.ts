@@ -2,7 +2,7 @@
 
 const config: CapacitorConfig = {
   appId: 'com.nexus.messenger',
-  appName: 'TEAM CHAT',
+  appName: 'VoidChat',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

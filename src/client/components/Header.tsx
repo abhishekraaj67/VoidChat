@@ -29,7 +29,7 @@ export const Header: React.FC<HeaderProps> = ({
     try { return localStorage.getItem(`teamchat-muted-${roomCode}`) === '1'; } catch { return false; }
   });
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const title = chatTitle || 'Team Chat';
+  const title = chatTitle || 'VoidChat';
   const subtitle = chatSubtitle || (participantCount > 1 ? `${participantCount} online` : 'online');
   const leaveLabel = chatKind === 'channel' ? 'Leave channel' : chatKind === 'saved' ? 'Close chat' : isGroup ? 'Leave group' : 'Close chat';
   const infoLabel = chatKind === 'channel' ? 'Channel info' : chatKind === 'saved' ? 'Saved info' : isGroup ? 'Group info' : 'Chat info';

@@ -1,6 +1,6 @@
 {
-  "name": "TEAM CHAT Private Messenger",
-  "short_name": "TEAM CHAT",
+  "name": "VoidChat Private Messenger",
+  "short_name": "VoidChat",
   "description": "Minimal temporary private real-time communication platform with client-side end-to-end encryption.",
   "start_url": "/",
   "display": "standalone",

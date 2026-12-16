@@ -106,7 +106,7 @@ export class AuthDurableObject {
       if (url.pathname === '/2fa/setup' && request.method === 'POST') {
         me.totpSecret = base32(crypto.getRandomValues(new Uint8Array(20)));
         await this.state.storage.put(key, me);
-        return json({ secret: me.totpSecret, otpauth: `otpauth://totp/TeamChat:${me.username}?secret=${me.totpSecret}&issuer=TeamChat` });
+        return json({ secret: me.totpSecret, otpauth: `otpauth://totp/VoidChat:${me.username}?secret=${me.totpSecret}&issuer=VoidChat` });
       }
       if (url.pathname === '/2fa/enable' && request.method === 'POST') {
         const b = (await request.json().catch(() => ({}))) as { code?: unknown };

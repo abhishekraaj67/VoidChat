@@ -59,8 +59,8 @@ describe('TEAM CHAT Official Shield Favicon & Brand Lock Verification', () => {
 
   it('5. manifest.json is valid JSON referencing the official shield icons', () => {
     const manifest = JSON.parse(manifestContent);
-    expect(manifest.name).toBe('TEAM CHAT Private Messenger');
-    expect(manifest.short_name).toBe('TEAM CHAT');
+    expect(manifest.name).toBe('VoidChat Private Messenger');
+    expect(manifest.short_name).toBe('VoidChat');
     expect(Array.isArray(manifest.icons)).toBe(true);
     expect(manifest.icons.length).toBeGreaterThanOrEqual(3);
     const iconSrcs = manifest.icons.map((i: { src: string }) => i.src);

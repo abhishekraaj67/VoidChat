@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getProfile, updateProfile, listSessions, revokeSessions, setup2fa, enable2fa, disable2fa, createBot, Profile } from '../../services/api.ts';
+import { APP_VERSION } from '../../version.ts';
 
 /** Phase 4 settings: profile, privacy, blocked, sessions, 2FA. */
 export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
@@ -98,11 +99,12 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             </div>
           </div>
           {note && <p className="text-sm text-[#8B9BAB]">{note}</p>}
-          <div className="pt-2 border-t border-black/30">
+          <div className="pt-2 border-t border-black/30 space-y-2">
             <button type="button" className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-sm font-medium cursor-pointer"
               onClick={() => { localStorage.removeItem('teamchat-token'); localStorage.removeItem('teamchat-user'); window.location.reload(); }}>
               Log Out
             </button>
+            <div className="text-center text-xs text-[#5D7285]">VoidChat v{APP_VERSION}</div>
           </div>
         </>)}
       </div>

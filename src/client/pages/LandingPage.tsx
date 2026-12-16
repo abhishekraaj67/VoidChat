@@ -9,6 +9,7 @@ import {
   listChannels, createChannel, ChatChannel, listStories, postStory, Story,
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
+import { APP_VERSION } from '../../version.ts';
 
 interface LandingPageProps {
   username: string;
@@ -401,7 +402,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </span>)}
             </div>
             <div className="mt-auto px-5 py-4 flex items-center justify-between text-[13px] text-[#5D7285] border-t border-black/30">
-              <span>VoidChat · Team Chat</span>
+              <span>VoidChat v{APP_VERSION}</span>
               <button type="button" onClick={() => { localStorage.removeItem('teamchat-token'); localStorage.removeItem('teamchat-user'); window.location.reload(); }}
                 className="text-rose-400 hover:underline cursor-pointer text-xs">Log Out</button>
             </div>

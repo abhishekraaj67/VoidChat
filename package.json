@@ -15,7 +15,8 @@
     "android:sync": "npm run build && npx cap sync android",
     "android:open": "npx cap open android",
     "android:build": "cd android && gradlew.bat assembleDebug",
-    "deploy": "npm run build && npx wrangler deploy"
+    "deploy": "npm run build && npx wrangler deploy",
+    "bump": "node scripts/bump-version.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.1",

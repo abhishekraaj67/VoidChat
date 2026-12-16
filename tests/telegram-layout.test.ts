@@ -7,7 +7,7 @@ describe('Telegram Desktop layout, no Nexus remnants', () => {
     const f = read('src/client/pages/LandingPage.tsx');
     for (const t of ['All chats', 'Bots', 'Unread', 'Personal', 'Channels', 'Groups', 'Contacts', 'Edit',
       'Archived chats', 'My Profile', 'New Group', 'New Channel', 'Calls', 'Saved Messages',
-      'Settings', 'Night Mode', 'Set Emoji Status', 'Team Chat', 'bg-[#2B5278]']) expect(f).toContain(t);
+      'Settings', 'Night Mode', 'Set Emoji Status', 'VoidChat', 'bg-[#2B5278]']) expect(f).toContain(t);
   });
   it('header is Telegram only', () => {
     const h = read('src/client/components/Header.tsx');
