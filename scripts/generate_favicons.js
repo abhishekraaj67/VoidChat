@@ -179,7 +179,7 @@ function createIco(pngEntries) {
   return Buffer.concat([header, ...dirEntries, ...imageBuffers]);
 }
 
-console.log('Generating official NEXUS shield favicons...');
+console.log('Generating official VoidChat shield favicons...');
 const p16 = renderShieldPng(16);
 const p32 = renderShieldPng(32);
 const p48 = renderShieldPng(48);
