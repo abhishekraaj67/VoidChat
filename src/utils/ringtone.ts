@@ -1,5 +1,5 @@
 /**
- * NEXUS Subtle Encrypted Voice Call Ringtone
+ * VoidChat Subtle Encrypted Voice Call Ringtone
  *
  * Uses Web Audio API for a lightweight, zero-asset, technical dual-tone chime.
  * Follows singleton lifecycle:
@@ -19,9 +19,13 @@ class RingtoneController {
 
   constructor() {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('nexus_call_sound_enabled');
-      if (stored !== null) {
-        this._soundEnabled = stored === 'true';
+      try {
+        const stored = localStorage.getItem('voidchat_call_sound_enabled');
+        if (stored !== null) {
+          this._soundEnabled = stored === 'true';
+        }
+      } catch {
+        // Privacy mode: localStorage may throw; keep default enabled.
       }
     }
   }
@@ -33,7 +37,11 @@ class RingtoneController {
   public setEnabled(enabled: boolean): void {
     this._soundEnabled = enabled;
     if (typeof window !== 'undefined') {
-      localStorage.setItem('nexus_call_sound_enabled', String(enabled));
+      try {
+        localStorage.setItem('voidchat_call_sound_enabled', String(enabled));
+      } catch {
+        // Privacy mode: preference just won't persist.
+      }
     }
     if (!enabled && this._isPlaying) {
       this.stop();
@@ -53,7 +61,7 @@ class RingtoneController {
       try {
         this.audioCtx = new AudioCtxClass();
       } catch (err) {
-        console.warn('NEXUS Ringtone: AudioContext initialization failed', err);
+        console.warn('VoidChat Ringtone: AudioContext initialization failed', err);
         return null;
       }
     }
@@ -95,6 +103,7 @@ class RingtoneController {
 
     osc1.connect(gain1);
     gain1.connect(masterGain);
+    this.activeGainNodes.push(gain1);
 
     osc1.start(now);
     osc1.stop(now + 0.13);
@@ -113,6 +122,7 @@ class RingtoneController {
 
     osc2.connect(gain2);
     gain2.connect(masterGain);
+    this.activeGainNodes.push(gain2);
 
     osc2.start(t2);
     osc2.stop(t2 + 0.23);
@@ -178,6 +188,11 @@ class RingtoneController {
       }
     }
     this.activeGainNodes = [];
+
+    // Release the audio hardware between calls; initAudioContext resumes.
+    if (this.audioCtx && this.audioCtx.state === 'running') {
+      void this.audioCtx.suspend().catch(() => undefined);
+    }
   }
 }
 

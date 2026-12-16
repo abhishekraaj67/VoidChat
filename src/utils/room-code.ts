@@ -2,16 +2,18 @@
  * Cryptographically Secure Room Code Generator & Validator
  *
  * Rules:
- * - 6 characters by default (configurable 6-8)
+ * - 8 characters by default (configurable 6-8)
  * - Uppercase alphanumeric
  * - Avoid ambiguous characters: 0 (zero), O (letter O), 1 (one), I (letter I), L (letter L)
- * - Character set size: 32 (5 bits of entropy per character => 30 bits for 6 chars = ~1.07 billion space)
+ * - Character set size: 31 (~4.95 bits/char => ~39.6 bits for 8 chars)
  * - Source of randomness: crypto.getRandomValues()
  */
 
 export const ROOM_CODE_CHARSET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
-export const ROOM_CODE_LENGTH = 6;
-export const ROOM_CODE_REGEX = /^[A-Z0-9]{3,12}$/; // any typed code can become a room (Abhishek, 2026-12-14)
+export const ROOM_CODE_LENGTH = 8; // ~39.6 bits of entropy (31-char set)
+// Typed codes: 6-12 chars, may include ambiguous chars (legacy/TEAM12-style
+// codes and user-chosen codes); generated codes use the unambiguous set above.
+export const ROOM_CODE_REGEX = /^[A-Z0-9]{6,12}$/;
 
 /**
  * Generates a cryptographically secure room code.

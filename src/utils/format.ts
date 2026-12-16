@@ -3,11 +3,13 @@
  */
 
 export function formatTimestamp(timestamp: number): string {
+  if (!Number.isFinite(timestamp)) return '';
   const date = new Date(timestamp);
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 export function formatTimeRemaining(expiresAt: number): string {
+  if (!Number.isFinite(expiresAt)) return '0m 00s';
   const diffMs = Math.max(0, expiresAt - Date.now());
   const minutes = Math.floor(diffMs / 60000);
   const seconds = Math.floor((diffMs % 60000) / 1000);
@@ -15,13 +17,14 @@ export function formatTimeRemaining(expiresAt: number): string {
 }
 
 export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {
-  if (navigator?.clipboard?.writeText) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
@@ -31,8 +34,9 @@ export async function copyToClipboard(text: string): Promise<boolean> {
   }
 
   // Fallback
+  let textArea: HTMLTextAreaElement | null = null;
   try {
-    const textArea = document.createElement('textarea');
+    textArea = document.createElement('textarea');
     textArea.value = text;
     textArea.style.position = 'fixed';
     textArea.style.opacity = '0';
@@ -40,15 +44,17 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     textArea.focus();
     textArea.select();
     const successful = document.execCommand('copy');
-    document.body.removeChild(textArea);
     return successful;
   } catch {
     return false;
+  } finally {
+    textArea?.remove();
   }
 }
 
 export function formatCallDuration(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
+  const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
