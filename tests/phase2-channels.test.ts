@@ -1,44 +1,34 @@
 import { describe, it, expect } from 'vitest';
-import * as fs from 'fs';
-import * as path from 'path';
+import { makeAuth, makeRoom, req } from './do-fake.ts';
 
-const root = path.resolve(__dirname, '..');
-const read = (p: string) => fs.readFileSync(path.join(root, p), 'utf8');
+// Behaviour tests (converted from string-matching): channels, saved
+// posts and stored history are exercised against the real DOs.
+describe('Phase 2: channels + stored posts (behaviour)', () => {
+  it('channel create/subscribe/list round-trip', async () => {
+    const { auth, signup } = await makeAuth();
+    const alice = await signup('alice');
+    const bob = await signup('bob');
+    const created = await auth.fetch(req('/channels', { token: alice.token, body: { name: 'News' } }));
+    expect(created.status).toBe(201);
+    const { channel } = (await created.json()) as { channel: { id: string; owner: string } };
+    expect(channel.owner).toBe('alice');
+    const sub = await auth.fetch(req('/channels/subscribe', { token: bob.token, body: { id: channel.id } }));
+    expect(sub.status).toBe(200);
+    const list = await auth.fetch(req('/channels', { token: bob.token }));
+    const { channels } = (await list.json()) as { channels: Array<{ subscribers: string[]; roomCode: string }> };
+    expect(channels[0].subscribers).toContain('bob');
+    expect(channels[0].roomCode).not.toBe('');
+  });
 
-describe('Phase 2: channels, saved messages, folders, archive/pin/mute, search', () => {
-  it('channel registry endpoints exist in auth DO', () => {
-    const auth = read('worker/auth-do.ts');
-    expect(auth).toContain("url.pathname === '/channels'");
-    expect(auth).toContain("url.pathname === '/channels/subscribe'");
-    expect(auth).toContain('subscribers');
-  });
-  it('worker routes channels, channel-open, saved and stored post', () => {
-    const worker = read('worker/index.ts');
-    expect(worker).toContain('/api/channels');
-    expect(worker).toContain('/api/channel-open');
-    expect(worker).toContain('/api/saved');
-    expect(worker).toContain('history|post');
-  });
-  it('room DO stores and broadcasts stored posts', () => {
-    const room = read('worker/room-do.ts');
-    expect(room).toContain("url.pathname === '/post'");
-    expect(room).toContain("type: 'stored-message'");
-    expect(room).toContain('plainText: text');
-  });
-  it('chat list has Saved Messages, megaphone channels, tabs, archive/pin/mute', () => {
-    const landing = read('src/client/pages/LandingPage.tsx');
-    expect(landing).toContain('Saved Messages');
-    expect(landing).toContain('Megaphone');
-    expect(landing).toContain('Archived chats');
-    expect(landing).toContain('teamchat-list-');
-    for (const label of ['All chats', 'Personal', 'Groups', 'Channels']) expect(landing).toContain(`label: '${label}'`);
-    expect(landing).toContain('Search users, groups and channels');
-    expect(landing).toContain('landing-create-channel-btn');
-  });
-  it('api client exposes channel + saved helpers', () => {
-    const api = read('src/services/api.ts');
-    for (const fn of ['listChannels', 'createChannel', 'openChannel', 'openSavedMessages', 'postStoredMessage']) {
-      expect(api).toContain(`export async function ${fn}`);
-    }
+  it('stored post lands in history for members only', async () => {
+    const { room } = makeRoom();
+    await room.fetch(req('/init', { body: { roomCode: 'CHANROOM01', mode: 'group', allowedUsers: ['alice'] } }));
+    const post = await room.fetch(req('/post', { headers: { 'X-Username': 'alice' }, body: { text: 'hello channel' } }));
+    expect(post.status).toBe(200);
+    const hist = await room.fetch(req('/history', { headers: { 'X-Username': 'alice' } }));
+    const data = (await hist.json()) as { messages: Array<{ plainText: string }> };
+    expect(data.messages.map((m) => m.plainText)).toContain('hello channel');
+    const outsider = await room.fetch(req('/history', { headers: { 'X-Username': 'mallory' } }));
+    expect(outsider.status).toBe(403);
   });
 });

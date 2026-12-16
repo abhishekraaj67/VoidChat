@@ -12,7 +12,7 @@ describe('New Capabilities Verification Suite (Direct Links, Panic Burn, Voice N
 
       try {
         if (clean.includes('://') || clean.startsWith('/')) {
-          const url = new URL(clean, 'https://nexus.chat');
+          const url = new URL(clean, 'https://voidchat.chat');
           const searchRoom = url.searchParams.get('room') || url.searchParams.get('join');
           if (searchRoom) {
             const norm = normalizeRoomCode(searchRoom);
@@ -51,17 +51,17 @@ describe('New Capabilities Verification Suite (Direct Links, Panic Burn, Voice N
     }
 
     it('parses hash-based join links (#join=K7M4PX)', () => {
-      const parsed = parseCandidateCode('https://nexus.chat/#join=K7M4PX&fp=E2E-TEST');
+      const parsed = parseCandidateCode('https://voidchat.chat/#join=K7M4PX&fp=E2E-TEST');
       expect(parsed).toBe('K7M4PX');
     });
 
     it('parses query-param room links (?room=K7M4PX)', () => {
-      const parsed = parseCandidateCode('https://nexus.chat/?room=K7M4PX');
+      const parsed = parseCandidateCode('https://voidchat.chat/?room=K7M4PX');
       expect(parsed).toBe('K7M4PX');
     });
 
     it('parses path-based room links (/K7M4PX)', () => {
-      const parsed = parseCandidateCode('https://nexus.chat/K7M4PX');
+      const parsed = parseCandidateCode('https://voidchat.chat/K7M4PX');
       expect(parsed).toBe('K7M4PX');
     });
 
@@ -71,7 +71,7 @@ describe('New Capabilities Verification Suite (Direct Links, Panic Burn, Voice N
     });
 
     it('rejects corrupt or invalid room codes in URL payloads', () => {
-      expect(parseCandidateCode('https://nexus.chat/#join=000000')).toBe('000000'); // any code joins
+      expect(parseCandidateCode('https://voidchat.chat/#join=000000')).toBe('000000'); // any code joins
       expect(parseCandidateCode('ab')).toBe(null); // < 3 chars
       expect(parseCandidateCode('')).toBe(null);
     });

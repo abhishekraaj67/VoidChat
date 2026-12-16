@@ -3,7 +3,6 @@ import worker from '../worker/index.ts';
 import { Env } from '../worker/types.ts';
 import {
   generateKeyPair,
-  exportPublicKey,
   importPublicKey,
   deriveSharedSecret,
   encryptMessage,
@@ -11,14 +10,12 @@ import {
 } from '../src/crypto/e2e.ts';
 import {
   isSafeObject,
-  validateRoomCode,
   validateUsername,
-  validatePublicKeyJwk,
   validateMessagePayload,
   isAllowedAttachmentMime,
 } from '../worker/validation.ts';
 
-describe('NEXUS Production Security Hardening & Negative Fuzzing', () => {
+describe('VoidChat Production Security Hardening & Negative Fuzzing', () => {
   const mockEnv = {
     ACCOUNTS: {
       idFromName: (name: string) => ({ toString: () => 'acc-' + name }),
@@ -43,7 +40,7 @@ describe('NEXUS Production Security Hardening & Negative Fuzzing', () => {
 
   describe('1. Strict CORS & Security Header Enforcement', () => {
     it('rejects preflight OPTIONS from untrusted origins with 403 Forbidden', async () => {
-      const req = new Request('https://nexus.test/api/rooms', {
+      const req = new Request('https://voidchat.test/api/rooms', {
         method: 'OPTIONS',
         headers: {
           Origin: 'https://evil-attacker.com',
@@ -57,7 +54,7 @@ describe('NEXUS Production Security Hardening & Negative Fuzzing', () => {
     });
 
     it('rejects API requests from untrusted origins with 403 Forbidden', async () => {
-      const req = new Request('https://nexus.test/api/rooms', {
+      const req = new Request('https://voidchat.test/api/rooms', {
         method: 'POST',
         headers: {
           Origin: 'https://malicious-site.org',
@@ -71,9 +68,14 @@ describe('NEXUS Production Security Hardening & Negative Fuzzing', () => {
       expect(json.error).toBe('Origin not allowed by CORS policy');
     });
 
-    it('allows preflight OPTIONS from trusted origins and includes Vary: Origin', async () => {
+    it('allows localhost preflight only in dev (worker itself on localhost)', async () => {
       const trustedOrigin = 'https://localhost:5173';
-      const req = new Request('https://nexus.test/api/rooms', {
+      const prodReq = new Request('https://voidchat.test/api/rooms', {
+        method: 'OPTIONS',
+        headers: { Origin: trustedOrigin, 'Access-Control-Request-Method': 'POST' },
+      });
+      expect((await worker.fetch(prodReq, mockEnv)).status).toBe(403);
+      const req = new Request('http://localhost:8787/api/rooms', {
         method: 'OPTIONS',
         headers: {
           Origin: trustedOrigin,
@@ -88,10 +90,10 @@ describe('NEXUS Production Security Hardening & Negative Fuzzing', () => {
     });
 
     it('allows same-origin API requests and emits full suite of security headers', async () => {
-      const req = new Request('https://nexus.test/api/rooms', {
+      const req = new Request('https://voidchat.test/api/rooms', {
         method: 'POST',
         headers: {
-          Origin: 'https://nexus.test',
+          Origin: 'https://voidchat.test',
           'Content-Type': 'application/json',
         },
       });

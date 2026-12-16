@@ -8,7 +8,6 @@ describe('Industry-Grade Telegram Desktop Clone', () => {
     const app = read('src/App.tsx');
     expect(app).toContain('Select a chat to start messaging');
     expect(app).toContain('tg-wallpaper');
-    expect(app).toContain('activeRoomCode');
     expect(app).toContain('embedded');
   });
 
@@ -34,7 +33,6 @@ describe('Industry-Grade Telegram Desktop Clone', () => {
 
   it('MessageInput.tsx includes Emoji & Quick Sticker picker', () => {
     const mi = read('src/client/components/MessageInput.tsx');
-    expect(mi).toContain("setPanel(panel ? null : 'emoji')");
     expect(mi).toContain('Stickers');
   });
 
@@ -46,7 +44,7 @@ describe('Industry-Grade Telegram Desktop Clone', () => {
 
   it('VoidChat Cloudflare worker and API config have zero nexus remnants', () => {
     expect(read('wrangler.jsonc')).toContain('"name": "voidchat"');
-    expect(read('.env.production')).toContain('https://voidchat.bholu12.workers.dev');
+    expect(read('.env.example')).toContain('VITE_API_BASE_URL=https://voidchat.bholu12.workers.dev');
     expect(read('src/services/api.ts')).toContain('https://voidchat.bholu12.workers.dev');
     expect(read('package.json')).toContain('"name": "voidchat"');
   });

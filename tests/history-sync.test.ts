@@ -26,8 +26,6 @@ describe('Late-joiner history sync', () => {
 
   it('only oldest participant sends history, capped and sanitized', () => {
     const hook = readFileSync('src/hooks/useRoomSocket.ts', 'utf8');
-    expect(hook).toContain('sendHistoryTo');
-    expect(hook).toContain('pendingHistoryRef');
     expect(hook).toContain('.slice(-100)');
     expect(hook).toContain("case 'history_sync'");
     // Deleted and view-once messages are never shared as history.

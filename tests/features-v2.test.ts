@@ -15,7 +15,7 @@ import {
   decryptMessage,
 } from '../src/crypto/e2e.ts';
 
-describe('NEXUS Feature Upgrade V2 Specifications', () => {
+describe('VoidChat Feature Upgrade V2 Specifications', () => {
   describe('Disappearing Messages TTL Formatting', () => {
     it('correctly labels standard TTL intervals', () => {
       expect(formatTtlLabel(0)).toBe('Off');
