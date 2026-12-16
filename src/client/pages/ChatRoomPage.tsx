@@ -70,6 +70,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     maxParticipants,
     participants,
     timeline,
+    hasMoreHistory,
+    loadingOlderHistory,
+    loadOlderHistory,
     peerTyping,
     peerLastSeen,
     blockedParticipantIds,
@@ -117,17 +120,21 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   // and never from blocked participants) while the tab may be inactive.
   const seenIncomingIdsRef = useRef<Set<string>>(new Set());
   const historySeededRef = useRef(false);
+  const historySeededAtRef = useRef(0);
   useEffect(() => {
     // First non-empty timeline is history load: mark seen, never notify.
     const seeding = !historySeededRef.current && timeline.length > 0;
-    if (seeding) historySeededRef.current = true;
+    if (seeding) { historySeededRef.current = true; historySeededAtRef.current = Date.now(); }
     let muted = false;
     try { muted = localStorage.getItem(`voidchat-muted-${roomCode}`) === '1'; } catch { /* ignore */ }
     for (const item of timeline) {
       if (item.kind !== 'message' || item.senderId === participantId) continue;
       if (seenIncomingIdsRef.current.has(item.id)) continue;
       seenIncomingIdsRef.current.add(item.id);
-      if (!seeding && !muted && !blockedParticipantIds.has(item.senderId) && !item.text?.startsWith('[[SILENT]]')) notifyIncomingMessage();
+      // Scroll-loaded older pages prepend unseen ids with old
+      // timestamps: history, not new messages — never notify for them.
+      const isOldHistory = historySeededAtRef.current > 0 && item.timestamp < historySeededAtRef.current - 60_000;
+      if (!seeding && !isOldHistory && !muted && !blockedParticipantIds.has(item.senderId) && !item.text?.startsWith('[[SILENT]]')) notifyIncomingMessage();
     }
     // Cap the seen set (oldest first) so long rooms don't leak memory.
     if (seenIncomingIdsRef.current.size > 2000) {
@@ -514,6 +521,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             roomCode={roomCode}
             currentUserName={displayName}
             onForward={handleForward}
+            hasMoreHistory={hasMoreHistory}
+            loadingOlderHistory={loadingOlderHistory}
+            onLoadOlder={loadOlderHistory}
           />
 
           {forwardNote && !forwardMsg && <p role="status" className="px-4 py-1 text-xs text-[#6AB3F3] bg-[#17212B]">{forwardNote}</p>}
