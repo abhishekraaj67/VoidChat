@@ -45,6 +45,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [night, setNight] = useState(() => (localStorage.getItem('teamchat-theme') || 'dark') === 'dark');
   const [emojiStatus, setEmojiStatus] = useState(() => localStorage.getItem('teamchat-emoji-status') || '');
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [selected, setSelected] = useState('');
   const [users, setUsers] = useState<string[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
@@ -273,7 +274,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </header>
 
         {/* Mobile folder chips */}
-        <div className="flex md:hidden gap-1 px-3 pb-2 overflow-x-auto" role="tablist" aria-label="Chat folders">
+        <div className="flex md:hidden gap-1 px-3 pb-2 overflow-x-auto no-scrollbar" role="tablist" aria-label="Chat folders">
           {FOLDERS.map((f) => (
             <button key={f.id} type="button" role="tab" aria-selected={folder === f.id}
               onClick={() => setFolder(f.id)}
@@ -359,12 +360,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 {emojiStatus && <span>{emojiStatus}</span>}
               </div>
               <button type="button" className="text-sm text-[#6AB3F3] hover:underline cursor-pointer mt-0.5"
-                onClick={() => {
-                  const v = window.prompt('Set Emoji Status', emojiStatus);
-                  if (v !== null) { setEmojiStatus(v.trim().slice(0, 4)); localStorage.setItem('teamchat-emoji-status', v.trim().slice(0, 4)); }
-                }}>
+                onClick={() => setEmojiPickerOpen((v) => !v)}>
                 Set Emoji Status
               </button>
+              {emojiPickerOpen && (
+                <div className="mt-2 p-2 rounded-xl bg-[#242F3D] flex flex-wrap gap-1.5 items-center">
+                  {['😀', '🔥', '💻', '🎮', '🎧', '✈️', '☕', '💤', '🚀'].map((em) => (
+                    <button key={em} type="button" onClick={() => { setEmojiStatus(em); localStorage.setItem('teamchat-emoji-status', em); setEmojiPickerOpen(false); }}
+                      className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer text-base">{em}</button>
+                  ))}
+                  {emojiStatus && (
+                    <button type="button" onClick={() => { setEmojiStatus(''); localStorage.removeItem('teamchat-emoji-status'); setEmojiPickerOpen(false); }}
+                      className="text-xs text-rose-400 px-2 py-1 rounded hover:bg-white/10 cursor-pointer ml-auto">Clear</button>
+                  )}
+                </div>
+              )}
               {stories.length > 0 && (
                 <div className="flex gap-2 mt-3 overflow-x-auto">
                   {stories.map((st) => (
@@ -390,7 +400,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <span className={`block w-4 h-4 rounded-full bg-white transition-transform ${night ? 'translate-x-[18px]' : ''}`} />
                 </span>)}
             </div>
-            <div className="mt-auto px-5 py-4 text-[13px] text-[#5D7285]">Team Chat</div>
+            <div className="mt-auto px-5 py-4 flex items-center justify-between text-[13px] text-[#5D7285] border-t border-black/30">
+              <span>VoidChat · Team Chat</span>
+              <button type="button" onClick={() => { localStorage.removeItem('teamchat-token'); localStorage.removeItem('teamchat-user'); window.location.reload(); }}
+                className="text-rose-400 hover:underline cursor-pointer text-xs">Log Out</button>
+            </div>
           </div>
           <button type="button" aria-label="Close menu" className="flex-1 bg-black/50 cursor-pointer" onClick={() => setDrawerOpen(false)} />
         </div>

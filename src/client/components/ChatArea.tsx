@@ -228,13 +228,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 320);
         }
       }}
-      className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-3 sm:px-6 sm:py-5 text-sm font-sans select-text"
+      className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-3 sm:px-6 sm:py-5 text-sm font-sans select-text flex flex-col"
     >
       {/* Empty state — shown when there are 0 real chat messages */}
       {!hasChatMessages && timeline.length === 0 && !suppressEmptyState && (
         <div
           id="empty-chat-state"
-          className="flex flex-col items-center justify-center py-10 sm:py-16 text-center select-none animate-in fade-in duration-200"
+          className="my-auto flex flex-col items-center justify-center py-10 sm:py-16 text-center select-none animate-in fade-in duration-200"
         >
           <div className="w-10 h-10 rounded-xl bg-[#17212B] border border-[#242F3D] flex items-center justify-center text-[#8B9BAB] mb-3 shadow-xs">
             <MessageSquare className="w-4 h-4 text-[#3390EC]/70" />
@@ -266,7 +266,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
         const msg = item as ChatMessage;
         const isChannel = chatKind === 'channel';
-        const isOwn = !isChannel && msg.senderId === currentUserId;
+        const isOwn = !isChannel && (msg.senderId === currentUserId || (Boolean(currentUserName) && msg.senderName.toLowerCase() === currentUserName.toLowerCase()));
         const prevTs = index > 0 ? timeline[index - 1].timestamp : 0;
         const newDay = !prevTs || dayLabel(prevTs) !== dayLabel(msg.timestamp) || new Date(prevTs).getDate() !== new Date(msg.timestamp).getDate();
         const nextItem = index < timeline.length - 1 ? timeline[index + 1] : null;

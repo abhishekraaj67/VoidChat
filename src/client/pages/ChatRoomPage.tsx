@@ -335,12 +335,13 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           roomCode={roomCode}
           chatTitle={chatTitle}
           chatKind={chatKind}
-          isGroup={roomMode === 'group'}
+          isGroup={chatKind === 'chat' && roomMode === 'group'}
+          embedded={embedded}
           chatSubtitle={
             peerTyping ? 'typing...'
             : chatKind === 'channel' ? chatSubtitle
             : chatKind === 'saved' ? 'cloud storage'
-            : roomMode === 'group' ? `${participants.length} members${participants.length > 1 ? `, ${participants.length} online` : ''}`
+            : roomMode === 'group' ? `${participants.length} ${participants.length === 1 ? 'member' : 'members'}${participants.length > 1 ? `, ${participants.length} online` : ''}`
             : participants.length >= 2 ? 'online'
             : peerLastSeen ? 'last seen recently' : 'last seen recently'
           }
