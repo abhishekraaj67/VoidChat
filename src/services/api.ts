@@ -28,10 +28,12 @@ export const DEFAULT_PRODUCTION_URL = 'https://voidchat.bholu12.workers.dev';
  */
 export function isNativeMobileApp(): boolean {
   if (typeof window === 'undefined') return false;
+  const capacitor = (window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
   return Boolean(
-    (window as any).Capacitor ||
-    window.location.protocol === 'capacitor:' ||
-    window.location.protocol === 'file:'
+    capacitor?.isNativePlatform?.() ||
+    window.location.protocol === 'capacitor:'
+    // NOTE: 'file:' is deliberately not treated as native — a saved web
+    // page opened from disk must not silently talk to production.
   );
 }
 
@@ -47,7 +49,7 @@ export function getShareableOrigin(): string {
 
 /**
  * Resolves the API base URL for REST endpoints.
- * Prioritizes VITE_API_BASE_URL env, localStorage override, Capacitor native detection, or relative origin.
+ * Prioritizes VITE_API_BASE_URL env, Capacitor native detection, or relative origin.
  */
 function validBaseUrl(value: unknown): string | null {
   if (typeof value !== 'string' || !value.trim()) return null;
@@ -69,12 +71,6 @@ export function getApiBaseUrl(): string {
     if (configured) return configured;
   }
 
-  if (typeof window !== 'undefined' && window.localStorage) {
-    // A stored override must never silently redirect room traffic to an
-    // arbitrary/insecure server; only https (or local http) origins count.
-    const custom = validBaseUrl(window.localStorage.getItem('nexus_relay_url'));
-    if (custom) return custom;
-  }
 
   // Inside Capacitor native app (Android/iOS) or packaged mobile webview
   if (isNativeMobileApp()) {
@@ -92,6 +88,17 @@ async function fetchWithTimeout(input: string, init: RequestInit): Promise<Respo
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Bearer token (native) — web relies on the HttpOnly cookie instead. */
+function authHeaders(): Record<string, string> {
+  let token = '';
+  try {
+    token = typeof localStorage !== 'undefined' ? localStorage.getItem('voidchat-token') || '' : '';
+  } catch {
+    token = '';
+  }
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -207,7 +214,8 @@ export async function ensureRoom(code: string): Promise<void> {
   const base = getApiBaseUrl();
   const res = await fetchWithTimeout(`${base}/api/rooms/${normalized}/ensure`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ mode: 'group' }),
   });
   if (!res.ok) {
@@ -220,91 +228,270 @@ export async function ensureRoom(code: string): Promise<void> {
 export async function getRoomHistory(code: string): Promise<Array<{messageId:string;senderId:string;senderName:string;plainText:string|null;timestamp:number;storedAt?:number}>> {
   const normalized = normalizeRoomCode(code);
   const base = getApiBaseUrl();
-  const res = await fetchWithTimeout(`${base}/api/rooms/${normalized}/history`, { method: 'GET' });
-  if (!res.ok) return [];
+  const res = await fetchWithTimeout(`${base}/api/rooms/${normalized}/history`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: { ...authHeaders() },
+  });
+  // Auth/permission failure is NOT the same as empty history — surface it.
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({})) as { error?: string };
+    throw new ApiError(data.error || 'Could not load chat history', res.status);
+  }
   const data = await res.json().catch(() => null) as { messages?: unknown[] } | null;
-  if (!data || !Array.isArray(data.messages)) return [];
+  if (!data || !Array.isArray(data.messages)) {
+    throw new ApiError('History server returned an invalid response.', res.status);
+  }
   return data.messages.filter((m): m is {messageId:string;senderId:string;senderName:string;plainText:string|null;timestamp:number;storedAt?:number} =>
-    !!m && typeof m === 'object' && typeof (m as {plainText?: unknown}).plainText === 'string')
+    !!m && typeof m === 'object' &&
+    typeof (m as {messageId?: unknown}).messageId === 'string' &&
+    typeof (m as {senderId?: unknown}).senderId === 'string' &&
+    typeof (m as {senderName?: unknown}).senderName === 'string' &&
+    typeof (m as {plainText?: unknown}).plainText === 'string' &&
+    isFiniteNumber((m as {timestamp?: unknown}).timestamp))
     .map((m) => ({ ...m, timestamp: m.storedAt && Math.abs(m.storedAt - m.timestamp) > 30 * 24 * 3600_000 ? m.storedAt : m.timestamp }));
 }
 
 export interface ChatGroup { id: string; name: string; createdBy: string; members: string[]; roomCode: string; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string }
-async function apiJson(path: string, init?: RequestInit) {
-  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('teamchat-token') || '' : '';
-  const res = await fetch(`${getApiBaseUrl()}${path}`, { headers: { 'Content-Type': 'application/json', Authorization: token ? `Bearer ${token}` : '' }, ...init });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError((data as {error?:string}).error || 'Request failed', res.status);
+async function apiJson(path: string, init?: RequestInit): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(`${getApiBaseUrl()}${path}`, {
+      ...init,
+      // Cookie session on web (incl. cross-origin VITE_API_BASE_URL builds);
+      // Bearer token additionally on native. Caller headers can add to,
+      // but never replace, the auth/content headers.
+      credentials: 'include',
+      headers: {
+        ...(init?.headers as Record<string, string> | undefined),
+        'Content-Type': 'application/json',
+        ...authHeaders(),
+      },
+    });
+  } catch {
+    throw new ApiError('Network error. Check connection.');
+  }
+  const data: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const message = (data as { error?: unknown })?.error;
+    throw new ApiError(typeof message === 'string' ? message : 'Request failed', res.status);
+  }
   return data;
 }
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+function stringArray(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+function requireRoomCode(data: unknown): string {
+  const roomCode = isRecord(data) ? data.roomCode : undefined;
+  if (typeof roomCode !== 'string' || !roomCode) {
+    throw new ApiError('Server returned an invalid response (no room code).');
+  }
+  return roomCode;
+}
+function asGroup(v: unknown): ChatGroup | null {
+  if (!isRecord(v) || typeof v.id !== 'string' || typeof v.name !== 'string') return null;
+  return {
+    id: v.id,
+    name: v.name,
+    createdBy: typeof v.createdBy === 'string' ? v.createdBy : '',
+    members: stringArray(v.members),
+    roomCode: typeof v.roomCode === 'string' ? v.roomCode : '',
+    admins: stringArray(v.admins),
+    onlyAdminsPost: Boolean(v.onlyAdminsPost),
+    topics: stringArray(v.topics),
+    inviteCode: typeof v.inviteCode === 'string' ? v.inviteCode : undefined,
+  };
+}
+function asChannel(v: unknown): ChatChannel | null {
+  if (!isRecord(v) || typeof v.id !== 'string' || typeof v.name !== 'string') return null;
+  return {
+    id: v.id,
+    name: v.name,
+    owner: typeof v.owner === 'string' ? v.owner : '',
+    subscribers: stringArray(v.subscribers),
+    roomCode: typeof v.roomCode === 'string' ? v.roomCode : '',
+  };
+}
 export async function listUsers(q = ''): Promise<string[]> {
-  return ((await apiJson(`/api/users?q=${encodeURIComponent(q)}`)) as {users:string[]}).users || [];
+  const data = await apiJson(`/api/users?q=${encodeURIComponent(q)}`);
+  return stringArray(isRecord(data) ? data.users : undefined);
 }
 export async function listGroups(): Promise<ChatGroup[]> {
-  return ((await apiJson('/api/groups')) as {groups:ChatGroup[]}).groups || [];
+  const data = await apiJson('/api/groups');
+  const groups = isRecord(data) && Array.isArray(data.groups) ? data.groups : [];
+  return groups.map(asGroup).filter((g): g is ChatGroup => g !== null);
 }
-export async function createGroup(name: string, createdBy: string): Promise<ChatGroup> {
-  return ((await apiJson('/api/groups', { method: 'POST', body: JSON.stringify({ name, createdBy }) })) as {group:ChatGroup}).group;
+// Identity always comes from the session token server-side; the legacy
+// identity parameters below are kept only so existing UI callers compile.
+export async function createGroup(name: string, _createdBy?: string): Promise<ChatGroup> {
+  const data = await apiJson('/api/groups', { method: 'POST', body: JSON.stringify({ name }) });
+  const group = asGroup(isRecord(data) ? data.group : undefined);
+  if (!group) throw new ApiError('Server returned an invalid response (no group).');
+  return group;
 }
-export async function openPersonal(me: string, other: string): Promise<string> {
-  return ((await apiJson('/api/personal', { method: 'POST', body: JSON.stringify({ me, other }) })) as {roomCode:string}).roomCode;
+export async function openPersonal(_me: string, other: string): Promise<string> {
+  return requireRoomCode(await apiJson('/api/personal', { method: 'POST', body: JSON.stringify({ other }) }));
 }
-export async function openGroup(group: ChatGroup, username: string): Promise<string> {
-  await apiJson('/api/groups/join', { method: 'POST', body: JSON.stringify({ id: group.id, username }) }).catch(() => undefined);
-  return ((await apiJson('/api/group-open', { method: 'POST', body: JSON.stringify({ roomCode: group.roomCode }) })) as {roomCode:string}).roomCode;
+export async function openGroup(group: ChatGroup, _username?: string): Promise<string> {
+  try {
+    await apiJson('/api/groups/join', { method: 'POST', body: JSON.stringify({ id: group.id }) });
+  } catch (err) {
+    // Join failure is only non-fatal when we already hold the room code
+    // (already a member); otherwise surface it instead of opening blind.
+    if (!group.roomCode) throw err;
+  }
+  return requireRoomCode(await apiJson('/api/group-open', { method: 'POST', body: JSON.stringify({ roomCode: group.roomCode }) }));
 }
 
 /** Phase 2: channels (broadcast) + Saved Messages. */
 export interface ChatChannel { id: string; name: string; owner: string; subscribers: string[]; roomCode: string }
 export async function listChannels(q = ''): Promise<ChatChannel[]> {
-  return ((await apiJson(`/api/channels?q=${encodeURIComponent(q)}`)) as {channels:ChatChannel[]}).channels || [];
+  const data = await apiJson(`/api/channels?q=${encodeURIComponent(q)}`);
+  const channels = isRecord(data) && Array.isArray(data.channels) ? data.channels : [];
+  return channels.map(asChannel).filter((c): c is ChatChannel => c !== null);
 }
-export async function createChannel(name: string, createdBy: string): Promise<ChatChannel> {
-  return ((await apiJson('/api/channels', { method: 'POST', body: JSON.stringify({ name, createdBy }) })) as {channel:ChatChannel}).channel;
+export async function createChannel(name: string, _createdBy?: string): Promise<ChatChannel> {
+  const data = await apiJson('/api/channels', { method: 'POST', body: JSON.stringify({ name }) });
+  const channel = asChannel(isRecord(data) ? data.channel : undefined);
+  if (!channel) throw new ApiError('Server returned an invalid response (no channel).');
+  return channel;
 }
-export async function openChannel(channel: ChatChannel, username: string): Promise<string> {
-  await apiJson('/api/channels/subscribe', { method: 'POST', body: JSON.stringify({ id: channel.id, username }) }).catch(() => undefined);
-  return ((await apiJson('/api/channel-open', { method: 'POST', body: JSON.stringify({ roomCode: channel.roomCode }) })) as {roomCode:string}).roomCode;
+export async function openChannel(channel: ChatChannel, _username?: string): Promise<string> {
+  try {
+    await apiJson('/api/channels/subscribe', { method: 'POST', body: JSON.stringify({ id: channel.id }) });
+  } catch (err) {
+    if (!channel.roomCode) throw err;
+  }
+  return requireRoomCode(await apiJson('/api/channel-open', { method: 'POST', body: JSON.stringify({ roomCode: channel.roomCode }) }));
 }
-export async function openSavedMessages(me: string): Promise<string> {
-  return ((await apiJson('/api/saved', { method: 'POST', body: JSON.stringify({ me }) })) as {roomCode:string}).roomCode;
+export async function openSavedMessages(_me?: string): Promise<string> {
+  return requireRoomCode(await apiJson('/api/saved', { method: 'POST', body: '{}' }));
 }
 /** Stored post: channel post/comment or Saved Messages note (no peer needed). */
 export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number }): Promise<void> {
-  await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/post`, { method: 'POST', body: JSON.stringify(body) });
+  // Sender identity is taken from the session server-side; don't send it.
+  const { messageId, text, timestamp } = body;
+  await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/post`, {
+    method: 'POST',
+    body: JSON.stringify({ messageId, text, timestamp }),
+  });
 }
 
 /** Phase 3: polls. */
 export interface ChatPoll { id: string; question: string; options: string[]; votes: number[]; voters: Record<string, number>; createdBy: string }
-export async function createPoll(roomCode: string, question: string, options: string[], senderName: string, senderId: string): Promise<ChatPoll> {
-  return ((await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/poll`, { method: 'POST', body: JSON.stringify({ question, options, senderName, senderId }) })) as {poll:ChatPoll}).poll;
+function asPoll(v: unknown): ChatPoll | null {
+  if (!isRecord(v) || typeof v.id !== 'string' || typeof v.question !== 'string') return null;
+  return {
+    id: v.id,
+    question: v.question,
+    options: stringArray(v.options),
+    votes: Array.isArray(v.votes) ? v.votes.filter(isFiniteNumber) : [],
+    voters: isRecord(v.voters)
+      ? Object.fromEntries(Object.entries(v.voters).filter(([, n]) => isFiniteNumber(n)) as Array<[string, number]>)
+      : {},
+    createdBy: typeof v.createdBy === 'string' ? v.createdBy : '',
+  };
 }
-export async function votePoll(roomCode: string, pollId: string, option: number, username: string): Promise<ChatPoll> {
-  return ((await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/poll-vote`, { method: 'POST', body: JSON.stringify({ pollId, option, username }) })) as {poll:ChatPoll}).poll;
+export async function createPoll(roomCode: string, question: string, options: string[], _senderName?: string, _senderId?: string): Promise<ChatPoll> {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/poll`, { method: 'POST', body: JSON.stringify({ question, options }) });
+  const poll = asPoll(isRecord(data) ? data.poll : undefined);
+  if (!poll) throw new ApiError('Server returned an invalid response (no poll).');
+  return poll;
+}
+export async function votePoll(roomCode: string, pollId: string, option: number, _username?: string): Promise<ChatPoll> {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/poll-vote`, { method: 'POST', body: JSON.stringify({ pollId, option }) });
+  const poll = asPoll(isRecord(data) ? data.poll : undefined);
+  if (!poll) throw new ApiError('Server returned an invalid response (no poll).');
+  return poll;
 }
 export async function listPolls(roomCode: string): Promise<ChatPoll[]> {
-  return ((await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/polls`)) as {polls:ChatPoll[]}).polls || [];
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/polls`);
+  const polls = isRecord(data) && Array.isArray(data.polls) ? data.polls : [];
+  return polls.map(asPoll).filter((p): p is ChatPoll => p !== null);
 }
 
 /** Phase 4: profile / privacy / blocked / sessions / 2FA. */
 export interface Profile { username: string; displayName: string; bio: string; photo: string; privacy: { lastSeen: string; photo: string }; blocked: string[]; totpEnabled: boolean }
-export async function getProfile(): Promise<Profile> { return ((await apiJson('/api/profile')) as {profile:Profile}).profile; }
+export async function getProfile(): Promise<Profile> {
+  const data = await apiJson('/api/profile');
+  const p = isRecord(data) ? data.profile : undefined;
+  if (!isRecord(p) || typeof p.username !== 'string') {
+    throw new ApiError('Server returned an invalid response (no profile).');
+  }
+  return {
+    username: p.username,
+    displayName: typeof p.displayName === 'string' ? p.displayName : p.username,
+    bio: typeof p.bio === 'string' ? p.bio : '',
+    photo: typeof p.photo === 'string' ? p.photo : '',
+    privacy: isRecord(p.privacy)
+      ? {
+          lastSeen: typeof p.privacy.lastSeen === 'string' ? p.privacy.lastSeen : 'everyone',
+          photo: typeof p.privacy.photo === 'string' ? p.privacy.photo : 'everyone',
+        }
+      : { lastSeen: 'everyone', photo: 'everyone' },
+    blocked: stringArray(p.blocked),
+    totpEnabled: Boolean(p.totpEnabled),
+  };
+}
 export async function updateProfile(body: Record<string, unknown>): Promise<void> { await apiJson('/api/profile', { method: 'POST', body: JSON.stringify(body) }); }
-export async function listSessions(): Promise<Array<{id:string;createdAt:number}>> { return ((await apiJson('/api/sessions')) as {sessions:Array<{id:string;createdAt:number}>}).sessions || []; }
+export async function listSessions(): Promise<Array<{id:string;createdAt:number}>> {
+  const data = await apiJson('/api/sessions');
+  const sessions = isRecord(data) && Array.isArray(data.sessions) ? data.sessions : [];
+  return sessions.filter(
+    (x): x is { id: string; createdAt: number } =>
+      isRecord(x) && typeof x.id === 'string' && isFiniteNumber(x.createdAt)
+  );
+}
 export async function revokeSessions(): Promise<void> { await apiJson('/api/sessions/revoke', { method: 'POST', body: '{}' }); }
-export async function setup2fa(): Promise<{secret:string;otpauth:string}> { return apiJson('/api/2fa/setup', { method: 'POST', body: '{}' }) as Promise<{secret:string;otpauth:string}>; }
+export async function setup2fa(): Promise<{secret:string;otpauth:string}> {
+  const data = await apiJson('/api/2fa/setup', { method: 'POST', body: '{}' });
+  if (!isRecord(data) || typeof data.secret !== 'string' || typeof data.otpauth !== 'string') {
+    throw new ApiError('Server returned an invalid response (no 2FA secret).');
+  }
+  return { secret: data.secret, otpauth: data.otpauth };
+}
 export async function enable2fa(code: string): Promise<void> { await apiJson('/api/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) }); }
-export async function disable2fa(): Promise<void> { await apiJson('/api/2fa/disable', { method: 'POST', body: '{}' }); }
+export async function disable2fa(code: string): Promise<void> { await apiJson('/api/2fa/disable', { method: 'POST', body: JSON.stringify({ code }) }); }
+export async function logout(): Promise<void> { await apiJson('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => undefined); }
 
 /** Phase 5: group management. */
 export async function manageGroup(id: string, action: string, target?: string, value?: boolean): Promise<ChatGroup> {
-  return ((await apiJson('/api/groups/manage', { method: 'POST', body: JSON.stringify({ id, action, target, value }) })) as {group:ChatGroup}).group;
+  const data = await apiJson('/api/groups/manage', { method: 'POST', body: JSON.stringify({ id, action, target, value }) });
+  const group = asGroup(isRecord(data) ? data.group : undefined);
+  if (!group) throw new ApiError('Server returned an invalid response (no group).');
+  return group;
 }
 export async function groupByInvite(code: string): Promise<ChatGroup> {
-  return ((await apiJson(`/api/groups/invite?code=${encodeURIComponent(code)}`)) as {group:ChatGroup}).group;
+  const data = await apiJson(`/api/groups/invite?code=${encodeURIComponent(code)}`);
+  const group = asGroup(isRecord(data) ? data.group : undefined);
+  if (!group) throw new ApiError('Server returned an invalid response (no group).');
+  return group;
 }
 
 /** Phase 6: stories. */
 export interface Story { id: string; username: string; text: string; photo?: string; createdAt: number }
-export async function listStories(): Promise<Story[]> { return ((await apiJson('/api/stories')) as {stories:Story[]}).stories || []; }
-export async function postStory(text: string, photo?: string): Promise<Story> { return ((await apiJson('/api/stories', { method: 'POST', body: JSON.stringify({ text, photo }) })) as {story:Story}).story; }
+function asStory(v: unknown): Story | null {
+  if (!isRecord(v) || typeof v.id !== 'string' || typeof v.username !== 'string') return null;
+  return {
+    id: v.id,
+    username: v.username,
+    text: typeof v.text === 'string' ? v.text : '',
+    photo: typeof v.photo === 'string' ? v.photo : undefined,
+    createdAt: isFiniteNumber(v.createdAt) ? v.createdAt : 0,
+  };
+}
+export async function listStories(): Promise<Story[]> {
+  const data = await apiJson('/api/stories');
+  const stories = isRecord(data) && Array.isArray(data.stories) ? data.stories : [];
+  return stories.map(asStory).filter((x): x is Story => x !== null);
+}
+export async function postStory(text: string, photo?: string): Promise<Story> {
+  const data = await apiJson('/api/stories', { method: 'POST', body: JSON.stringify({ text, photo }) });
+  const story = asStory(isRecord(data) ? data.story : undefined);
+  if (!story) throw new ApiError('Server returned an invalid response (no story).');
+  return story;
+}
