@@ -58,7 +58,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           value={searchQuery}
           onChange={(e) => onQueryChange(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Search encrypted messages (in-memory)..."
+          placeholder="Search messages in this chat..." aria-label="Search messages in this chat"
           className="w-full bg-[#17212B] border border-[#242F3D] focus:border-[#3390EC]/60 rounded-lg px-3 py-1.5 text-[#FFFFFF] placeholder-[#8B9BAB] focus:outline-none"
         />
         <span
@@ -87,7 +87,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             onClick={onPrevMatch}
             disabled={totalMatches === 0}
             className="p-1 rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF] disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
-            title="Previous match (Shift+Enter)"
+            title="Previous match (Shift+Enter)" aria-label="Previous match"
           >
             <ChevronUp className="w-4 h-4" />
           </button>
@@ -96,7 +96,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             onClick={onNextMatch}
             disabled={totalMatches === 0}
             className="p-1 rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF] disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
-            title="Next match (Enter)"
+            title="Next match (Enter)" aria-label="Next match"
           >
             <ChevronDown className="w-4 h-4" />
           </button>
@@ -107,7 +107,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           type="button"
           onClick={onClose}
           className="p-1 rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-rose-400 transition-colors cursor-pointer"
-          title="Close search (Esc)"
+          title="Close search (Esc)" aria-label="Close search"
         >
           <X className="w-4 h-4" />
         </button>

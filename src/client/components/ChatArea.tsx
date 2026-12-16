@@ -75,10 +75,14 @@ function getFileIcon(filename: string, mimeType: string) {
 
 function renderSpecialText(msg: ChatMessage, roomCode: string, username: string, searchQuery?: string): React.ReactNode {
   const text = msg.text || '';
-  const poll = text.match(/^\[\[POLL:([^\]]+)\]\]/);
+  // Marker UI only for exact structured shapes our own composer emits;
+  // anything else renders as plain text so typed markers can't spoof UI.
+  const poll = text.match(/^\[\[POLL:([A-Za-z0-9_-]{1,64})\]\]$/);
   if (poll) return <PollCard roomCode={roomCode} pollId={poll[1]} username={username} />;
-  if (text.startsWith('[[STICKER]]')) return <span className="text-6xl leading-none">{text.slice(11)}</span>;
-  if (text.startsWith('[[GIF]]')) return <span className="inline-block text-6xl leading-none animate-bounce" title="GIF">{text.slice(7)}</span>;
+  const sticker = text.match(/^\[\[STICKER\]\](\p{Extended_Pictographic}\uFE0F?)$/u);
+  if (sticker) return <span className="text-6xl leading-none">{sticker[1]}</span>;
+  const gif = text.match(/^\[\[GIF\]\](\p{Extended_Pictographic}\uFE0F?)$/u);
+  if (gif) return <span className="inline-block text-6xl leading-none animate-bounce" title="GIF">{gif[1]}</span>;
   let body = text; let prefix: React.ReactNode = null;
   if (body.startsWith('[[SILENT]]')) { body = body.slice(10); prefix = <span title="Silent message">🔕 </span>; }
   const fwd = body.match(/^\[\[FWD:([^\]]+)\]\]\s?/);
@@ -100,7 +104,7 @@ const isEmojiOnly = (t: string) => {
   return clean.length > 0 && clean.length <= 12 && !/[A-Za-z0-9]/.test(clean) && /\p{Extended_Pictographic}/u.test(clean);
 };
 
-function DeliveryStatus({
+const DeliveryStatus = React.memo(function DeliveryStatus({
   msg,
   onRetry,
 }: {
@@ -136,7 +140,7 @@ function DeliveryStatus({
     );
   }
   return <Check className="w-3.5 h-3.5 text-[#A9BCCB]" aria-label="Sent" />;
-}
+});
 
 export const ChatArea: React.FC<ChatAreaProps> = ({
   timeline,
@@ -162,6 +166,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   chatTitle = '',
 }) => {
   const [activeActionMenuId, setActiveActionMenuId] = React.useState<string | null>(null);
+  const [hoveredId, setHoveredId] = React.useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
@@ -348,6 +353,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           )}
           <div
             id={`msg-container-${msg.id}`}
+            onMouseEnter={() => setHoveredId(msg.id)}
+            onMouseLeave={() => setHoveredId((h) => (h === msg.id ? null : h))}
             onContextMenu={(e) => {
               e.preventDefault();
               setActiveActionMenuId(msg.id);
@@ -395,6 +402,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               ) : msg.isViewOnce ? (
                 <div
                   id={`chat-viewonce-${msg.id}`}
+                  role={!isOwn && !msg.isViewed ? 'button' : undefined}
+                  tabIndex={!isOwn && !msg.isViewed ? 0 : undefined}
+                  aria-label={!isOwn && !msg.isViewed ? 'View once photo, tap to view' : undefined}
+                  onKeyDown={(e) => {
+                    if ((e.key === 'Enter' || e.key === ' ') && !isOwn && !msg.isViewed && attachment?.dataUrl) {
+                      e.preventDefault();
+                      onOpenViewOnce(attachment.dataUrl, msg.senderName, msg.id);
+                    }
+                  }}
                   className={`p-3 sm:p-3.5 rounded-2xl text-xs w-full transition-all border ${
                     msg.isViewed
                       ? 'bg-[#17212B] border-[#242F3D] text-[#8B9BAB]'
@@ -498,6 +514,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   {isImage && (
                     <div className="mt-2.5 rounded-lg overflow-hidden border border-[#242F3D] bg-[#0E1621] max-h-64 flex items-center justify-center">
                       <img
+                        loading="lazy"
                         src={attachment.dataUrl}
                         alt={attachment.name}
                         referrerPolicy="no-referrer"
@@ -547,6 +564,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   {/* Quoted Reply Preview (if message is a reply) */}
                   {msg.replyTo && (
                     <div
+                      role="button" tabIndex={0} aria-label="Jump to replied message"
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); scrollToMessage(msg.replyTo!.messageId || msg.replyTo!.id); } }}
                       onClick={(e) => {
                         e.stopPropagation();
                         scrollToMessage(msg.replyTo!.messageId || msg.replyTo!.id);
@@ -587,8 +606,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         <Pin className="w-2.5 h-2.5 fill-[#3390EC]/20" />
                       </span>
                     )}
-                    {isChannel && <span className="flex items-center gap-1 mr-1"><Eye className="w-3.5 h-3.5" />1</span>}
-                    <span>{formatTimestamp(msg.timestamp)}</span>
+                                        <span>{formatTimestamp(msg.timestamp)}</span>
 
                     {/* Delivery receipts */}
                     {isOwn && (
@@ -600,7 +618,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 </div>
               )}
 
-              {/* Action Toolbar on Hover (Desktop) & Tap (Mobile) */}
+              {/* Action Toolbar: mounted only on hover/active (perf) */}
+              {(hoveredId === msg.id || activeActionMenuId === msg.id) && (
               <div
                 className={`message-action-wrapper absolute z-30 transition-all duration-150 ${
                   isOwn
@@ -656,6 +675,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   } : undefined}
                 />
               </div>
+              )}
             </div>
 
             {onForward && !msg.isDeleted && (

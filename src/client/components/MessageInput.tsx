@@ -1,5 +1,6 @@
 
 import React, { useState, useRef, useEffect } from 'react';
+import { secureGet, secureSet } from '../../utils/secure-storage.ts';
 import {
   Send,
   Lock,
@@ -92,19 +93,52 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const [pollOpts, setPollOpts] = useState('');
   const [scheduledNote, setScheduledNote] = useState('');
   const sendRef = useRef(onSendMessage); sendRef.current = onSendMessage;
+  // Single scheduler: every scheduled message is armed exactly once through
+  // armScheduled(), keyed by room+time+text, so restore-on-mount and
+  // schedule-on-send can never double-fire the same item.
+  type SchedItem = { text: string; at: number };
+  const schedTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const armScheduled = (room: string, item: SchedItem) => {
+    const id = `${room}:${item.at}:${item.text}`;
+    if (schedTimersRef.current.has(id)) return;
+    const key = `voidchat-scheduled:${room}`;
+    const timer = setTimeout(() => {
+      schedTimersRef.current.delete(id);
+      sendRef.current(item.text);
+      void secureGet<SchedItem[]>(key).then((rest) =>
+        secureSet(key, (rest || []).filter((q) => !(q.at === item.at && q.text === item.text))));
+    }, Math.max(0, item.at - Date.now()));
+    schedTimersRef.current.set(id, timer);
+  };
   // Restore scheduled messages for this room (basic, client-side timer).
   useEffect(() => {
     if (!roomCode) return;
-    const key = `teamchat-scheduled:${roomCode}`;
-    const queue: Array<{ text: string; at: number }> = JSON.parse(localStorage.getItem(key) || '[]');
-    if (!queue.length) return;
-    const timers = queue.map((item) => setTimeout(() => {
-      sendRef.current(item.text);
-      const rest = (JSON.parse(localStorage.getItem(key) || '[]') as typeof queue).filter((q) => q.at !== item.at);
-      localStorage.setItem(key, JSON.stringify(rest));
-    }, Math.max(0, item.at - Date.now())));
-    setScheduledNote(`${queue.length} scheduled message(s) pending`);
-    return () => timers.forEach(clearTimeout);
+    const key = `voidchat-scheduled:${roomCode}`;
+    let cancelled = false;
+    void (async () => {
+      let queue = await secureGet<SchedItem[]>(key);
+      if (!queue) {
+        // Migrate legacy plaintext queue (old key) into encrypted storage.
+        try {
+          const legacy = JSON.parse(localStorage.getItem(`teamchat-scheduled:${roomCode}`) || '[]') as SchedItem[];
+          if (Array.isArray(legacy) && legacy.length) {
+            queue = legacy;
+            await secureSet(key, queue);
+          }
+        } catch { /* ignore */ }
+        localStorage.removeItem(`teamchat-scheduled:${roomCode}`);
+      }
+      if (cancelled || !queue?.length) return;
+      queue.forEach((item) => armScheduled(roomCode, item));
+      setScheduledNote(`${queue.length} scheduled message(s) pending`);
+    })();
+    return () => {
+      cancelled = true;
+      for (const [id, timer] of schedTimersRef.current) {
+        if (id.startsWith(`${roomCode}:`)) { clearTimeout(timer); schedTimersRef.current.delete(id); }
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode]);
 
   // Voice note recording state
@@ -125,17 +159,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const typingTimerRef = useRef<NodeJS.Timeout | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Draft preserved per chat (localStorage), restored on reopen.
+  // Draft preserved per chat for this tab session only (sessionStorage).
   useEffect(() => {
     if (!roomCode || editingMessage) return;
-    try { setText(localStorage.getItem(`teamchat-draft:${roomCode}`) || ''); } catch { /* private mode */ }
+    try { setText(sessionStorage.getItem(`voidchat-draft:${roomCode}`) || ''); } catch { /* private mode */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode]);
   useEffect(() => {
     if (!roomCode || editingMessage) return;
     try {
-      if (text) localStorage.setItem(`teamchat-draft:${roomCode}`, text);
-      else localStorage.removeItem(`teamchat-draft:${roomCode}`);
+      if (text) sessionStorage.setItem(`voidchat-draft:${roomCode}`, text);
+      else sessionStorage.removeItem(`voidchat-draft:${roomCode}`);
     } catch { /* private mode */ }
   }, [text, roomCode, editingMessage]);
 
@@ -272,12 +306,11 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
     const outgoing = silent ? `[[SILENT]]${trimmed}` : trimmed;
     if (scheduleMin > 0 && !stagedFile) {
-      const at = Date.now() + scheduleMin * 60_000;
-      const key = `teamchat-scheduled:${roomCode}`;
-      const queue = JSON.parse(localStorage.getItem(key) || '[]');
-      queue.push({ text: outgoing, at });
-      localStorage.setItem(key, JSON.stringify(queue));
-      setTimeout(() => sendRef.current(outgoing), scheduleMin * 60_000);
+      const item = { text: outgoing, at: Date.now() + scheduleMin * 60_000 };
+      const key = `voidchat-scheduled:${roomCode}`;
+      void secureGet<Array<{ text: string; at: number }>>(key).then((queue) =>
+        secureSet(key, [...(queue || []), item]));
+      armScheduled(roomCode, item);
       setScheduledNote(`Scheduled in ${scheduleMin} min`);
       setScheduleMin(0);
     } else {
@@ -460,10 +493,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           aria-label="Select file attachment"
         />
 
-        {disabled && disabledReason && (
+        {disabled && (
           <div className="mb-2 flex items-center justify-center gap-1.5 text-xs text-amber-400/90">
             <Lock className="w-3.5 h-3.5" />
-            <span>{disabledReason}</span>
+            <span>{disabledReason || 'Messaging is unavailable right now.'}</span>
           </div>
         )}
 
@@ -485,7 +518,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 restoreDraft();
               }}
               className="p-1 text-[#8B9BAB] hover:text-[#FFFFFF] transition-colors cursor-pointer shrink-0"
-              title="Cancel edit (Esc)"
+              title="Cancel edit (Esc)" aria-label="Cancel edit"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -513,7 +546,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               type="button"
               onClick={onCancelReply}
               className="p-1 text-[#8B9BAB] hover:text-[#FFFFFF] transition-colors cursor-pointer shrink-0"
-              title="Cancel reply (Esc)"
+              title="Cancel reply (Esc)" aria-label="Cancel reply"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -548,7 +581,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               <span className="font-medium truncate">{stagedFile.name}</span>
               <span className="text-[#8B9BAB] shrink-0">({formatFileSize(stagedFile.size)})</span>
 
-              {/* 1× View-Once Toggle for Images */}
+              {isStagedFileImage && (
+                <button type="button" onClick={() => setIsViewOnce((v) => !v)} aria-pressed={isViewOnce}
+                  title={isViewOnce ? 'View once on — photo can be opened one time' : 'Send as view once'}
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer shrink-0 ${isViewOnce ? 'bg-[#3390EC] text-white' : 'bg-[#242F3D] text-[#8B9BAB] hover:text-white'}`}>
+                  <Eye className="w-3.5 h-3.5" /> 1×
+                </button>
+              )}
             </div>
 
             <button
@@ -560,7 +599,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 setIsViewOnce(false);
               }}
               className="p-1 text-[#8B9BAB] hover:text-rose-400 transition-colors cursor-pointer shrink-0"
-              title="Remove attachment"
+              title="Remove attachment" aria-label="Remove attachment"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -585,22 +624,22 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             </div>}
             {panel === 'sticker' && <div className="grid grid-cols-6 gap-2 text-5xl">
               {['😀','😂','❤️','🔥','🎉','👍','😎','🙏','💯','🚀','⭐','👏'].map((e) => (
-                <button key={e} type="button" className="cursor-pointer hover:scale-110 transition-transform" title="Send sticker"
-                  onClick={() => { onSendMessage(`[[STICKER]]${e}`); setPanel(null); }}>{e}</button>))}
+                <button key={e} type="button" disabled={disabled} className="cursor-pointer hover:scale-110 transition-transform disabled:opacity-40 disabled:cursor-not-allowed" title="Send sticker"
+                  onClick={() => { if (!disabled) { onSendMessage(`[[STICKER]]${e}`); setPanel(null); } }}>{e}</button>))}
             </div>}
             {panel === 'gif' && <div>
               <div className="grid grid-cols-6 gap-2 text-5xl">
               {['🎉','🔥','👏','😂','🚀','❤️','⭐','🎵','⚽','🌈','💃','🕺'].map((e) => (
-                <button key={e} type="button" className="cursor-pointer animate-bounce" title="Send GIF"
-                  onClick={() => { onSendMessage(`[[GIF]]${e}`); setPanel(null); }}>{e}</button>))}
+                <button key={e} type="button" disabled={disabled} className="cursor-pointer animate-bounce disabled:opacity-40 disabled:cursor-not-allowed" title="Send GIF"
+                  onClick={() => { if (!disabled) { onSendMessage(`[[GIF]]${e}`); setPanel(null); } }}>{e}</button>))}
               </div>
               <div className="text-[11px] text-[#8B9BAB] mt-1">Built-in animated GIF set (free, no external pack)</div>
             </div>}
             {panel === 'poll' && <div className="space-y-2">
               <input value={pollQ} onChange={(e) => setPollQ(e.target.value)} placeholder="Poll question" className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
               <textarea value={pollOpts} onChange={(e) => setPollOpts(e.target.value)} placeholder={'Options, one per line'} rows={3} className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
-              <button type="button" className="bg-[#3390EC] rounded-full px-4 py-1.5 text-sm cursor-pointer"
-                onClick={() => { const opts = pollOpts.split('\n').map((o) => o.trim()).filter(Boolean); if (pollQ.trim() && opts.length >= 2 && onCreatePoll) { onCreatePoll(pollQ.trim(), opts); setPollQ(''); setPollOpts(''); setPanel(null); } }}>Create poll</button>
+              <button type="button" disabled={disabled} className="bg-[#3390EC] rounded-full px-4 py-1.5 text-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                onClick={() => { const opts = pollOpts.split('\n').map((o) => o.trim()).filter(Boolean); if (!disabled && pollQ.trim() && opts.length >= 2 && onCreatePoll) { onCreatePoll(pollQ.trim(), opts); setPollQ(''); setPollOpts(''); setPanel(null); } }}>Create poll</button>
             </div>}
           </div>
         )}
@@ -673,6 +712,18 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               className="flex-1 min-w-0 bg-transparent text-white text-base leading-[21px] placeholder-[#8B9BAB] focus:outline-none resize-none px-1 py-2 min-h-[40px] max-h-[160px] self-center disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Message"
             />
 
+            <label className={`hidden sm:flex items-center gap-0.5 shrink-0 ${scheduleMin > 0 ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`} title="Schedule send">
+              <Clock3 className="w-[18px] h-[18px]" />
+              <select value={scheduleMin} disabled={disabled || Boolean(stagedFile) || Boolean(editingMessage)}
+                onChange={(e) => setScheduleMin(Number(e.target.value))} aria-label="Schedule send"
+                className="bg-transparent text-xs outline-none cursor-pointer disabled:opacity-40 [&>option]:bg-[#17212B]">
+                <option value={0}>Now</option>
+                <option value={1}>1 min</option>
+                <option value={5}>5 min</option>
+                <option value={15}>15 min</option>
+                <option value={60}>1 hour</option>
+              </select>
+            </label>
             <button type="button" onClick={() => setSilent((v) => !v)} disabled={disabled} aria-label={silent ? 'Silent on' : 'Send silently'} aria-pressed={silent} title={silent ? 'Silent on' : 'Send silently'}
               className={`w-10 h-10 hidden sm:flex items-center justify-center rounded-full hover:bg-[#202B36] cursor-pointer shrink-0 ${silent ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`}><BellOff className="w-[22px] h-[22px]" /></button>
             <button type="button" onClick={() => setPanel(panel ? null : 'emoji')} disabled={disabled} aria-label="Emoji, sticker, GIF and poll panel" aria-expanded={Boolean(panel)}

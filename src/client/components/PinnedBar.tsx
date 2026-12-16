@@ -35,6 +35,8 @@ export const PinnedBar: React.FC<PinnedBarProps> = ({
   return (
     <div
       id="pinned-bar"
+      role="button" tabIndex={0} aria-label="Jump to pinned message"
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onJumpToMessage(currentMsg.id); } }}
       onClick={() => onJumpToMessage(currentMsg.id)}
 className="bg-[#17212B] border-b border-black/40 px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 sm:gap-3 text-[13px] cursor-pointer hover:bg-[#1B2836] transition-colors select-none z-20 overflow-hidden w-full"
       title="Click to jump to pinned message"
@@ -56,7 +58,7 @@ className="bg-[#17212B] border-b border-black/40 px-3 sm:px-4 py-1.5 flex items-
               type="button"
               onClick={handlePrev}
               className="p-1 rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF]"
-              title="Previous pinned message"
+              title="Previous pinned message" aria-label="Previous pinned message"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
@@ -64,7 +66,7 @@ className="bg-[#17212B] border-b border-black/40 px-3 sm:px-4 py-1.5 flex items-
               type="button"
               onClick={handleNext}
               className="p-1 rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF]"
-              title="Next pinned message"
+              title="Next pinned message" aria-label="Next pinned message"
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
@@ -78,7 +80,7 @@ className="bg-[#17212B] border-b border-black/40 px-3 sm:px-4 py-1.5 flex items-
             onUnpin(currentMsg.id);
           }}
           className="p-1 rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-rose-400 transition-colors"
-          title="Unpin message"
+          title="Unpin message" aria-label="Unpin message"
         >
           <X className="w-3.5 h-3.5" />
         </button>

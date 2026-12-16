@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bell, BellOff, Bookmark, Info, LogOut, MessageSquare, MoreVertical, Phone, Search } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, Bookmark, Info, LogOut, MoreVertical, Phone, Search } from 'lucide-react';
 
 interface HeaderProps {
   roomCode: string;
@@ -26,12 +26,15 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [muted, setMuted] = useState<boolean>(() => {
-    try { return localStorage.getItem(`teamchat-muted-${roomCode}`) === '1'; } catch { return false; }
+    try { return localStorage.getItem(`voidchat-muted-${roomCode}`) === '1'; } catch { return false; }
   });
   const menuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    try { setMuted(localStorage.getItem(`voidchat-muted-${roomCode}`) === '1'); } catch { setMuted(false); }
+  }, [roomCode]);
   const title = chatTitle || 'VoidChat';
-  const subtitle = chatSubtitle || (participantCount > 1 ? `${participantCount} online` : 'online');
-  const leaveLabel = chatKind === 'channel' ? 'Leave channel' : chatKind === 'saved' ? 'Close chat' : isGroup ? 'Leave group' : 'Close chat';
+  const subtitle = chatSubtitle || (participantCount > 1 ? `${participantCount} online` : 'waiting to join');
+  const leaveLabel = 'Close chat'; // server has no self-leave; don't promise it
   const infoLabel = chatKind === 'channel' ? 'Channel info' : chatKind === 'saved' ? 'Saved info' : isGroup ? 'Group info' : 'Chat info';
 
   useEffect(() => {
@@ -48,7 +51,7 @@ export const Header: React.FC<HeaderProps> = ({
   const toggleMute = () => {
     const next = !muted;
     setMuted(next);
-    try { localStorage.setItem(`teamchat-muted-${roomCode}`, next ? '1' : '0'); } catch { /* ignore */ }
+    try { localStorage.setItem(`voidchat-muted-${roomCode}`, next ? '1' : '0'); } catch { /* ignore */ }
     setMenuOpen(false);
   };
 
@@ -75,12 +78,6 @@ export const Header: React.FC<HeaderProps> = ({
           <button type="button" onClick={onStartCall} aria-label="Voice call"
             className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white transition-colors cursor-pointer shrink-0">
             <Phone className="w-5 h-5" />
-          </button>
-        )}
-        {(chatKind === 'channel' || isGroup) && (
-          <button type="button" onClick={onToggleSearch} aria-label="Comments" title="Comments"
-            className="w-10 h-10 rounded-full hidden sm:flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white transition-colors cursor-pointer shrink-0">
-            <MessageSquare className="w-5 h-5" />
           </button>
         )}
         <button type="button" onClick={onToggleSearch} aria-label="Search"

@@ -3,7 +3,7 @@ import {
   ArrowLeft, UserCircle2, Lock, MessageSquare, MonitorSmartphone,
   ShieldCheck, Globe, LogOut, Camera, ChevronRight,
 } from 'lucide-react';
-import { getProfile, updateProfile, listSessions, revokeSessions, setup2fa, enable2fa, disable2fa, Profile } from '../../services/api.ts';
+import { getProfile, updateProfile, listSessions, revokeSessions, setup2fa, enable2fa, disable2fa, logout, Profile } from '../../services/api.ts';
 import { APP_VERSION } from '../../version.ts';
 
 type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa';
@@ -17,15 +17,15 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [code, setCode] = useState('');
   const [blockName, setBlockName] = useState('');
   const [note, setNote] = useState('');
-  const [theme, setTheme] = useState(localStorage.getItem('teamchat-theme') || 'dark');
+  const [theme, setTheme] = useState(localStorage.getItem('voidchat-theme') || 'dark');
 
   const applyTheme = (t: string, accent?: string) => {
-    setTheme(t); localStorage.setItem('teamchat-theme', t);
+    setTheme(t); localStorage.setItem('voidchat-theme', t);
     document.documentElement.dataset.theme = t;
     if (accent) {
       document.documentElement.dataset.accent = accent;
       document.documentElement.style.setProperty('--accent', accent);
-      localStorage.setItem('teamchat-accent', accent);
+      localStorage.setItem('voidchat-accent', accent);
     }
   };
 
@@ -41,15 +41,34 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const [saving, setSaving] = useState(false);
   const save = async () => {
-    if (!profile) return;
-    await updateProfile({ displayName: profile.displayName, bio: profile.bio, photo: profile.photo, privacy: profile.privacy }).catch(() => undefined);
-    setNote('Saved ✓');
+    if (!profile || saving) return;
+    setSaving(true); setNote('');
+    try {
+      await updateProfile({ displayName: profile.displayName, bio: profile.bio, photo: profile.photo, privacy: profile.privacy });
+      setNote('Saved ✓');
+    } catch (err) {
+      setNote(err instanceof Error ? `Not saved: ${err.message}` : 'Not saved — check your connection and try again.');
+    } finally { setSaving(false); }
   };
 
   const onPhoto = (f: File) => {
+    // Server only accepts PNG/JPEG/WebP/GIF data URIs up to ~400 KB.
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(f.type)) {
+      setNote('Photo must be PNG, JPEG, WebP or GIF.');
+      return;
+    }
+    if (f.size > 300 * 1024) {
+      setNote('Photo is too large (max 300 KB).');
+      return;
+    }
     const r = new FileReader();
-    r.onload = () => setProfile((p) => (p ? { ...p, photo: String(r.result) } : p));
+    r.onload = () => {
+      setProfile((p) => (p ? { ...p, photo: String(r.result) } : p));
+      setNote('Photo ready — press Save profile to apply it.');
+    };
+    r.onerror = () => setNote('Could not read that photo.');
     r.readAsDataURL(f);
   };
 
@@ -74,7 +93,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-[#17212B] text-white rounded-2xl w-full max-w-[380px] max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={titles[section]} className="bg-[#17212B] text-white rounded-2xl w-full max-w-[380px] max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 py-3.5 border-b border-black/30 shrink-0">
           {section !== 'menu' && (
             <button type="button" aria-label="Back" onClick={() => { setSection('menu'); setNote(''); }}
@@ -95,7 +114,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               <div className="flex items-center gap-3.5 px-5 py-4 border-b border-black/30">
                 <div className="relative shrink-0">
                   {profile.photo ? (
-                    <img src={profile.photo} alt="" className="w-14 h-14 rounded-full object-cover" />
+                    <img src={profile.photo} alt="" loading="lazy" className="w-14 h-14 rounded-full object-cover" />
                   ) : (
                     <div className="w-14 h-14 rounded-full bg-[#3390EC] flex items-center justify-center text-lg font-bold">
                       {profile.username.slice(0, 2).toUpperCase()}
@@ -103,7 +122,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   )}
                   <label title="Change photo" className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#242F3D] border border-[#17212B] flex items-center justify-center cursor-pointer hover:bg-[#3390EC]">
                     <Camera className="w-3.5 h-3.5 text-white" />
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && onPhoto(e.target.files[0])} />
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => e.target.files?.[0] && onPhoto(e.target.files[0])} />
                   </label>
                 </div>
                 <div className="min-w-0 flex-1">
@@ -121,14 +140,14 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 <div className="w-full flex items-center gap-3.5 px-5 py-3 text-[15px] text-white">
                   <span className="text-[#8B9BAB]"><Globe className="w-5 h-5" /></span>
                   <span className="flex-1">Language</span>
-                  <span className="text-sm text-[#6AB3F3]">English</span>
+                  <span className="text-sm text-[#8B9BAB]">English (only option)</span>
                 </div>
               </div>
 
               <div className="px-5 pt-3 border-t border-black/30 space-y-2.5">
                 <button type="button"
                   className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-sm font-medium flex items-center justify-center gap-2 cursor-pointer"
-                  onClick={() => { localStorage.removeItem('teamchat-token'); localStorage.removeItem('teamchat-user'); window.location.reload(); }}>
+                  onClick={() => { void logout().then(() => { localStorage.removeItem('voidchat-token'); localStorage.removeItem('voidchat-user'); window.location.reload(); }); }}>
                   <LogOut className="w-4 h-4" /> Log Out
                 </button>
                 <div className="text-center text-xs text-[#5D7285]">VoidChat v{APP_VERSION}</div>
@@ -137,16 +156,16 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           ) : section === 'account' ? (
             <div className="p-5 space-y-4">
               <div className="flex items-center gap-3">
-                {profile.photo ? <img src={profile.photo} alt="" className="w-16 h-16 rounded-full object-cover" />
+                {profile.photo ? <img src={profile.photo} alt="" loading="lazy" className="w-16 h-16 rounded-full object-cover" />
                   : <div className="w-16 h-16 rounded-full bg-[#3390EC] flex items-center justify-center text-xl font-bold">{profile.username.slice(0, 2).toUpperCase()}</div>}
                 <label className="text-sm text-[#6AB3F3] cursor-pointer hover:underline">Change photo
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && onPhoto(e.target.files[0])} /></label>
+                  <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => e.target.files?.[0] && onPhoto(e.target.files[0])} /></label>
               </div>
               <label className="block text-xs text-[#8B9BAB]">Display name
                 <input value={profile.displayName} onChange={(e) => setProfile({ ...profile, displayName: e.target.value })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
               <label className="block text-xs text-[#8B9BAB]">Bio
                 <input value={profile.bio} onChange={(e) => setProfile({ ...profile, bio: e.target.value })} placeholder="About you" className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
-              <button type="button" onClick={save} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] rounded-xl py-2.5 text-sm font-medium cursor-pointer">Save profile</button>
+              <button type="button" onClick={save} disabled={saving} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] rounded-xl py-2.5 text-sm font-medium cursor-pointer disabled:opacity-60">{saving ? 'Saving…' : 'Save profile'}</button>
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
             </div>
           ) : section === 'privacy' ? (
@@ -163,16 +182,16 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   </select>
                 </label>
               </div>
-              <button type="button" onClick={save} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] rounded-xl py-2.5 text-sm font-medium cursor-pointer">Save privacy</button>
+              <button type="button" onClick={save} disabled={saving} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] rounded-xl py-2.5 text-sm font-medium cursor-pointer disabled:opacity-60">{saving ? 'Saving…' : 'Save privacy'}</button>
               <div className="pt-2 border-t border-black/30">
                 <h3 className="text-sm font-medium mb-1">Blocked users</h3>
                 {profile.blocked.map((u) => (
                   <div key={u} className="flex items-center py-1 text-sm"><span>{u}</span>
-                    <button type="button" className="ml-auto text-[#6AB3F3] cursor-pointer" onClick={() => updateProfile({ unblock: u }).then(load)}>Unblock</button></div>
+                    <button type="button" className="ml-auto text-[#6AB3F3] cursor-pointer" onClick={() => updateProfile({ unblock: u }).then(load).catch(() => setNote('Could not unblock — try again.'))}>Unblock</button></div>
                 ))}
                 <div className="flex gap-2 mt-2">
                   <input value={blockName} onChange={(e) => setBlockName(e.target.value)} placeholder="Username to block" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                  <button type="button" className="bg-[#242F3D] hover:bg-[#202B36] rounded-xl px-3 text-sm cursor-pointer" onClick={() => { if (blockName.trim()) updateProfile({ block: blockName.trim() }).then(() => { setBlockName(''); load(); }); }}>Block</button>
+                  <button type="button" className="bg-[#242F3D] hover:bg-[#202B36] rounded-xl px-3 text-sm cursor-pointer" onClick={() => { if (blockName.trim()) updateProfile({ block: blockName.trim() }).then(() => { setBlockName(''); load(); }).catch(() => setNote('Could not block — check the username.')); }}>Block</button>
                 </div>
               </div>
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
@@ -206,7 +225,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 </div>
               ))}
               <button type="button" className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-sm text-rose-400 cursor-pointer"
-                onClick={() => revokeSessions().then(() => { localStorage.removeItem('teamchat-token'); setNote('All sessions revoked — log in again'); load(); })}>
+                onClick={() => revokeSessions().then(() => { localStorage.removeItem('voidchat-token'); localStorage.removeItem('voidchat-user'); window.location.reload(); }).catch(() => setNote('Could not terminate sessions — try again.'))}>
                 Terminate all sessions
               </button>
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
@@ -215,15 +234,20 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             <div className="p-5 space-y-3">
               <h3 className="text-sm font-medium">Two-step verification {profile.totpEnabled ? '✓ On' : ''}</h3>
               {profile.totpEnabled ? (
-                <button type="button" className="w-full py-2.5 rounded-xl bg-rose-500/15 text-sm text-rose-400 cursor-pointer" onClick={() => disable2fa().then(load)}>Disable 2FA</button>
+                <div className="space-y-2.5">
+                  <p className="text-xs text-[#8B9BAB]">Enter the current 6-digit code from your authenticator app to turn two-step verification off.</p>
+                  <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" aria-label="Authenticator code"
+                    className="w-full bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                  <button type="button" disabled={code.trim().length !== 6} className="w-full py-2.5 rounded-xl bg-rose-500/15 text-sm text-rose-400 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => disable2fa(code.trim()).then(() => { setCode(''); setNote('2FA disabled'); load(); }).catch(() => setNote('Wrong code'))}>Disable 2FA</button>
+                </div>
               ) : (
                 <>
-                  {!secret && <button type="button" className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer" onClick={() => setup2fa().then((d) => setSecret(d.secret)).catch(() => undefined)}>Set up 2FA</button>}
+                  {!secret && <button type="button" className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer" onClick={() => setup2fa().then((d) => setSecret(d.secret)).catch(() => setNote('Could not start 2FA setup — try again.'))}>Set up 2FA</button>}
                   {secret && (
                     <div className="space-y-2.5">
                       <p className="text-xs text-[#8B9BAB] break-all">Add secret to authenticator app: <b className="text-white">{secret}</b></p>
                       <div className="flex gap-2">
-                        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" aria-label="Authenticator code" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
                         <button type="button" className="bg-[#3390EC] rounded-xl px-4 text-sm cursor-pointer" onClick={() => enable2fa(code.trim()).then(() => { setSecret(''); setNote('2FA enabled ✓'); load(); }).catch(() => setNote('Wrong code'))}>Enable</button>
                       </div>
                     </div>

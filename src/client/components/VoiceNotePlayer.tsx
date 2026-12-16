@@ -12,7 +12,10 @@ interface VoiceNotePlayerProps {
   onViewOnceDestroy?: () => void;
 }
 
-export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
+// Only one voice note plays at a time across the whole chat.
+let activeAudio: HTMLAudioElement | null = null;
+
+export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
   dataUrl,
   durationSec = 0,
   isOwn,
@@ -48,11 +51,14 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
       }
     };
 
+    const handlePause = () => setIsPlaying(false);
+    audio.addEventListener('pause', handlePause);
     audio.addEventListener('loadedmetadata', handleLoadedMetadata);
     audio.addEventListener('timeupdate', handleTimeUpdate);
     audio.addEventListener('ended', handleEnded);
 
     return () => {
+      audio.removeEventListener('pause', handlePause);
       audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
       audio.removeEventListener('timeupdate', handleTimeUpdate);
       audio.removeEventListener('ended', handleEnded);
@@ -68,6 +74,8 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
       audio.pause();
       setIsPlaying(false);
     } else {
+      if (activeAudio && activeAudio !== audio) activeAudio.pause();
+      activeAudio = audio;
       audio.play().then(() => {
         setIsPlaying(true);
       }).catch((err) => {
@@ -163,6 +171,9 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
             })}
           </div>
 
+          <input type="range" min={0} max={duration || 0} step={0.1} value={Math.min(currentTime, duration || 0)}
+            onChange={handleSeek} aria-label="Seek voice note"
+            className="w-full h-1 accent-[#3390EC] cursor-pointer" />
           {/* Time and Speed */}
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span>
@@ -181,4 +192,4 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
       </div>
     </div>
   );
-};
+});

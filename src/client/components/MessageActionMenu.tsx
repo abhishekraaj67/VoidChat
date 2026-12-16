@@ -61,6 +61,7 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
   onForward,
 }) => {
   const { showToast } = useToast();
+  void messageId; void senderId; void senderName; void isFile; void fileName; void isPinned;
   const [showMore, setShowMore] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -96,9 +97,7 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
   const handleCopy = async () => {
     if (text) {
       const ok = await copyToClipboard(text);
-      if (ok) {
-        showToast('Copied message text', 'success');
-      }
+      showToast(ok ? 'Copied message text' : 'Copy failed', ok ? 'success' : 'warning');
     }
     setShowMore(false);
   };
@@ -278,7 +277,6 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
             onClick={() => {
               setShowDeleteConfirm(false);
               onDeleteForMe();
-              showToast('Deleted for you', 'info');
             }}
             className="w-full text-left px-2 py-1.5 rounded hover:bg-[#242F3D] text-[#FFFFFF] transition-colors cursor-pointer mb-1"
           >
@@ -291,7 +289,6 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
               onClick={() => {
                 setShowDeleteConfirm(false);
                 onDeleteForEveryone();
-                showToast('Deleted for everyone', 'info');
               }}
               className="w-full text-left px-2 py-1.5 rounded hover:bg-rose-950/50 text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
             >

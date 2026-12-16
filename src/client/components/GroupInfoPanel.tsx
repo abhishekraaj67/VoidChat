@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { listGroups, manageGroup, ChatGroup } from '../../services/api.ts';
-import { TimelineItem, ChatMessage } from '../../types/protocol.ts';
+import { TimelineItem } from '../../types/protocol.ts';
 
 type InfoTab = 'info' | 'media' | 'files' | 'links' | 'voice';
 
@@ -28,8 +28,13 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   const [topic, setTopic] = useState('');
   const [note, setNote] = useState('');
 
-  const load = () => listGroups().then((gs) => setGroup(gs.find((g) => g.roomCode === roomCode) || null)).catch(() => undefined);
+  const load = () => listGroups().then((gs) => setGroup(gs.find((g) => g.roomCode === roomCode) || null)).catch(() => setNote('Could not load group info.'));
   useEffect(() => { void load(); }, [roomCode]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const act = (action: string, target?: string, value?: boolean) => {
     if (!group) return;
@@ -37,7 +42,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   };
 
   const shared = useMemo(() => {
-    const msgs = messages.filter((m): m is ChatMessage => m.kind === 'message' && !m.deleted);
+    const msgs = messages.filter((m): m is Extract<TimelineItem, { kind: 'message' }> => m.kind === 'message' && !m.isDeleted);
     const media = msgs.filter((m) => m.attachment?.type?.startsWith('image/') && !m.isViewOnce);
     const files = msgs.filter((m) => m.attachment && !m.attachment.type?.startsWith('image/') && !m.isVoiceNote);
     const voice = msgs.filter((m) => m.isVoiceNote);
@@ -58,14 +63,14 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={heading} className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center px-5 pt-4 pb-3 border-b border-black/30">
           <h2 className="font-semibold text-lg truncate">{heading}</h2>
-          <button type="button" onClick={onClose} className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
+          <button type="button" aria-label="Close info" onClick={onClose} className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
         </div>
 
         {/* Telegram Shared Content Tabs */}
-        <div className="flex border-b border-black/30 px-3 text-xs font-medium bg-[#17212B]">
+        <div className="flex border-b border-black/30 px-3 text-xs font-medium bg-[#17212B]" role="tablist" aria-label="Shared content">
           {([
             ['info', 'Info'],
             ['media', `Media (${shared.media.length})`],
@@ -76,6 +81,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
             <button
               key={id}
               type="button"
+              role="tab"
+              aria-selected={tab === id}
               onClick={() => setTab(id)}
               className={`px-2.5 py-2.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                 tab === id ? 'border-[#3390EC] text-[#6AB3F3]' : 'border-transparent text-[#8B9BAB] hover:text-white'
@@ -141,7 +148,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                     <div className="flex gap-2">
                       <input readOnly value={invite} className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-xs outline-none" />
                       <button type="button" className="bg-[#3390EC] rounded-xl px-3 text-sm cursor-pointer"
-                        onClick={() => { void navigator.clipboard?.writeText(invite); setNote('Invite link copied ✓'); }}>Copy</button>
+                        onClick={() => { void navigator.clipboard?.writeText(invite).then(() => setNote('Invite link copied ✓')).catch(() => setNote('Copy failed — select the link and copy manually.')); }}>Copy</button>
                     </div>
                   </div>
                 )}
@@ -155,7 +162,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
               <div className="grid grid-cols-3 gap-1.5">
                 {shared.media.map((m) => (
                   <a key={m.id} href={m.attachment!.dataUrl} target="_blank" rel="noopener noreferrer" className="aspect-square rounded-lg overflow-hidden bg-[#242F3D]">
-                    <img src={m.attachment!.dataUrl} alt={m.attachment!.name} className="w-full h-full object-cover" />
+                    <img src={m.attachment!.dataUrl} alt={m.attachment!.name} loading="lazy" className="w-full h-full object-cover" />
                   </a>
                 ))}
               </div>
