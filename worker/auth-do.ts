@@ -8,7 +8,11 @@ interface Account { username: string; salt: string; hash: string; createdAt: num
   privacy?: { lastSeen: string; photo: string }; blocked?: string[];
   totpSecret?: string; totpEnabled?: boolean }
 
-export const PBKDF2_ITERATIONS = 600_000; // OWASP recommendation for PBKDF2-HMAC-SHA256
+// Cloudflare Workers hard-caps PBKDF2 at 100,000 iterations:
+// deriveBits throws NotSupportedError above that (local workerd does
+// not enforce it, so tests pass while production 500s). 100k is the
+// platform maximum; compensated by 10-char minimum + auth rate limit.
+export const PBKDF2_ITERATIONS = 100_000;
 export const SESSION_TTL_MS = 30 * 24 * 3600_000;
 
 const enc = new TextEncoder();
@@ -450,7 +454,7 @@ export class AuthDurableObject {
       const account = await this.state.storage.get<Account>(key);
       // Legacy accounts were hashed at 100k iterations; verify with their
       // stored count, then transparently upgrade to the current cost.
-      const iterations = account ? (account.iterations ?? 100_000) : PBKDF2_ITERATIONS;
+      const iterations = Math.min(account ? (account.iterations ?? 100_000) : PBKDF2_ITERATIONS, PBKDF2_ITERATIONS);
       // Dummy hash for missing accounts: same PBKDF2 cost either way, so
       // response timing does not reveal whether the username exists.
       const candidate = await hashPassword(password, account?.salt ?? 'ZHVtbXktc2FsdC0wMDAwMDA=', iterations);
