@@ -314,3 +314,24 @@ describe('Workers platform limits', () => {
     expect(PBKDF2_ITERATIONS).toBeLessThanOrEqual(100_000);
   });
 });
+
+describe('Cloud storage attachments', () => {
+  it('stored file post + fetch round-trip, outsider blocked', async () => {
+    const { state } = fakeState();
+    const room = new RoomDurableObject(state as never, {});
+    await room.fetch(req('/init', { body: { roomCode: 'PTESTROOM2', mode: 'private', allowedUsers: ['alice', 'bob'], persistent: true } }));
+    const dataUrl = 'data:text/plain;base64,' + 'A'.repeat(900_000);
+    const post = await room.fetch(req('/post', {
+      headers: { 'X-Username': 'alice' },
+      body: { text: '', attachment: { name: 'note.txt', size: 675000, type: 'text/plain', dataUrl } },
+    }));
+    expect(post.status).toBe(200);
+    const { attachment } = (await post.json()) as { attachment: { ref: string; chunks: number } };
+    expect(attachment.chunks).toBeGreaterThan(1);
+    const got = await room.fetch(req(`/attachment?ref=${attachment.ref}&chunks=${attachment.chunks}`, { headers: { 'X-Username': 'bob' } }));
+    expect(got.status).toBe(200);
+    expect(((await got.json()) as { dataUrl: string }).dataUrl).toBe(dataUrl);
+    const outsider = await room.fetch(req(`/attachment?ref=${attachment.ref}&chunks=${attachment.chunks}`, { headers: { 'X-Username': 'mallory' } }));
+    expect(outsider.status).toBe(403);
+  });
+});
