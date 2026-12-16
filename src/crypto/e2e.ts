@@ -1,17 +1,20 @@
 /**
- * NEXUS Client-Side End-to-End Encryption Engine
+ * VoidChat Client-Side End-to-End Encryption Engine
  *
  * Implements browser-side Web Crypto API:
  * - ECDH P-256 for ephemeral key agreement
  * - HKDF-SHA-256 for symmetric key derivation with domain separation
  * - AES-256-GCM for authenticated message encryption & integrity verification
  * - Fresh 96-bit (12-byte) cryptographically secure IV per message
- * - Zero-knowledge relay: keys and plaintexts never leave the browser client
+ * - Private keys never leave the browser. NOTE: group rooms also send a
+ *   plainText copy for server-side stored history (owner decision
+ *   2026-12-15), so group history is NOT zero-knowledge; private rooms
+ *   never send plainText.
  */
 
 import { CryptoError, EncryptedPayload, AadMetadata } from './types.ts';
 
-export const PROTOCOL_CONTEXT = 'NEXUS-E2EE-v1';
+export const PROTOCOL_CONTEXT = 'VOIDCHAT-E2EE-v1';
 const AES_KEY_LENGTH = 256;
 const IV_LENGTH_BYTES = 12; // 96 bits recommended for AES-GCM
 
@@ -20,7 +23,7 @@ const IV_LENGTH_BYTES = 12; // 96 bits recommended for AES-GCM
  * Binds version, room, sender, message ID, sequence number, and type.
  */
 export function buildCanonicalAad(meta: AadMetadata): Uint8Array {
-  const canonical = `NEXUS-v${meta.version}|${meta.roomCode}|${meta.senderId}|${meta.messageId}|${meta.seq ?? 0}|${meta.type || 'message'}`;
+  const canonical = `VOIDCHAT-v${meta.version}|${meta.roomCode}|${meta.senderId}|${meta.messageId}|${meta.seq ?? 0}|${meta.type || 'message'}`;
   return new TextEncoder().encode(canonical);
 }
 
@@ -28,10 +31,11 @@ export function buildCanonicalAad(meta: AadMetadata): Uint8Array {
  * Encodes a Uint8Array into a standard Base64 string.
  */
 export function bytesToBase64(bytes: Uint8Array): string {
+  // Chunked: char-by-char concat is quadratic-ish on multi-MB attachments.
+  const CHUNK = 0x8000;
   let binary = '';
-  const len = bytes.byteLength;
-  for (let i = 0; i < len; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  for (let i = 0; i < bytes.byteLength; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
   }
   return btoa(binary);
 }
@@ -128,13 +132,13 @@ export async function importPublicKey(jwk: JsonWebKey): Promise<CryptoKey> {
         crv: 'P-256',
         x: jwk.x,
         y: jwk.y,
-        ext: true,
+        ext: false,
       },
       {
         name: 'ECDH',
         namedCurve: 'P-256',
       },
-      true,
+      false, // peer public key never needs extraction
       []
     );
   } catch (err) {
@@ -147,7 +151,7 @@ export async function importPublicKey(jwk: JsonWebKey): Promise<CryptoKey> {
  *
  * @param privateKey - Local participant's ECDH private key (non-extractable)
  * @param peerPublicKey - Remote participant's imported ECDH public key
- * @param contextInfo - Domain separation string (defaults to NEXUS-E2EE-v1)
+ * @param contextInfo - Domain separation string (defaults to VOIDCHAT-E2EE-v1)
  */
 export async function deriveSharedSecret(
   privateKey: CryptoKey,
