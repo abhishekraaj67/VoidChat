@@ -23,6 +23,7 @@ export default function App() {
   const [chatKind, setChatKind] = useState<'chat' | 'channel' | 'saved'>('chat');
   const [chatTitle, setChatTitle] = useState<string>('');
   const [chatSubtitle, setChatSubtitle] = useState<string>('');
+  const [storedChat, setStoredChat] = useState<boolean>(false);
 
   useEffect(() => {
     if (localStorage.getItem('voidchat-user')) {
@@ -84,7 +85,7 @@ export default function App() {
           const name = localStorage.getItem('voidchat-user') || '';
           const code = await openGroup(g, name);
           try { sessionStorage.removeItem('voidchat-pending-invite'); } catch { /* ignore */ }
-          setRoomCode(code); setChatKind('chat'); setChatTitle(g.name); setChatSubtitle(`${g.members.length} members`); setView('chat');
+          setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.members.length} members`); setView('chat');
         }).catch(() => undefined);
       }
       return; // invite wins over a room code in the same URL
@@ -98,7 +99,8 @@ export default function App() {
     }
   }, []);
 
-  const handleEnterRoom = (code: string, name: string, kind: 'chat' | 'channel' | 'saved' = 'chat', title = '', subtitle = '') => {
+  const handleEnterRoom = (code: string, name: string, kind: 'chat' | 'channel' | 'saved' = 'chat', title = '', subtitle = '', stored = false) => {
+    setStoredChat(stored);
     setRoomCode(code);
     setDisplayName(name);
     setChatKind(kind);
@@ -126,7 +128,7 @@ export default function App() {
             groupByInvite(invite).then(async (g) => {
               const code = await openGroup(g, name);
               try { sessionStorage.removeItem('voidchat-pending-invite'); } catch { /* ignore */ }
-              setRoomCode(code); setChatKind('chat'); setChatTitle(g.name); setChatSubtitle(`${g.members.length} members`); setView('chat');
+              setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.members.length} members`); setView('chat');
             }).catch(() => undefined);
           }
         }} />
@@ -143,10 +145,10 @@ export default function App() {
           username={displayName}
           embedded
           activeRoomCode={roomCode}
-          onOpenPersonal={async (other) => { const code = await openPersonal(displayName, other); handleEnterRoom(code, displayName, 'chat', other, 'last seen recently'); }}
-          onOpenGroup={async (group: ChatGroup) => { const code = await openGroup(group, displayName); handleEnterRoom(code, displayName, 'chat', group.name, `${group.members.length} members`); }}
-          onOpenChannel={async (channel: ChatChannel) => { const code = await openChannel(channel, displayName); handleEnterRoom(code, displayName, 'channel', channel.name, `${channel.subscribers.length} subscribers`); }}
-          onOpenSaved={async () => { const code = await openSavedMessages(displayName); handleEnterRoom(code, displayName, 'saved', 'Saved Messages', 'cloud storage'); }}
+          onOpenPersonal={async (other) => { const code = await openPersonal(displayName, other); handleEnterRoom(code, displayName, 'chat', other, 'last seen recently', true); }}
+          onOpenGroup={async (group: ChatGroup) => { const code = await openGroup(group, displayName); handleEnterRoom(code, displayName, 'chat', group.name, `${group.members.length} members`, true); }}
+          onOpenChannel={async (channel: ChatChannel) => { const code = await openChannel(channel, displayName); handleEnterRoom(code, displayName, 'channel', channel.name, `${channel.subscribers.length} subscribers`, true); }}
+          onOpenSaved={async () => { const code = await openSavedMessages(displayName); handleEnterRoom(code, displayName, 'saved', 'Saved Messages', 'cloud storage', true); }}
         />
       </div>
 
@@ -171,6 +173,7 @@ export default function App() {
             chatKind={chatKind}
             chatTitle={chatTitle || undefined}
             chatSubtitle={chatSubtitle || undefined}
+            storedChat={storedChat}
           />
         )}
 
