@@ -11,6 +11,7 @@ import { VoiceCallModal } from '../components/VoiceCallModal.tsx';
 import { ConfirmationModal } from '../components/ConfirmationModal.tsx';
 import { useRoomSocket } from '../../hooks/useRoomSocket.ts';
 import { useTabNotifications } from '../../hooks/useTabNotifications.ts';
+import { useBackClose } from '../../hooks/useBackClose.ts';
 import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import { createPoll, listGroups, listChannels, listUsers, openPersonal, postStoredMessage } from '../../services/api.ts';
@@ -336,6 +337,13 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     leaveRoom();
     onLeave();
   };
+
+  // Back closes the top overlay instead of leaving the chat.
+  // Voice call is intentionally not registered (behaviour undecided).
+  useBackClose(groupInfoOpen, () => setGroupInfoOpen(false));
+  useBackClose(!!forwardMsg, () => setForwardMsg(null));
+  useBackClose(!!viewOnceData, handleCloseViewOnce);
+  useBackClose(isLeaveConfirmOpen, () => setIsLeaveConfirmOpen(false));
 
 
   useEffect(() => {

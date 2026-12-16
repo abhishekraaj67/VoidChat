@@ -10,6 +10,7 @@ import {
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
 import { APP_VERSION } from '../../version.ts';
+import { useBackClose } from '../../hooks/useBackClose.ts';
 
 interface LandingPageProps {
   username: string;
@@ -58,6 +59,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [creating, setCreating] = useState<'group' | 'channel' | null>(null);
   const [newPrivate, setNewPrivate] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
+  // Back closes the top overlay instead of leaving the app.
+  useBackClose(drawerOpen, () => setDrawerOpen(false));
+  useBackClose(!!storyView, () => setStoryView(null));
+  useBackClose(profileOpen, () => setProfileOpen(false));
+  useBackClose(settingsOpen, () => setSettingsOpen(false));
   // Stable per submit-intent: a retry after a timeout reuses the id, so
   // the server returns the same group/channel instead of a duplicate.
   const createRequestRef = useRef('');
