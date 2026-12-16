@@ -57,7 +57,12 @@ interface SendResult {
 
 type MessageFrame = Extract<ServerMessage, { type: 'message' }>;
 
-const MAX_TIMELINE_ITEMS = 1000;
+// 1200, not 1000: the server stores up to 1000 history entries, and
+// scroll-load prepends older pages — a 1000 cap would slice them off
+// again while hasMore stays true (infinite top-trigger loop). The
+// extra 200 is headroom for live/system items on top of full history.
+const MAX_TIMELINE_ITEMS = 1200;
+const HISTORY_PAGE_SIZE = 50;
 const MAX_SEEN_IDS = 10_000;
 const MAX_ICE_QUEUE = 100;
 const MAX_UNREAD = 500;
@@ -212,6 +217,8 @@ export function useRoomSocket({
   const [roomMode, setRoomModeState] = useState<RoomMode>('private');
   const [maxParticipants, setMaxParticipants] = useState<number>(2);
   const [disappearingTtlMs, setDisappearingTtlState] = useState<number>(0);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [loadingOlderHistory, setLoadingOlderHistory] = useState(false);
   const [callState, setCallStateState] = useState<CallState>('idle');
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [isMuted, setIsMuted] = useState(false);
@@ -252,6 +259,10 @@ export function useRoomSocket({
   const inboundDepthRef = useRef(0);
   const hasConnectedOnceRef = useRef(false);
   const roomKeyRef = useRef<string | null>(null);
+  const historyCursorRef = useRef<string | null>(null);
+  const historyLoadingRef = useRef(false);
+  const roomCodeRef = useRef(roomCode);
+  roomCodeRef.current = roomCode;
   const unverifiedWarnedRef = useRef<Set<string>>(new Set());
   const lastTypingSentAtRef = useRef(0);
   const typingSentRef = useRef(false);
@@ -339,6 +350,10 @@ export function useRoomSocket({
     typingUsersRef.current.clear();
     setPeerTyping(null);
     setPeerLastSeen(null);
+    historyCursorRef.current = null;
+    historyLoadingRef.current = false;
+    setHasMoreHistory(false);
+    setLoadingOlderHistory(false);
     setErrorBannerState(null);
     setDisappearingTtl(0);
     unverifiedWarnedRef.current.clear();
@@ -1606,41 +1621,93 @@ export function useRoomSocket({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode, participantId]);
 
-  // Telegram-style: load stored group history so old chats can be read.
+  // Merge one stored-history page into the timeline (dedupe by id,
+  // timestamp sort). Returns how many visible messages were added.
+  const ingestHistoryPage = useCallback((history: Awaited<ReturnType<typeof getRoomHistory>>['messages'], code: string): number => {
+    const existingIds = new Set(timelineRef.current.filter((i) => i.kind === 'message').map((i) => i.id));
+    const fresh: TimelineItem[] = history
+      .filter((m) => (m.plainText || m.attachment) && !existingIds.has(m.messageId))
+      .map((m) => ({
+        kind: 'message' as const,
+        id: m.messageId,
+        senderId: m.senderId,
+        senderName: m.senderName || 'Unknown',
+        text: (m.plainText as string) || undefined,
+        messageType: (m.attachment ? 'file' : 'text') as 'file' | 'text',
+        isVoiceNote: m.isVoiceNote, voiceDurationSec: m.voiceDurationSec,
+        timestamp: m.timestamp,
+        // displayName here is the account username; also accept the
+        // ephemeral participantId for same-tab stored posts.
+        isOwn: m.senderId === participantId || m.senderName === displayNameRef.current,
+        status: 'sent' as const,
+        reactions: {},
+      }));
+    if (fresh.length > 0) {
+      updateTimeline((prev) => [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp));
+      for (const m of history) {
+        if (!m.attachment || existingIds.has(m.messageId)) continue;
+        const att = m.attachment;
+        void getStoredAttachment(code, att.ref, att.chunks).then((dataUrl) => {
+          if (roomCodeRef.current !== code) return;
+          updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === m.messageId
+            ? { ...i, attachment: { name: att.name, size: att.size, type: att.type, dataUrl } } : i));
+        }).catch(() => undefined);
+      }
+    }
+    return fresh.length;
+  }, [participantId, updateTimeline]);
+
+  // Scroll-load: fetch the next older page. The cursor comes from the
+  // server response (not visible messages), so pages of encrypted-only
+  // entries still advance; chain a few of those so the user is never
+  // stuck at the top with nothing new rendered.
+  const loadOlderHistory = useCallback(async (): Promise<void> => {
+    const code = roomCodeRef.current;
+    if (historyLoadingRef.current || !historyCursorRef.current) return;
+    historyLoadingRef.current = true;
+    setLoadingOlderHistory(true);
+    try {
+      for (let chain = 0; chain < 3; chain++) {
+        const cursor = historyCursorRef.current;
+        if (!cursor) break;
+        const page = await getRoomHistory(code, { limit: HISTORY_PAGE_SIZE, before: cursor });
+        if (roomCodeRef.current !== code) return; // chat switched mid-load
+        historyCursorRef.current = page.hasMore ? page.nextCursor : null;
+        setHasMoreHistory(page.hasMore && Boolean(page.nextCursor));
+        const added = ingestHistoryPage(page.messages, code);
+        if (added > 0 || !page.hasMore) break;
+      }
+    } catch { /* keep cursor: next scroll to top retries */ }
+    finally {
+      historyLoadingRef.current = false;
+      if (roomCodeRef.current === code) setLoadingOlderHistory(false);
+    }
+  }, [ingestHistoryPage]);
+
+  // Telegram-style: load the newest stored-history page so old chats
+  // can be read; older pages load on scroll to the top.
   useEffect(() => {
     let cancelled = false;
-    void getRoomHistory(roomCode).then((history) => {
-      if (cancelled || history.length === 0) return;
-      const existingIds = new Set(timelineRef.current.filter((i) => i.kind === 'message').map((i) => i.id));
-      const fresh: TimelineItem[] = history
-        .filter((m) => (m.plainText || m.attachment) && !existingIds.has(m.messageId))
-        .map((m) => ({
-          kind: 'message' as const,
-          id: m.messageId,
-          senderId: m.senderId,
-          senderName: m.senderName || 'Unknown',
-          text: (m.plainText as string) || undefined,
-          messageType: (m.attachment ? 'file' : 'text') as 'file' | 'text',
-          isVoiceNote: m.isVoiceNote, voiceDurationSec: m.voiceDurationSec,
-          timestamp: m.timestamp,
-          // displayName here is the account username; also accept the
-          // ephemeral participantId for same-tab stored posts.
-          isOwn: m.senderId === participantId || m.senderName === displayName,
-          status: 'sent' as const,
-          reactions: {},
-        }));
-      if (fresh.length > 0) {
-        updateTimeline((prev) => [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp));
-        for (const m of history) {
-          if (!m.attachment || existingIds.has(m.messageId)) continue;
-          const att = m.attachment;
-          void getStoredAttachment(roomCode, att.ref, att.chunks).then((dataUrl) => {
-            updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === m.messageId
-              ? { ...i, attachment: { name: att.name, size: att.size, type: att.type, dataUrl } } : i));
-          }).catch(() => undefined);
+    historyCursorRef.current = null;
+    setHasMoreHistory(false);
+    void (async () => {
+      try {
+        let page = await getRoomHistory(roomCode, { limit: HISTORY_PAGE_SIZE });
+        if (cancelled) return;
+        historyCursorRef.current = page.hasMore ? page.nextCursor : null;
+        setHasMoreHistory(page.hasMore && Boolean(page.nextCursor));
+        let added = ingestHistoryPage(page.messages, roomCode);
+        // Newest page can be all encrypted-only entries: walk older
+        // (bounded) until something renders or history ends.
+        for (let chain = 0; added === 0 && page.hasMore && page.nextCursor && chain < 3; chain++) {
+          page = await getRoomHistory(roomCode, { limit: HISTORY_PAGE_SIZE, before: page.nextCursor });
+          if (cancelled) return;
+          historyCursorRef.current = page.hasMore ? page.nextCursor : null;
+          setHasMoreHistory(page.hasMore && Boolean(page.nextCursor));
+          added = ingestHistoryPage(page.messages, roomCode);
         }
-      }
-    }).catch(() => undefined);
+      } catch { /* ad-hoc/private room without stored history */ }
+    })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode]);
@@ -2107,6 +2174,9 @@ export function useRoomSocket({
     maxParticipants,
     participants,
     timeline,
+    hasMoreHistory,
+    loadingOlderHistory,
+    loadOlderHistory,
     peerTyping,
     peerLastSeen,
     blockedParticipantIds,
