@@ -119,6 +119,18 @@ async function totpValid(secret: string, code: string): Promise<number | null> {
 // NOTE: production code does not filter "test" names out of lists; test
 // accounts are data to clean up, not logic to ship.
 
+/** Login/signup work done BEFORE the write queue: body parse,
+ *  validation and the PBKDF2 hash (the expensive part). The commit
+ *  still runs inside the queue on fresh re-reads, so backoff/TOTP/
+ *  session semantics are unchanged — but a login (or login spam with
+ *  dummy hashes) no longer blocks every other POST in the app. */
+interface AuthPrecompute {
+  username: string; password: string; code?: unknown;
+  snapshotSalt?: string; snapshotHash?: string; candidate?: string;
+  upgradeSalt?: string; upgradeHash?: string;
+  signupSalt?: string; signupHash?: string;
+}
+
 export class AuthDurableObject {
   /** Serializes mutations: signup check+put and read-modify-write puts
    *  cannot interleave (no account overwrite, no lost updates). */
@@ -128,6 +140,14 @@ export class AuthDurableObject {
 
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'POST') {
+      const pathname = new URL(request.url).pathname;
+      if (pathname === '/login' || pathname === '/signup') {
+        const pre = await this.precomputeAuth(request, pathname);
+        if (pre instanceof Response) return pre; // validation error
+        const run = this.writeQueue.then(() => this.handleFetch(request, pre), () => this.handleFetch(request, pre));
+        this.writeQueue = run.catch(() => undefined);
+        return run;
+      }
       const run = this.writeQueue.then(() => this.handleFetch(request), () => this.handleFetch(request));
       this.writeQueue = run.catch(() => undefined);
       return run;
@@ -135,7 +155,38 @@ export class AuthDurableObject {
     return this.handleFetch(request);
   }
 
-  private async handleFetch(request: Request): Promise<Response> {
+  /** Outside-queue phase for /login and /signup. Reads here are
+   *  snapshots only; every decision is re-checked on fresh state
+   *  inside the queue. Returns a Response for validation errors. */
+  private async precomputeAuth(request: Request, pathname: string): Promise<AuthPrecompute | Response> {
+    const body = (await request.json().catch(() => ({}))) as { username?: unknown; password?: unknown; code?: unknown };
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) return json({ error: 'Username 3-24 letters, numbers or _' }, 400);
+    if (pathname === '/signup' && password.length < 10) return json({ error: 'Password at least 10 characters' }, 400);
+    if (!password) return json({ error: 'Password required' }, 400);
+    if (pathname === '/signup') {
+      const signupSalt = b64(crypto.getRandomValues(new Uint8Array(16)));
+      return { username, password, signupSalt, signupHash: await hashPassword(password, signupSalt) };
+    }
+    const account = await this.state.storage.get<Account>(`user:${username.toLowerCase()}`);
+    // Legacy accounts were hashed at lower iterations; verify with
+    // their stored count, then transparently upgrade (precomputed
+    // here, applied inside the queue only if still current).
+    const iterations = Math.min(account ? (account.iterations ?? 100_000) : PBKDF2_ITERATIONS, PBKDF2_ITERATIONS);
+    // Dummy hash for missing accounts: same PBKDF2 cost either way, so
+    // response timing does not reveal whether the username exists.
+    const candidate = await hashPassword(password, account?.salt ?? 'ZHVtbXktc2FsdC0wMDAwMDA=', iterations);
+    const pre: AuthPrecompute = { username, password, code: body.code, candidate,
+      snapshotSalt: account?.salt, snapshotHash: account?.hash };
+    if (account && iterations < PBKDF2_ITERATIONS) {
+      pre.upgradeSalt = b64(crypto.getRandomValues(new Uint8Array(16)));
+      pre.upgradeHash = await hashPassword(password, pre.upgradeSalt);
+    }
+    return pre;
+  }
+
+  private async handleFetch(request: Request, pre?: AuthPrecompute): Promise<Response> {
     const url = new URL(request.url);
     const authSession = async (): Promise<{ me: Account; sessionKey: string } | null> => {
       const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
@@ -580,19 +631,24 @@ export class AuthDurableObject {
       }
       return json({ channel });
     }
-    const body = (await request.json().catch(() => ({}))) as { username?: unknown; password?: unknown; code?: unknown };
-    const username = typeof body.username === 'string' ? body.username.trim() : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-    if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) return json({ error: 'Username 3-24 letters, numbers or _' }, 400);
-    if (url.pathname === '/signup' && password.length < 10) return json({ error: 'Password at least 10 characters' }, 400);
-    if (!password) return json({ error: 'Password required' }, 400);
+    // /login and /signup arrive here (inside the write queue) with the
+    // expensive PBKDF2 already done outside it; everything below is
+    // the commit phase on fresh re-reads.
+    if (!pre) {
+      const body = (await request.json().catch(() => ({}))) as { username?: unknown; password?: unknown };
+      const username = typeof body.username === 'string' ? body.username.trim() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) return json({ error: 'Username 3-24 letters, numbers or _' }, 400);
+      if (!password) return json({ error: 'Password required' }, 400);
+      return json({ error: 'Not found' }, 404);
+    }
+    const { username, password } = pre;
     const key = `user:${username.toLowerCase()}`;
 
     if (url.pathname === '/signup') {
       const existing = await this.state.storage.get<Account>(key);
       if (existing) return json({ error: 'Username already taken' }, 409);
-      const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
-      const account: Account = { username, salt, hash: await hashPassword(password, salt), iterations: PBKDF2_ITERATIONS, createdAt: Date.now() };
+      const account: Account = { username, salt: pre.signupSalt!, hash: pre.signupHash!, iterations: PBKDF2_ITERATIONS, createdAt: Date.now() };
       await this.state.storage.put(key, account);
       await this.state.storage.put(`username:${username.toLowerCase()}`, username);
       // Clear any shadow fail counter so a pre-locked future username
@@ -603,12 +659,18 @@ export class AuthDurableObject {
     if (url.pathname === '/login') {
       const failKey = `loginfail:${username.toLowerCase()}`;
       const now = Date.now();
+      // Fresh counter inside the queue: parallel guesses each hashed
+      // outside, but only attempts that reach here in order spend
+      // budget — the lock check below caps definitive answers at the
+      // threshold no matter how many hashes ran concurrently.
       let fail = await this.state.storage.get<LoginFail>(failKey);
       if (fail && fail.lockedUntil <= now && now - fail.lastFailAt > LOGIN_FAIL_DECAY_MS) {
         await this.state.storage.delete(failKey);
         fail = undefined;
       }
       if (fail && fail.lockedUntil > now) {
+        // Locked: 429 without counting, even for the correct password
+        // (answering would be an oracle and a backoff bypass).
         const wait = Math.ceil((fail.lockedUntil - now) / 1000);
         return json({ error: `Too many failed attempts. Try again in ${wait}s.` }, 429, { 'Retry-After': String(wait) });
       }
@@ -620,19 +682,21 @@ export class AuthDurableObject {
         return lockSec;
       };
       const account = await this.state.storage.get<Account>(key);
-      // Legacy accounts were hashed at 100k iterations; verify with their
-      // stored count, then transparently upgrade to the current cost.
-      const iterations = Math.min(account ? (account.iterations ?? 100_000) : PBKDF2_ITERATIONS, PBKDF2_ITERATIONS);
-      // Dummy hash for missing accounts: same PBKDF2 cost either way, so
-      // response timing does not reveal whether the username exists.
-      const candidate = await hashPassword(password, account?.salt ?? 'ZHVtbXktc2FsdC0wMDAwMDA=', iterations);
+      let candidate = pre.candidate!;
+      if (account && (account.salt !== pre.snapshotSalt || account.hash !== pre.snapshotHash)) {
+        // Password changed between snapshot and commit (rare): the
+        // precomputed candidate proves nothing against the new hash,
+        // so re-verify here rather than fail a correct password.
+        const iterations = Math.min(account.iterations ?? PBKDF2_ITERATIONS, PBKDF2_ITERATIONS);
+        candidate = await hashPassword(password, account.salt, iterations);
+      }
       if (!account || !timingSafeEqual(candidate, account.hash)) {
         const lockSec = await recordFail();
         if (lockSec) return json({ error: `Too many failed attempts. Try again in ${lockSec}s.` }, 429, { 'Retry-After': String(lockSec) });
         return json({ error: 'Wrong username or password' }, 401);
       }
       if (account.totpEnabled && account.totpSecret) {
-        const code = typeof body.code === 'string' ? body.code.trim() : '';
+        const code = typeof pre.code === 'string' ? pre.code.trim() : '';
         if (!code) return json({ need2fa: true, error: 'Enter 2FA code' }, 401);
         const counter = await totpValid(account.totpSecret, code);
         if (counter === null || counter <= (account.lastTotpCounter ?? -1)) {
@@ -645,9 +709,9 @@ export class AuthDurableObject {
         account.lastTotpCounter = counter;
         await this.state.storage.put(key, account);
       }
-      if (iterations < PBKDF2_ITERATIONS) {
-        account.salt = b64(crypto.getRandomValues(new Uint8Array(16)));
-        account.hash = await hashPassword(password, account.salt);
+      if (pre.upgradeSalt && pre.upgradeHash && account.hash === pre.snapshotHash) {
+        account.salt = pre.upgradeSalt;
+        account.hash = pre.upgradeHash;
         account.iterations = PBKDF2_ITERATIONS;
         await this.state.storage.put(key, account);
       }
