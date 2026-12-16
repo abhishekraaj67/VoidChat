@@ -422,9 +422,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       )}
       {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
-      <main className="hidden sm:flex flex-1 items-center justify-center bg-[#0E1621]">
-        <p className="bg-[#182533] text-white text-sm px-4 py-1.5 rounded-full">Select a chat to start messaging</p>
-      </main>
+      {!embedded && (
+        <main className="hidden sm:flex flex-1 items-center justify-center bg-[#0E1621]">
+          <p className="bg-[#182533] text-white text-sm px-4 py-1.5 rounded-full">Select a chat to start messaging</p>
+        </main>
+      )}
     </div>
   );
 };

@@ -442,10 +442,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`px-2 pt-2 sm:px-4 sm:pt-3 bg-[#0E1621] backdrop-blur-md shrink-0 transition-colors ${
+      className={`px-2 pt-1.5 sm:px-4 sm:pt-2 bg-transparent shrink-0 transition-colors ${
         isDragging ? 'bg-[#3390EC]/5 border-[#3390EC]/60' : ''
       }`}
-      style={{ paddingBottom: 'max(8px, env(safe-area-inset-bottom, 8px))' }}
+      style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))' }}
     >
       <div className="max-w-3xl mx-auto">
         {/* Hidden File Input */}

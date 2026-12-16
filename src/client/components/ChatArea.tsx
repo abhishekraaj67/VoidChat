@@ -297,7 +297,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               id={`msg-container-${msg.id}`}
               className={`flex flex-col ${
               isOwn ? 'items-end' : 'items-start'
-            } max-w-2xl mx-auto w-full ${
+            } max-w-3xl mx-auto w-full ${
               isConsecutive ? 'mt-1' : 'mt-3 sm:mt-4'
             }`}
             >
@@ -355,7 +355,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             data-msg-contextmenu="true"
             className={`flex flex-col ${
               isOwn ? 'items-end' : 'items-start'
-            } max-w-2xl mx-auto w-full group relative transition-all rounded-xl ${
+            } max-w-3xl mx-auto w-full group relative transition-all rounded-xl ${
               isConsecutive ? 'mt-1' : 'mt-3 sm:mt-4'
             } ${isSearchMatch ? 'ring-2 ring-[#3390EC] p-1 bg-[#3390EC]/5' : ''}`}
           >
@@ -696,7 +696,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
       {/* Typing Indicator */}
       {peerTyping && (
-        <div className="max-w-2xl mx-auto w-full flex items-center gap-2 text-[13px] text-[#8B9BAB] px-1 py-1 mt-2 tc-fade-up" role="status" aria-live="polite">
+        <div className="max-w-3xl mx-auto w-full flex items-center gap-2 text-[13px] text-[#8B9BAB] px-1 py-1 mt-2 tc-fade-up" role="status" aria-live="polite">
           <div className="flex items-center gap-1 bg-[#182533] px-3 py-2 rounded-2xl rounded-bl-[4px] shadow-sm">
             <span className="tc-typing-dot w-1.5 h-1.5 rounded-full bg-[#8B9BAB]"></span>
             <span className="tc-typing-dot w-1.5 h-1.5 rounded-full bg-[#8B9BAB]" style={{ animationDelay: '200ms' }}></span>
@@ -709,7 +709,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
       <div ref={bottomRef} />
       {showScrollDown && (
-        <div className="sticky bottom-3 z-20 flex justify-end max-w-2xl mx-auto pointer-events-none">
+        <div className="sticky bottom-3 z-20 flex justify-end max-w-3xl mx-auto w-full pointer-events-none">
           <button type="button" aria-label="Scroll to latest messages"
             onClick={() => { nearBottomRef.current = true; setShowScrollDown(false); bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }}
             className="pointer-events-auto w-11 h-11 rounded-full bg-[#17212B] border border-black/50 shadow-xl flex items-center justify-center text-white hover:bg-[#202B36] cursor-pointer tc-fade-up">
