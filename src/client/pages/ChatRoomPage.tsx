@@ -25,6 +25,7 @@ interface ChatRoomPageProps {
   chatKind?: 'chat' | 'channel' | 'saved';
   chatTitle?: string;
   chatSubtitle?: string;
+  embedded?: boolean;
 }
 
 export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
@@ -35,6 +36,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   chatKind = 'chat',
   chatTitle,
   chatSubtitle,
+  embedded = false,
 }) => {
   const storedChat = chatKind === 'channel' || chatKind === 'saved';
   // Modal & Drawer State
@@ -326,7 +328,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     <ToastProvider>
       <div
         id="chat-room-container"
-        className="bg-[#0E1621] fixed inset-0 flex flex-col h-[100dvh] w-full text-[#FFFFFF] overflow-hidden"
+        className={`${embedded ? 'relative h-full' : 'fixed inset-0 h-[100dvh]'} tg-wallpaper flex flex-col w-full text-[#FFFFFF] overflow-hidden`}
       >
         {/* Top Header */}
         <Header
@@ -335,7 +337,8 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           chatKind={chatKind}
           isGroup={roomMode === 'group'}
           chatSubtitle={
-            chatKind === 'channel' ? chatSubtitle
+            peerTyping ? 'typing...'
+            : chatKind === 'channel' ? chatSubtitle
             : chatKind === 'saved' ? 'cloud storage'
             : roomMode === 'group' ? `${participants.length} members${participants.length > 1 ? `, ${participants.length} online` : ''}`
             : participants.length >= 2 ? 'online'
@@ -347,7 +350,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           canCall={roomMode === 'private' && participants.length === 2 && status === 'connected'}
           onLeave={handleLeave}
           onBack={() => { leaveRoom(); onLeave(); }}
-          onOpenInfo={roomMode === 'group' && chatKind === 'chat' ? () => setGroupInfoOpen(true) : undefined}
+          onOpenInfo={() => setGroupInfoOpen(true)}
         />
 
         {/* Local Blocked Banner */}
@@ -420,7 +423,16 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
 
         {/* Main Chat Flow */}
         <main className="flex-1 flex flex-col min-h-0 relative overflow-hidden">
-          {groupInfoOpen && <GroupInfoPanel roomCode={roomCode} username={displayName} onClose={() => setGroupInfoOpen(false)} />}
+          {groupInfoOpen && (
+            <GroupInfoPanel
+              roomCode={roomCode}
+              username={displayName}
+              chatTitle={chatTitle}
+              chatKind={chatKind}
+              messages={filteredTimeline}
+              onClose={() => setGroupInfoOpen(false)}
+            />
+          )}
           <ChatArea
             timeline={filteredTimeline}
             currentUserId={participantId}

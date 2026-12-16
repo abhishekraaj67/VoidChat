@@ -569,23 +569,15 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
         {scheduledNote && <div className="mb-1 text-[11px] text-[#8B9BAB]">🕐 {scheduledNote}</div>}
         {panel && (
-          <div className="mb-2 bg-[#17212B] rounded-2xl p-3 text-white">
-            <div className="flex gap-2 mb-2 text-xs">
+          <div className="mb-2 bg-[#17212B] rounded-2xl p-3 text-white border border-black/40 shadow-xl">
+            <div className="flex items-center gap-2 mb-2 text-xs">
               {(['emoji','sticker','gif','poll'] as const).map((t) => (
                 <button key={t} type="button" onClick={() => setPanel(t)}
-                  className={`px-2 py-1 rounded-full capitalize cursor-pointer ${panel === t ? 'bg-[#3390EC]' : 'bg-white/10'}`}>{t}</button>
+                  className={`px-2.5 py-1 rounded-full capitalize cursor-pointer ${panel === t ? 'bg-[#3390EC] text-white' : 'bg-white/10 text-[#8B9BAB] hover:text-white'}`}>
+                  {t === 'sticker' ? 'Stickers' : t}
+                </button>
               ))}
-              {/* File Attachment Trigger Button */}
-            <button
-              id="attach-file-btn"
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={disabled || Boolean(editingMessage)}
-              className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-              title="Attach" aria-label="Attach file"
-            >
-              <Paperclip className="w-[22px] h-[22px]" />
-            </button>
+              <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer px-2">✕</button>
             </div>
             {panel === 'emoji' && <div className="grid grid-cols-8 gap-1 text-2xl">
               {['😀','😂','❤️','👍','🔥','🎉','😮','😢','🙏','👏','💯','🚀','⭐','🍕','⚽','🎵','😎','🤔','👀','✅','❌','🙌','💪','🌙'].map((e) => (
@@ -675,7 +667,16 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
             <button type="button" onClick={() => setSilent((v) => !v)} disabled={disabled} aria-label={silent ? 'Silent on' : 'Send silently'} aria-pressed={silent} title={silent ? 'Silent on' : 'Send silently'}
               className={`w-10 h-10 hidden sm:flex items-center justify-center rounded-full hover:bg-[#202B36] cursor-pointer shrink-0 ${silent ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`}><BellOff className="w-[22px] h-[22px]" /></button>
-            <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="ml-auto cursor-pointer px-2">✕</button>
+            <button
+              id="attach-file-btn"
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={disabled || Boolean(editingMessage)}
+              className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+              title="Attach file" aria-label="Attach file"
+            >
+              <Paperclip className="w-[22px] h-[22px]" />
+            </button>
             <div className="flex items-center gap-1.5 pb-0.5">
               {text.length > 500 && (
                 <span className="text-[10px] text-[#8B9BAB] pr-1">

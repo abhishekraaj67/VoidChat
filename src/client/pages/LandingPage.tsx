@@ -12,6 +12,8 @@ import { SettingsPanel } from '../components/SettingsPanel.tsx';
 
 interface LandingPageProps {
   username: string;
+  embedded?: boolean;
+  activeRoomCode?: string;
   onOpenPersonal: (other: string) => void;
   onOpenGroup: (group: ChatGroup) => void;
   onOpenChannel: (channel: ChatChannel) => void;
@@ -35,7 +37,7 @@ const fmtTime = (ts?: number) => {
 };
 
 export const LandingPage: React.FC<LandingPageProps> = ({
-  username, onOpenPersonal, onOpenGroup, onOpenChannel, onOpenSaved,
+  username, embedded = false, activeRoomCode, onOpenPersonal, onOpenGroup, onOpenChannel, onOpenSaved,
 }) => {
   const [query, setQuery] = useState('');
   const [folder, setFolder] = useState<Folder>('all');
@@ -173,11 +175,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     const pinned = listState.pinned.includes(entry.key);
     const muted = listState.muted.includes(entry.key);
     const isArchived = listState.archived.includes(entry.key);
-    const isSel = selected === entry.key;
+    const isSel = Boolean((activeRoomCode && entry.roomCode === activeRoomCode) || selected === entry.key);
     let draft = '';
     try { draft = entry.roomCode ? localStorage.getItem(`teamchat-draft:${entry.roomCode}`) || '' : ''; } catch { draft = ''; }
     return (
-      <div key={entry.key} className="relative" onContextMenu={(e) => { e.preventDefault(); setRowMenu(entry.key); }}>
+      <div key={entry.key} className="relative" onContextMenu={(e) => { e.preventDefault(); setRowMenu(entry.key); }} data-contextmenu="chat-row">
         <button type="button" onClick={() => { setSelected(entry.key); entry.open(); }}
           className={`w-full flex items-center gap-2.5 px-2.5 py-[7px] text-left cursor-pointer transition-colors ${isSel ? 'bg-[#2B5278]' : 'hover:bg-[#202B36]'}`}>
           <span className="w-[46px] h-[46px] rounded-full shrink-0 flex items-center justify-center font-semibold text-[15px] text-white"
@@ -231,7 +233,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   );
 
   return (
-    <div id="landing-page" className="h-[100dvh] flex bg-[#0E1621] text-white select-none">
+    <div id="landing-page" className={`${embedded ? 'h-full w-full' : 'h-[100dvh]'} flex bg-[#0E1621] text-white select-none`} onClick={() => rowMenu && setRowMenu(null)}>
       {/* Folder rail */}
       <nav aria-label="Chat folders" className="hidden md:flex w-[72px] shrink-0 flex-col items-stretch bg-[#0E1621] border-r border-black/50 pt-2 overflow-y-auto">
         {FOLDERS.map((f) => {
@@ -255,7 +257,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </nav>
 
       {/* Chat list */}
-      <aside className="w-full sm:w-[340px] lg:w-[380px] shrink-0 flex flex-col bg-[#17212B] sm:border-r border-black/50 relative">
+      <aside className={`${embedded ? 'flex-1 min-w-0' : 'w-full sm:w-[340px] lg:w-[380px] shrink-0 sm:border-r border-black/50'} flex flex-col bg-[#17212B] relative`}>
         <header className="flex items-center gap-2 px-3 pt-2.5 pb-2">
           <button id="landing-menu-btn" type="button" aria-label="Menu" onClick={() => setDrawerOpen(true)}
             className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer shrink-0">

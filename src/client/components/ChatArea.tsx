@@ -348,6 +348,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           )}
           <div
             id={`msg-container-${msg.id}`}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setActiveActionMenuId(msg.id);
+            }}
+            data-msg-contextmenu="true"
             className={`flex flex-col ${
               isOwn ? 'items-end' : 'items-start'
             } max-w-2xl mx-auto w-full group relative transition-all rounded-xl ${

@@ -1,73 +1,206 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { listGroups, manageGroup, ChatGroup } from '../../services/api.ts';
+import { TimelineItem, ChatMessage } from '../../types/protocol.ts';
 
-/** Phase 5: members, admins, permissions, topics, invite link. */
-export const GroupInfoPanel: React.FC<{ roomCode: string; username: string; onClose: () => void }> = ({ roomCode, username, onClose }) => {
+type InfoTab = 'info' | 'media' | 'files' | 'links' | 'voice';
+
+interface GroupInfoPanelProps {
+  roomCode: string;
+  username: string;
+  chatTitle?: string;
+  chatKind?: 'chat' | 'channel' | 'saved';
+  messages?: TimelineItem[];
+  onClose: () => void;
+}
+
+/** Telegram Info & Shared Media panel: members, admins, permissions, topics, invite link, Media/Files/Links/Voice tabs. */
+export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
+  roomCode,
+  username,
+  chatTitle,
+  chatKind = 'chat',
+  messages = [],
+  onClose,
+}) => {
   const [group, setGroup] = useState<ChatGroup | null>(null);
+  const [tab, setTab] = useState<InfoTab>('info');
   const [addName, setAddName] = useState('');
   const [topic, setTopic] = useState('');
   const [note, setNote] = useState('');
+
   const load = () => listGroups().then((gs) => setGroup(gs.find((g) => g.roomCode === roomCode) || null)).catch(() => undefined);
   useEffect(() => { void load(); }, [roomCode]);
+
   const act = (action: string, target?: string, value?: boolean) => {
     if (!group) return;
     manageGroup(group.id, action, target, value).then(setGroup).catch((e) => setNote(e instanceof Error ? e.message : 'Failed'));
   };
+
+  const shared = useMemo(() => {
+    const msgs = messages.filter((m): m is ChatMessage => m.kind === 'message' && !m.deleted);
+    const media = msgs.filter((m) => m.attachment?.type?.startsWith('image/') && !m.isViewOnce);
+    const files = msgs.filter((m) => m.attachment && !m.attachment.type?.startsWith('image/') && !m.isVoiceNote);
+    const voice = msgs.filter((m) => m.isVoiceNote);
+    const links: Array<{ id: string; url: string; sender: string; ts: number }> = [];
+    const urlRe = /https?:\/\/[^\s<>]+/gi;
+    for (const m of msgs) {
+      const found = m.text?.match(urlRe);
+      if (found) {
+        for (const u of found) links.push({ id: `${m.id}-${u}`, url: u, sender: m.senderName, ts: m.timestamp });
+      }
+    }
+    return { media, files, links, voice };
+  }, [messages]);
+
   const isAdmin = Boolean(group && (group.createdBy === username || (group.admins || []).includes(username)));
   const invite = group?.inviteCode ? `${window.location.origin}/?invite=${group.inviteCode}` : '';
+  const heading = group ? group.name : chatTitle || (chatKind === 'channel' ? 'Channel info' : chatKind === 'saved' ? 'Saved Messages' : 'Chat info');
+
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[88vh] overflow-auto p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center"><h2 className="font-semibold text-lg">{group ? group.name : 'Group info'}</h2>
-          <button type="button" onClick={onClose} className="ml-auto cursor-pointer">✕</button></div>
-        {!group ? <p className="text-sm text-[#8B9BAB]">Group details not found (TEAM12 / personal chat).</p> : (<>
-          <div>
-            <h3 className="font-medium mb-1">Members ({group.members.length})</h3>
-            {group.members.map((m) => (
-              <div key={m} className="flex items-center gap-2 py-1 text-sm">
-                <span className="w-8 h-8 rounded-full bg-[#3390EC] flex items-center justify-center text-xs font-bold">{m.slice(0, 2).toUpperCase()}</span>
-                <span>{m}</span>
-                {(group.admins || []).includes(m) && <span className="text-[11px] text-[#3390EC]">admin</span>}
-                {group.createdBy === m && <span className="text-[11px] text-amber-400">owner</span>}
-                {isAdmin && m !== username && (
-                  <span className="ml-auto flex gap-2 text-xs">
-                    {(group.admins || []).includes(m)
-                      ? <button type="button" className="text-[#8B9BAB] cursor-pointer" onClick={() => act('demote', m)}>Demote</button>
-                      : <button type="button" className="text-[#3390EC] cursor-pointer" onClick={() => act('promote', m)}>Make admin</button>}
-                    <button type="button" className="text-red-400 cursor-pointer" onClick={() => act('remove', m)}>Remove</button>
-                  </span>)}
-              </div>))}
-            <div className="flex gap-2 mt-2">
-              <input value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="Add member username" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-              <button type="button" className="bg-[#3390EC] rounded-xl px-3 cursor-pointer" onClick={() => { if (addName.trim()) { act('add', addName.trim()); setAddName(''); } }}>Add</button>
-            </div>
-          </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={Boolean(group.onlyAdminsPost)} disabled={!isAdmin}
-              onChange={(e) => act('permission', undefined, e.target.checked)} />
-            Only admins can post {!isAdmin && <span className="text-[#8B9BAB]">(admin only setting)</span>}
-          </label>
-          <div>
-            <h3 className="font-medium mb-1">Topics</h3>
-            <div className="flex flex-wrap gap-1.5">
-              {(group.topics || []).map((t) => <span key={t} className="bg-[#242F3D] rounded-full px-3 py-1 text-sm"># {t}</span>)}
-              {(group.topics || []).length === 0 && <span className="text-sm text-[#8B9BAB]">No topics yet</span>}
-            </div>
-            <div className="flex gap-2 mt-2">
-              <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="New topic" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-              <button type="button" className="bg-[#242F3D] rounded-xl px-3 cursor-pointer" onClick={() => { if (topic.trim()) { act('topic', topic.trim()); setTopic(''); } }}>Create topic</button>
-            </div>
-          </div>
-          {invite && <div>
-            <h3 className="font-medium mb-1">Invite link</h3>
-            <div className="flex gap-2">
-              <input readOnly value={invite} className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-xs outline-none" />
-              <button type="button" className="bg-[#3390EC] rounded-xl px-3 text-sm cursor-pointer"
-                onClick={() => { void navigator.clipboard?.writeText(invite); setNote('Invite link copied ✓'); }}>Copy</button>
-            </div>
-          </div>}
-          {note && <p className="text-sm text-[#8B9BAB]">{note}</p>}
-        </>)}
+      <div className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center px-5 pt-4 pb-3 border-b border-black/30">
+          <h2 className="font-semibold text-lg truncate">{heading}</h2>
+          <button type="button" onClick={onClose} className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
+        </div>
+
+        {/* Telegram Shared Content Tabs */}
+        <div className="flex border-b border-black/30 px-3 text-xs font-medium bg-[#17212B]">
+          {([
+            ['info', 'Info'],
+            ['media', `Media (${shared.media.length})`],
+            ['files', `Files (${shared.files.length})`],
+            ['links', `Links (${shared.links.length})`],
+            ['voice', `Voice (${shared.voice.length})`],
+          ] as Array<[InfoTab, string]>).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`px-2.5 py-2.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                tab === id ? 'border-[#3390EC] text-[#6AB3F3]' : 'border-transparent text-[#8B9BAB] hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex-1 overflow-auto p-5 space-y-4">
+          {tab === 'info' && (
+            !group ? (
+              <div className="space-y-2 text-sm text-[#8B9BAB]">
+                <p className="text-white font-medium">{heading}</p>
+                <p>Room Code: <span className="text-[#6AB3F3] font-mono">{roomCode}</span></p>
+                <p>End-to-end encrypted in-browser session. Switch tabs above to browse shared Media, Files, Links, and Voice messages.</p>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <h3 className="font-medium mb-1">Members ({group.members.length})</h3>
+                  {group.members.map((m) => (
+                    <div key={m} className="flex items-center gap-2 py-1 text-sm">
+                      <span className="w-8 h-8 rounded-full bg-[#3390EC] flex items-center justify-center text-xs font-bold">{m.slice(0, 2).toUpperCase()}</span>
+                      <span>{m}</span>
+                      {(group.admins || []).includes(m) && <span className="text-[11px] text-[#3390EC]">admin</span>}
+                      {group.createdBy === m && <span className="text-[11px] text-amber-400">owner</span>}
+                      {isAdmin && m !== username && (
+                        <span className="ml-auto flex gap-2 text-xs">
+                          {(group.admins || []).includes(m)
+                            ? <button type="button" className="text-[#8B9BAB] cursor-pointer" onClick={() => act('demote', m)}>Demote</button>
+                            : <button type="button" className="text-[#3390EC] cursor-pointer" onClick={() => act('promote', m)}>Make admin</button>}
+                          <button type="button" className="text-red-400 cursor-pointer" onClick={() => act('remove', m)}>Remove</button>
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                  <div className="flex gap-2 mt-2">
+                    <input value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="Add member username" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                    <button type="button" className="bg-[#3390EC] rounded-xl px-3 cursor-pointer" onClick={() => { if (addName.trim()) { act('add', addName.trim()); setAddName(''); } }}>Add</button>
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={Boolean(group.onlyAdminsPost)} disabled={!isAdmin}
+                    onChange={(e) => act('permission', undefined, e.target.checked)} />
+                  Only admins can post {!isAdmin && <span className="text-[#8B9BAB]">(admin only setting)</span>}
+                </label>
+                <div>
+                  <h3 className="font-medium mb-1">Topics</h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(group.topics || []).map((t) => <span key={t} className="bg-[#242F3D] rounded-full px-3 py-1 text-sm"># {t}</span>)}
+                    {(group.topics || []).length === 0 && <span className="text-sm text-[#8B9BAB]">No topics yet</span>}
+                  </div>
+                  <div className="flex gap-2 mt-2">
+                    <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="New topic" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                    <button type="button" className="bg-[#242F3D] rounded-xl px-3 cursor-pointer" onClick={() => { if (topic.trim()) { act('topic', topic.trim()); setTopic(''); } }}>Create topic</button>
+                  </div>
+                </div>
+                {invite && (
+                  <div>
+                    <h3 className="font-medium mb-1">Invite link</h3>
+                    <div className="flex gap-2">
+                      <input readOnly value={invite} className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-xs outline-none" />
+                      <button type="button" className="bg-[#3390EC] rounded-xl px-3 text-sm cursor-pointer"
+                        onClick={() => { void navigator.clipboard?.writeText(invite); setNote('Invite link copied ✓'); }}>Copy</button>
+                    </div>
+                  </div>
+                )}
+                {note && <p className="text-sm text-[#8B9BAB]">{note}</p>}
+              </>
+            )
+          )}
+
+          {tab === 'media' && (
+            shared.media.length === 0 ? <p className="text-sm text-[#8B9BAB]">No shared photos yet.</p> : (
+              <div className="grid grid-cols-3 gap-1.5">
+                {shared.media.map((m) => (
+                  <a key={m.id} href={m.attachment!.dataUrl} target="_blank" rel="noopener noreferrer" className="aspect-square rounded-lg overflow-hidden bg-[#242F3D]">
+                    <img src={m.attachment!.dataUrl} alt={m.attachment!.name} className="w-full h-full object-cover" />
+                  </a>
+                ))}
+              </div>
+            )
+          )}
+
+          {tab === 'files' && (
+            shared.files.length === 0 ? <p className="text-sm text-[#8B9BAB]">No shared files yet.</p> : (
+              <div className="space-y-2">
+                {shared.files.map((m) => (
+                  <a key={m.id} href={m.attachment!.dataUrl} download={m.attachment!.name} className="flex items-center justify-between p-2.5 rounded-xl bg-[#242F3D] hover:bg-[#2B5278]/50 text-sm">
+                    <span className="truncate pr-2">{m.attachment!.name}</span>
+                    <span className="text-xs text-[#6AB3F3] shrink-0">Download</span>
+                  </a>
+                ))}
+              </div>
+            )
+          )}
+
+          {tab === 'links' && (
+            shared.links.length === 0 ? <p className="text-sm text-[#8B9BAB]">No shared links yet.</p> : (
+              <div className="space-y-2">
+                {shared.links.map((l) => (
+                  <a key={l.id} href={l.url} target="_blank" rel="noopener noreferrer" className="block p-2.5 rounded-xl bg-[#242F3D] hover:bg-[#2B5278]/50 text-xs">
+                    <div className="text-[#6AB3F3] truncate">{l.url}</div>
+                    <div className="text-[#8B9BAB] mt-0.5">{l.sender}</div>
+                  </a>
+                ))}
+              </div>
+            )
+          )}
+
+          {tab === 'voice' && (
+            shared.voice.length === 0 ? <p className="text-sm text-[#8B9BAB]">No voice messages yet.</p> : (
+              <div className="space-y-2">
+                {shared.voice.map((m) => (
+                  <div key={m.id} className="p-2.5 rounded-xl bg-[#242F3D] text-xs flex items-center justify-between">
+                    <span>{m.senderName}</span>
+                    <span className="text-[#8B9BAB]">{m.voiceDurationSec ? `${m.voiceDurationSec}s` : 'Voice note'}</span>
+                  </div>
+                ))}
+              </div>
+            )
+          )}
+        </div>
       </div>
     </div>
   );

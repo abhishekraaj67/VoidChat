@@ -100,41 +100,52 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0E1621] text-[#FFFFFF] font-sans antialiased">
-      {view === 'landing' && (
+    <div className="h-[100dvh] w-full flex overflow-hidden bg-[#0E1621] text-[#FFFFFF] font-sans antialiased">
+      {/* Persistent Telegram Desktop Left Sidebar (Folder Rail + Chat List) */}
+      <div className={`${view === 'landing' ? 'flex w-full' : 'hidden'} md:flex md:w-[400px] lg:w-[440px] shrink-0 h-full border-r border-black/50`}>
         <LandingPage
           username={displayName}
+          embedded
+          activeRoomCode={roomCode}
           onOpenPersonal={async (other) => { const code = await openPersonal(displayName, other); handleEnterRoom(code, displayName, 'chat', other, 'last seen recently'); }}
           onOpenGroup={async (group: ChatGroup) => { const code = await openGroup(group, displayName); handleEnterRoom(code, displayName, 'chat', group.name, `${group.members.length} members`); }}
           onOpenChannel={async (channel: ChatChannel) => { const code = await openChannel(channel, displayName); handleEnterRoom(code, displayName, 'channel', channel.name, `${channel.subscribers.length} subscribers`); }}
           onOpenSaved={async () => { const code = await openSavedMessages(displayName); handleEnterRoom(code, displayName, 'saved', 'Saved Messages', 'cloud storage'); }}
         />
-      )}
+      </div>
 
+      {/* Right Active Chat Pane / Empty State */}
+      <div className={`${view === 'landing' ? 'hidden md:flex' : 'flex'} flex-1 min-w-0 h-full relative tg-wallpaper flex-col`}>
+        {view === 'join' && (
+          <JoinRoomPage
+            initialRoomCode={roomCode}
+            onBack={() => setView('landing')}
+            onJoinRoom={handleEnterRoom}
+          />
+        )}
 
-      {view === 'join' && (
-        <JoinRoomPage
-          initialRoomCode={roomCode}
-          onBack={() => setView('landing')}
-          onJoinRoom={handleEnterRoom}
-        />
-      )}
+        {view === 'chat' && roomCode && (
+          <ChatRoomPage
+            key={roomCode}
+            roomCode={roomCode}
+            participantId={participantId}
+            displayName={displayName || 'Anonymous'}
+            onLeave={handleLeaveRoom}
+            embedded
+            chatKind={chatKind}
+            chatTitle={chatTitle || undefined}
+            chatSubtitle={chatSubtitle || undefined}
+          />
+        )}
 
-      {view === 'chat' && roomCode && (
-        <ChatRoomPage
-          roomCode={roomCode}
-          participantId={participantId}
-          displayName={displayName || 'Anonymous'}
-          onLeave={handleLeaveRoom}
-          chatKind={chatKind}
-          chatTitle={chatTitle || undefined}
-          chatSubtitle={chatSubtitle || undefined}
-        />
-      )}
-
-
-
-
+        {view === 'landing' && (
+          <div className="hidden md:flex flex-1 items-center justify-center p-6 select-none">
+            <div className="px-4 py-1.5 rounded-full bg-[#17212B]/85 border border-black/30 text-sm text-[#8B9BAB] shadow-lg backdrop-blur-sm">
+              Select a chat to start messaging
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

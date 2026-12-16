@@ -1,5 +1,5 @@
 /**
- * NEXUS Client API Service
+ * VoidChat Client API Service
  */
 
 import { RoomInfoResponse, RoomMode } from '../types/protocol.ts';
@@ -20,7 +20,7 @@ export class ApiError extends Error {
   }
 }
 
-export const DEFAULT_PRODUCTION_URL = 'https://nexus.bholu12.workers.dev';
+export const DEFAULT_PRODUCTION_URL = 'https://voidchat.bholu12.workers.dev';
 
 /**
  * Checks whether the app is executing inside a Capacitor native shell (Android/iOS)
