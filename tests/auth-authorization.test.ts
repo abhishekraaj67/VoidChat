@@ -138,7 +138,7 @@ describe('Authorization: lists and identity', () => {
 });
 
 describe('Room membership (personal/saved allowedUsers)', () => {
-  it('history/post enforce membership and sender identity; alarm wipes history', async () => {
+  it('history/post enforce membership and sender identity; persistent room survives alarm', async () => {
     const { state, map } = fakeState();
     const room = new RoomDurableObject(state as never, {});
     await room.fetch(req('/init', { body: { roomCode: 'PTESTROOM1', mode: 'private', allowedUsers: ['alice', 'bob'] } }));
@@ -162,7 +162,7 @@ describe('Room membership (personal/saved allowedUsers)', () => {
     vi.setSystemTime(Date.now() + 16 * 60_000);
     await room.alarm();
     vi.useRealTimers();
-    expect([...map.keys()].some((k) => k.startsWith('msg:'))).toBe(false);
+    expect([...map.keys()].some((k) => k.startsWith('msg:'))).toBe(true); // personal chat is persistent, never wiped
   });
 });
 
