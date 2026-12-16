@@ -51,7 +51,7 @@ explicitly accepted with a written reason. No silent drops.
 - Room codes 8 chars; typed codes min 6
 - Drafts to sessionStorage; scheduled messages encrypted at rest
 - Android: allowBackup=false, cleartext=false, appId com.voidchat.messenger,
-  versionName synced, old NEXUS.apk removed from repo
+  versionName synced, old old APK removed from repo
 - Chatlog/poll write serialization (race), ciphertext cap lowered
 - Photo/story MIME whitelist (no SVG), blocked list enforced,
   remove hardcoded test-name filtering from production
@@ -64,7 +64,7 @@ explicitly accepted with a written reason. No silent drops.
 - Remove unused deps; vitest/@types to devDependencies; dedupe vite
 - TypeScript strict mode
 - GitHub Actions CI (lint + test + build)
-- Nexus/TeamChat remnants removed (storage keys migrated, protocol
+- Old-brand remnants removed (storage keys migrated, protocol
   context renamed — old APK/clients must update, noted in release)
 - Google Fonts removed (system font stack, no third-party IP leak)
 - README version + claims corrected; .env.production gitignored
@@ -83,9 +83,9 @@ explicitly accepted with a written reason. No silent drops.
   tests in tests/auth-authorization.test.ts).
 - Build: pass; bundle split into react/icons/app chunks
   (app 356 KB, gzip 106 KB).
-- Secret scan: clean. Nexus/TeamChat remnants in code: zero
+- Secret scan: clean. Old-brand remnants in code: zero
   (only legacy storage-key migration strings remain, by design).
-- Removed from repo: release/NEXUS.apk, .env.production (now gitignored).
+- Removed from repo: release/old APK, .env.production (now gitignored).
 
 ## Residual / accepted risks (written, not silent)
 - C6 live drift closes only after deploy + live verification (approval gate).
