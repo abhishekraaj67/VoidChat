@@ -371,7 +371,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             peerTyping ? 'typing...'
             : chatKind === 'channel' ? chatSubtitle
             : chatKind === 'saved' ? 'Your saved messages'
-            : roomMode === 'group' ? `${participants.length} ${participants.length === 1 ? 'member' : 'members'}${participants.length > 1 ? `, ${participants.length} online` : ''}`
+            // participants = live sockets (online), not membership; the
+            // real member count arrives via chatSubtitle ("N members").
+            : roomMode === 'group' ? `${chatSubtitle || `${participants.length} online`}${chatSubtitle && participants.length > 1 ? `, ${participants.length} online` : ''}`
             : participants.length >= 2 ? 'online'
             : 'last seen recently'
           }

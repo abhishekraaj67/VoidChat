@@ -97,12 +97,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   }, [reloadKey]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); }
+      // Ctrl+K has one owner: with a chat open (desktop split view mounts
+      // both panes) it toggles in-chat search; the list stands down.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { if (activeRoomCode) return; e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); }
       else if (e.key === 'Escape') { setQuery(''); setRowMenu(null); setDrawerOpen(false); setStoryView(null); setProfileOpen(false); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [activeRoomCode]);
   useEffect(() => {
     let alive = true;
     const t = setTimeout(() => {
