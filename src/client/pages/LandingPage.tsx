@@ -122,12 +122,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       { key: 'saved', kind: 'saved', name: 'Saved Messages', preview: 'Your saved messages', unread: 0, open: onOpenSaved },
       ...channels.map((c): Entry => ({
         key: `channel:${c.id}`, kind: 'channel', name: c.name,
-        preview: `${c.subscribers.length} subscribers`, roomCode: c.roomCode,
+        preview: `${c.subscriberCount ?? c.subscribers.length} subscribers`, roomCode: c.roomCode,
         time: (c as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenChannel(c),
       })),
       ...groups.map((g): Entry => ({
         key: `group:${g.id}`, kind: 'group', name: g.name,
-        preview: g.members.length ? `${g.members.length} members` : 'Tap to open', roomCode: g.roomCode,
+        preview: (g.memberCount ?? g.members.length) ? `${g.memberCount ?? g.members.length} members` : 'Tap to open', roomCode: g.roomCode,
         time: (g as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenGroup(g),
       })),
       ...users.filter((u) => !u.endsWith('_bot')).map((u): Entry => ({
@@ -171,7 +171,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       .catch(() => setError('Could not post story — try again.'));
   };
   const toggleNight = () => {
-    const next = !night; setNight(next);
+    // Read fresh: SettingsPanel can change the theme while this page
+    // stays mounted, so the mount-time `night` state may be stale.
+    const current = (localStorage.getItem('voidchat-theme') || 'dark') === 'dark';
+    const next = !current; setNight(next);
     const theme = next ? 'dark' : 'light';
     localStorage.setItem('voidchat-theme', theme);
     document.documentElement.dataset.theme = theme;
