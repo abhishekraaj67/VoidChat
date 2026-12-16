@@ -11,6 +11,7 @@ import { AuthPage } from './client/pages/AuthPage.tsx';
 import { normalizeRoomCode, isValidRoomCode } from './utils/room-code.ts';
 import { openPersonal, openGroup, ChatGroup, openChannel, ChatChannel, openSavedMessages, groupByInvite, getProfile, ApiError } from './services/api.ts';
 import { ToastProvider } from './client/components/Toast.tsx';
+import { consumeLayerPop, goBackOverLayers } from './hooks/useBackClose.ts';
 
 type AppView = 'landing' | 'join' | 'chat';
 
@@ -69,7 +70,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onPop = () => {
+    const onPop = (e: PopStateEvent) => {
+      // Modal layers own their pops; only a back past every layer
+      // means leave the chat.
+      if (consumeLayerPop(e)) return;
       pushedRef.current = false;
       if (viewRef.current !== 'landing') {
         // Back from a chat/join screen = back to the chat list. The
@@ -160,9 +164,12 @@ export default function App() {
     if (window.location.search || window.location.hash) {
       window.history.replaceState(null, '', window.location.pathname);
     }
-    // Consume the entry we pushed so the next back press is not a
-    // dead no-op; the popstate handler sees 'landing' and stands down.
-    if (pushedRef.current) { pushedRef.current = false; window.history.back(); }
+    // Consume the entry we pushed (plus any open modal layer entries)
+    // so the next back press is not a dead no-op and this consume
+    // cannot exit the app.
+    const extra = pushedRef.current ? 1 : 0;
+    pushedRef.current = false;
+    goBackOverLayers(extra);
   };
 
   if (!authed) {
