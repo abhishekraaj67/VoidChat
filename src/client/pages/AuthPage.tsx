@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { getApiBaseUrl, isNativeMobileApp } from '../../services/api';
 
 export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => void }> = ({ onAuth }) => {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
@@ -12,8 +13,9 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setError('');
     try {
-      const res = await fetch(`/api/auth/${mode}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const res = await fetch(`${getApiBaseUrl()}/api/auth/${mode}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        signal: AbortSignal.timeout(15000),
         body: JSON.stringify({ username: username.trim(), password, code: code.trim() || undefined }),
       });
       const data = await res.json().catch(() => ({}));
@@ -22,8 +24,7 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
       // Web: session lives in an HttpOnly cookie, never localStorage.
       // Capacitor native shell cannot use cross-origin cookies, so it
       // keeps the Bearer token.
-      const native = Boolean((window as unknown as { Capacitor?: unknown }).Capacitor) ||
-        window.location.protocol === 'capacitor:' || window.location.protocol === 'file:';
+      const native = isNativeMobileApp();
       if (native) localStorage.setItem('voidchat-token', data.token);
       else localStorage.removeItem('voidchat-token');
       onAuth(data.username, data.token);
