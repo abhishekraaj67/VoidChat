@@ -1,5 +1,5 @@
 /**
- * NEXUS Server-Side Validation Module
+ * VoidChat Server-Side Validation Module
  *
  * Enforces zero-trust validation for all client inputs:
  * - Room codes
@@ -13,7 +13,7 @@ import { ClientMessage } from '../src/types/protocol.ts';
 
 export const MAX_USERNAME_LENGTH = 32;
 export const MIN_USERNAME_LENGTH = 1;
-export const MAX_CIPHERTEXT_LENGTH = 6 * 1024 * 1024; // 6 MB max encrypted message/file
+export const MAX_CIPHERTEXT_LENGTH = Math.floor(4.5 * 1024 * 1024); // 3 MB attachment base64 + envelope
 export const MAX_MESSAGE_ID_LENGTH = 64;
 export const MAX_PARTICIPANT_ID_LENGTH = 64;
 
@@ -183,6 +183,7 @@ export function validateMessagePayload(payload: unknown): ValidationResult<{
   iv: string;
   ciphertext: string;
   timestamp: number;
+  seq?: number;
 }> {
   if (!isSafeObject(payload)) {
     return { valid: false, error: 'Message payload must be a valid safe object' };
@@ -238,12 +239,15 @@ export function validateMessagePayload(payload: unknown): ValidationResult<{
       iv: p.iv,
       ciphertext: p.ciphertext,
       timestamp: ts,
+      ...(typeof p.seq === 'number' && Number.isSafeInteger(p.seq) && p.seq >= 0
+        ? { seq: p.seq }
+        : {}),
     },
   };
 }
 
 /**
- * Validates any incoming raw client message against the NEXUS WebSocket protocol.
+ * Validates any incoming raw client message against the VoidChat WebSocket protocol.
  */
 export function validateClientMessage(raw: unknown): ValidationResult<ClientMessage> {
   if (!isSafeObject(raw)) {
@@ -276,6 +280,7 @@ export function validateClientMessage(raw: unknown): ValidationResult<ClientMess
           roomCode: roomCheck.sanitized!,
           participantId: participantCheck.sanitized!,
           displayName: nameCheck.sanitized!,
+          authToken: typeof msg.authToken === 'string' && msg.authToken.length <= 200 ? msg.authToken : undefined,
         },
       };
     }
@@ -344,6 +349,7 @@ export function validateClientMessage(raw: unknown): ValidationResult<ClientMess
           iv: payloadCheck.sanitized!.iv,
           ciphertext: payloadCheck.sanitized!.ciphertext,
           timestamp: payloadCheck.sanitized!.timestamp,
+          ...(payloadCheck.sanitized!.seq !== undefined ? { seq: payloadCheck.sanitized!.seq } : {}),
           ...(typeof msg.plainText === 'string' && msg.plainText.length <= 8000
             ? { plainText: msg.plainText }
             : {}),
