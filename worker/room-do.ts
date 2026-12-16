@@ -24,6 +24,8 @@ import { validateClientMessage } from './validation.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 import { DurableObjectState } from './types.ts';
 
+function safeDecode(v: string): string { try { return decodeURIComponent(v); } catch { return v; } }
+
 // Cloudflare Workers WebSocket extensions
 interface CFWebSocket extends WebSocket {
   accept(): void;
@@ -61,6 +63,9 @@ export class RoomDurableObject {
   private lastPersistedAt: number = 0;
   /** Personal/Saved rooms: only these usernames may read/post/join. */
   private allowedUsers: string[] | null = null;
+  /** Persistent chats (personal/saved/group/channel) never expire;
+   *  only ad-hoc code rooms are ephemeral (15-min inactivity wipe). */
+  private persistent: boolean = false;
   /** Serializes chatlog/poll read-modify-write so parallel frames cannot lose entries. */
   private writeQueue: Promise<unknown> = Promise.resolve();
   private enqueueWrite<T>(fn: () => Promise<T>): Promise<T> {
@@ -132,6 +137,7 @@ export class RoomDurableObject {
         createdAt: number;
         lastActiveAt: number;
         allowedUsers?: string[];
+        persistent?: boolean;
       }>('meta');
 
       if (stored) {
@@ -140,6 +146,7 @@ export class RoomDurableObject {
         this.mode = isRoomMode(stored.mode) ? stored.mode : 'private';
         this.createdAt = stored.createdAt;
         this.allowedUsers = stored.allowedUsers?.length ? stored.allowedUsers : null;
+        this.persistent = stored.persistent === true || Boolean(this.allowedUsers);
         this.lastActiveAt = stored.lastActiveAt;
         this.lastPersistedAt = stored.lastActiveAt;
 
@@ -165,16 +172,18 @@ export class RoomDurableObject {
     const url = new URL(request.url);
 
     if (url.pathname === '/init' && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { roomCode?: string; mode?: unknown; allowedUsers?: unknown };
+      const body = (await request.json().catch(() => ({}))) as { roomCode?: string; mode?: unknown; allowedUsers?: unknown; persistent?: unknown };
       const requestedCode = body.roomCode || url.searchParams.get('code') || '';
       const allowedUsers = Array.isArray(body.allowedUsers)
         ? body.allowedUsers.filter((u): u is string => typeof u === 'string').map((u) => u.toLowerCase()).slice(0, 10)
         : null;
       // Existing personal/saved room created before allowedUsers existed:
       // bind it now instead of leaving it open.
-      if (allowedUsers?.length && this.isInitialized() && !this.isExpired() && !this.allowedUsers) {
-        this.allowedUsers = allowedUsers;
+      if (this.isInitialized() && !this.isExpired() && (body.persistent === true || allowedUsers?.length) && (!this.allowedUsers || !this.persistent)) {
+        if (allowedUsers?.length && !this.allowedUsers) this.allowedUsers = allowedUsers;
+        this.persistent = true;
         await this.persistMeta();
+        await this.state.storage.deleteAlarm().catch(() => undefined);
         return new Response(JSON.stringify({ success: true, bound: true }), { headers: { 'Content-Type': 'application/json' } });
       }
 
@@ -199,13 +208,14 @@ export class RoomDurableObject {
       await this.clearStoredHistory();
       this.roomCode = requestedCode;
       this.allowedUsers = allowedUsers?.length ? allowedUsers : null;
+      this.persistent = body.persistent === true || Boolean(this.allowedUsers);
       this.mode = isRoomMode(body.mode) ? body.mode : 'private';
       this.createdAt = Date.now();
       this.lastActiveAt = this.createdAt;
       this.lastPersistedAt = this.createdAt;
 
       await this.persistMeta();
-      await this.state.storage.setAlarm(this.lastActiveAt + this.inactivityTimeoutMs);
+      if (!this.persistent) await this.state.storage.setAlarm(this.lastActiveAt + this.inactivityTimeoutMs);
       return new Response(JSON.stringify({ success: true }), {
         headers: { 'Content-Type': 'application/json' },
       });
@@ -393,6 +403,7 @@ export class RoomDurableObject {
    * Durable Object Alarm triggered when room inactivity timeout elapses.
    */
   async alarm(): Promise<void> {
+    if (this.persistent) return; // persistent chats never self-destruct
     const now = Date.now();
     if (!this.isInitialized()) {
       await this.state.storage.deleteAll();
@@ -419,6 +430,7 @@ export class RoomDurableObject {
       this.lastActiveAt = 0;
       this.lastPersistedAt = 0;
       this.allowedUsers = null;
+      this.persistent = false;
       // Ephemeral means ephemeral: chatlog and polls die with the room.
       await this.state.storage.deleteAll();
     } else {
@@ -432,11 +444,12 @@ export class RoomDurableObject {
 
   private isExpired(): boolean {
     if (!this.isInitialized()) return true;
+    if (this.persistent) return false;
     return Date.now() - this.lastActiveAt >= this.inactivityTimeoutMs;
   }
 
   private expiresAt(): number {
-    return this.lastActiveAt + this.inactivityTimeoutMs;
+    return this.persistent ? 0 : this.lastActiveAt + this.inactivityTimeoutMs;
   }
 
   private async persistMeta(): Promise<void> {
@@ -447,13 +460,14 @@ export class RoomDurableObject {
       createdAt: this.createdAt,
       lastActiveAt: this.lastActiveAt,
       allowedUsers: this.allowedUsers || undefined,
+      persistent: this.persistent || undefined,
     });
   }
 
   /** Records real room activity and moves the inactivity deadline. */
   private async touchActivity(): Promise<void> {
     this.lastActiveAt = Date.now();
-    await this.state.storage.setAlarm(this.expiresAt());
+    if (!this.persistent) await this.state.storage.setAlarm(this.expiresAt());
     // Persist at most once a minute; the alarm itself is the recovery source
     // for the exact deadline after a restart (see constructor).
     if (this.lastActiveAt - this.lastPersistedAt >= 60_000) {
@@ -641,8 +655,9 @@ export class RoomDurableObject {
         let verifiedUsername = '';
         let canPost = true;
         {
-          const accounts = (this.env as { ACCOUNTS?: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } } }).ACCOUNTS;
-          const presentedToken = msg.authToken || decodeURIComponent(cookieToken);
+          const envNs = this.env as { ACCOUNTS?: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } }; AUTH_DO?: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } } };
+          const accounts = envNs.ACCOUNTS ?? envNs.AUTH_DO;
+          const presentedToken = msg.authToken || safeDecode(cookieToken);
           if (accounts && presentedToken) {
             try {
               const stub = accounts.get(accounts.idFromName('accounts'));

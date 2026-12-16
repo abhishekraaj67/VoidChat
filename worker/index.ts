@@ -237,7 +237,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       // Init binds allowedUsers; on an existing room it binds if missing.
       await stub.fetch(new Request('https://do/init', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomCode, mode: 'private', allowedUsers: [me, other] }),
+        body: JSON.stringify({ roomCode, mode: 'private', allowedUsers: [me, other], persistent: true }),
       }));
       return new Response(JSON.stringify({ roomCode, mode: 'private' }), { headers });
     }
@@ -260,7 +260,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       if (!info.ok) {
         await stub.fetch(new Request('https://do/init', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ roomCode, mode: 'group' }),
+          body: JSON.stringify({ roomCode, mode: 'group', persistent: true }),
         }));
       }
       return new Response(JSON.stringify({ roomCode, mode: 'group' }), { headers });
@@ -279,7 +279,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const stub = roomsNs(env).get(roomsNs(env).idFromName(roomCode));
       await stub.fetch(new Request('https://do/init', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomCode, mode: 'group', allowedUsers: [me] }),
+        body: JSON.stringify({ roomCode, mode: 'group', allowedUsers: [me], persistent: true }),
       }));
       return new Response(JSON.stringify({ roomCode, mode: 'group' }), { headers });
     }

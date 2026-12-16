@@ -2,6 +2,8 @@
 import { DurableObjectState } from './types.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 
+function safeDecode(v: string): string { try { return decodeURIComponent(v); } catch { return v; } }
+
 interface Account { username: string; salt: string; hash: string; createdAt: number;
   iterations?: number; lastTotpCounter?: number;
   displayName?: string; bio?: string; photo?: string;
@@ -115,7 +117,7 @@ export class AuthDurableObject {
     const authUser = async (): Promise<Account | null> => {
       const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
       const cookie = /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '';
-      const token = bearer || decodeURIComponent(cookie);
+      const token = bearer || safeDecode(cookie);
       if (!token) return null;
       const sess = await this.state.storage.get<{ username: string; createdAt?: number; expiresAt?: number }>(`session:${token}`);
       if (!sess) return null;
@@ -126,7 +128,7 @@ export class AuthDurableObject {
     if (url.pathname === '/logout' && request.method === 'POST') {
       const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
       const cookie = /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '';
-      const token = bearer || decodeURIComponent(cookie);
+      const token = bearer || safeDecode(cookie);
       if (token) await this.state.storage.delete(`session:${token}`);
       return new Response(JSON.stringify({ ok: true }), { headers: {
         'Content-Type': 'application/json',
