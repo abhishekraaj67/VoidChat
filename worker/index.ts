@@ -200,6 +200,15 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
 
     // Code-free chats (Abhishek): users, groups, personal open by username.
     if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/stories' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe') {
+      // 2FA code checks are guessable (6 digits): same per-IP budget as login.
+      if (url.pathname.startsWith('/api/2fa/') && request.method === 'POST') {
+        const twoFaAllowed = await rateAllowed(env.AUTH_LIMITER ?? env.RATE_LIMIT, `2fa:${clientIp}`, authLimiter);
+        if (!twoFaAllowed) {
+          const headers = new Headers({ 'Content-Type': 'application/json', 'Retry-After': '60' });
+          applySecurityHeaders(headers, effectiveCorsOrigin);
+          return new Response(JSON.stringify({ error: 'Too many attempts. Please wait and try again.' }), { status: 429, headers });
+        }
+      }
       const stub = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
       const path = url.pathname.replace('/api', '') + url.search;
       const accountBody = request.method === 'POST' ? await readBodyCapped(request, 600 * 1024) : undefined;
@@ -242,10 +251,15 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const roomCode = `P${hex.slice(0, 11)}`;
       const stub = roomsNs(env).get(roomsNs(env).idFromName(roomCode));
       // Init binds allowedUsers; on an existing room it binds if missing.
-      await stub.fetch(new Request('https://do/init', {
+      // 409 = already bound (re-open) is success; anything else is a real
+      // failure — never hand the client a dead room with a 200.
+      const initRes = await stub.fetch(new Request('https://do/init', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ roomCode, mode: 'private', allowedUsers: [me, other], persistent: true }),
       }));
+      if (!initRes.ok && initRes.status !== 409) {
+        return new Response(JSON.stringify({ error: 'Could not open chat. Please retry.' }), { status: 503, headers });
+      }
       return new Response(JSON.stringify({ roomCode, mode: 'private' }), { headers });
     }
     if ((url.pathname === '/api/group-open' || url.pathname === '/api/channel-open') && request.method === 'POST') {
@@ -264,11 +278,17 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       if (!access.allowed) return new Response(JSON.stringify({ error: 'Join the group/channel first' }), { status: 403, headers });
       const stub = roomsNs(env).get(roomsNs(env).idFromName(roomCode));
       const info = await stub.fetch(new Request(`https://do/info?code=${roomCode}`));
+      if (!info.ok && info.status !== 404) {
+        return new Response(JSON.stringify({ error: 'Could not open chat. Please retry.' }), { status: 503, headers });
+      }
       if (!info.ok) {
-        await stub.fetch(new Request('https://do/init', {
+        const initRes = await stub.fetch(new Request('https://do/init', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ roomCode, mode: 'group', persistent: true }),
         }));
+        if (!initRes.ok && initRes.status !== 409) {
+          return new Response(JSON.stringify({ error: 'Could not open chat. Please retry.' }), { status: 503, headers });
+        }
       }
       return new Response(JSON.stringify({ roomCode, mode: 'group' }), { headers });
     }
@@ -284,10 +304,13 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
       const roomCode = `S${hex.slice(0, 11)}`;
       const stub = roomsNs(env).get(roomsNs(env).idFromName(roomCode));
-      await stub.fetch(new Request('https://do/init', {
+      const initRes = await stub.fetch(new Request('https://do/init', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ roomCode, mode: 'group', allowedUsers: [me], persistent: true }),
       }));
+      if (!initRes.ok && initRes.status !== 409) {
+        return new Response(JSON.stringify({ error: 'Could not open Saved Messages. Please retry.' }), { status: 503, headers });
+      }
       return new Response(JSON.stringify({ roomCode, mode: 'group' }), { headers });
     }
 
