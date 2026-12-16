@@ -7,7 +7,9 @@
  * private ?room=CODE that must not persist in Cache Storage.
  */
 
-const CACHE_NAME = 'voidchat-v1';
+// Bump together with APP_VERSION (src/version.ts) on every release;
+// scripts/bump-version.mjs does this automatically.
+const CACHE_NAME = 'voidchat-1.0.5';
 const STATIC_ASSETS = ['/index.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -64,14 +66,17 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Stale-while-revalidate for static assets (hashed bundles, icons).
+  // Cache key is the bare pathname: query strings (room codes, invite
+  // tokens) must never be written to Cache Storage.
+  const cacheKey = url.pathname;
   event.respondWith(
-    caches.match(event.request).then((cached) => {
+    caches.match(cacheKey).then((cached) => {
       const fetchPromise = fetch(event.request)
         .then((networkResponse) => {
           if (networkResponse.status === 200) {
             const copy = networkResponse.clone();
             event.waitUntil(
-              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy))
+              caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, copy))
             );
           }
           return networkResponse;
