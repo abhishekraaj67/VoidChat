@@ -72,7 +72,7 @@ describe('Login backoff', () => {
   it('wrong 2FA codes spend the same budget; the no-code prompt is free', async () => {
     const { auth, signup } = await makeAuth();
     const dave = await signup('dave');
-    const setup = await auth.fetch(req('/2fa/setup', { token: dave.token, body: {} }));
+    const setup = await auth.fetch(req('/2fa/setup', { token: dave.token, body: { password: PW } }));
     const { secret } = (await setup.json()) as { secret: string };
     // Enable with the current code (same computation as the server).
     const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -85,7 +85,7 @@ describe('Login backoff', () => {
     const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, msg as BufferSource));
     const off = sig[sig.length - 1] & 15;
     const code = String((((sig[off] & 127) << 24) | (sig[off + 1] << 16) | (sig[off + 2] << 8) | sig[off + 3]) % 1000000).padStart(6, '0');
-    expect((await auth.fetch(req('/2fa/enable', { token: dave.token, body: { code } }))).status).toBe(200);
+    expect((await auth.fetch(req('/2fa/enable', { token: dave.token, body: { code, password: PW } }))).status).toBe(200);
 
     // Correct password without a code: prompt only, never locks.
     for (let i = 0; i < 6; i++) {

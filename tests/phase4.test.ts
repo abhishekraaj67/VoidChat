@@ -30,11 +30,11 @@ describe('Phase 4: profile, sessions, 2FA (behaviour)', () => {
     const { auth, signup } = await makeAuth();
     expect((await auth.fetch(req('/profile'))).status).toBe(401);
     const alice = await signup('alice');
-    const setup = await auth.fetch(req('/2fa/setup', { token: alice.token, body: {} }));
+    const setup = await auth.fetch(req('/2fa/setup', { token: alice.token, body: { password: 'long-enough-password' } }));
     expect(setup.status).toBe(200);
     const { secret } = (await setup.json()) as { secret: string };
     expect(secret.length).toBeGreaterThanOrEqual(16);
-    const bad = await auth.fetch(req('/2fa/enable', { token: alice.token, body: { code: '000000' } }));
+    const bad = await auth.fetch(req('/2fa/enable', { token: alice.token, body: { code: '000000', password: 'long-enough-password' } }));
     expect(bad.status).toBe(400);
   });
 });

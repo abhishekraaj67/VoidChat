@@ -320,7 +320,7 @@ describe('Deep-audit backend fixes', () => {
     const { state, map } = fakeState();
     const auth = new AuthDurableObject(state as never);
     const alice = await signup(auth, 'alice');
-    const setup = await auth.fetch(req('/2fa/setup', { token: alice.token, body: {} }));
+    const setup = await auth.fetch(req('/2fa/setup', { token: alice.token, body: { password: 'long-enough-password' } }));
     const { secret } = (await setup.json()) as { secret: string };
     expect(secret).toBeTruthy();
     // Compute current TOTP the same way the server does.
@@ -334,9 +334,9 @@ describe('Deep-audit backend fixes', () => {
     const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, msg as BufferSource));
     const off = sig[sig.length - 1] & 15;
     const code = String((((sig[off] & 127) << 24) | (sig[off + 1] << 16) | (sig[off + 2] << 8) | sig[off + 3]) % 1000000).padStart(6, '0');
-    expect((await auth.fetch(req('/2fa/enable', { token: alice.token, body: { code } }))).status).toBe(200);
+    expect((await auth.fetch(req('/2fa/enable', { token: alice.token, body: { code, password: 'long-enough-password' } }))).status).toBe(200);
     // Same code again for disable = replay, must be rejected.
-    expect((await auth.fetch(req('/2fa/disable', { token: alice.token, body: { code } }))).status).toBe(400);
+    expect((await auth.fetch(req('/2fa/disable', { token: alice.token, body: { code, password: 'long-enough-password' } }))).status).toBe(400);
     expect((map.get('user:alice') as { totpEnabled: boolean }).totpEnabled).toBe(true);
   });
 
