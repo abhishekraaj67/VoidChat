@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { LandingPage } from './client/pages/LandingPage.tsx';
 import { JoinRoomPage } from './client/pages/JoinRoomPage.tsx';
 import { ChatRoomPage } from './client/pages/ChatRoomPage.tsx';
@@ -25,6 +25,16 @@ export default function App() {
   const [chatSubtitle, setChatSubtitle] = useState<string>('');
   const [storedChat, setStoredChat] = useState<boolean>(false);
   const [openError, setOpenError] = useState<string>('');
+  // Browser-back support: opening a chat pushes one history entry (same
+  // URL, state only — room code never leaks into the address bar), so
+  // mobile back returns to the chat list instead of leaving the app.
+  const viewRef = useRef<AppView>('landing');
+  const pushedRef = useRef(false);
+  const setViewBoth = (v: AppView) => { viewRef.current = v; setView(v); };
+  const pushChatEntry = () => {
+    if (pushedRef.current) return;
+    try { window.history.pushState({ voidchat: 'chat' }, '', window.location.href); pushedRef.current = true; } catch { /* history unavailable */ }
+  };
 
   // Opening a chat hits the server (personal/group/channel/saved init);
   // a 503/network failure must surface, never die as a silent click.
@@ -56,6 +66,23 @@ export default function App() {
     document.documentElement.dataset.theme = localStorage.getItem('voidchat-theme') || 'dark';
     const accent = localStorage.getItem('voidchat-accent');
     if (accent) { document.documentElement.dataset.accent = accent; document.documentElement.style.setProperty('--accent', accent); }
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => {
+      pushedRef.current = false;
+      if (viewRef.current !== 'landing') {
+        // Back from a chat/join screen = back to the chat list. The
+        // ChatRoomPage unmount cleanup closes its socket.
+        setRoomCode('');
+        setViewBoth('landing');
+        if (window.location.search || window.location.hash) {
+          window.history.replaceState(null, '', window.location.pathname);
+        }
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
   }, []);
 
   // Generate ephemeral participant ID for this browser tab
@@ -98,7 +125,7 @@ export default function App() {
           const name = localStorage.getItem('voidchat-user') || '';
           const code = await openGroup(g, name);
           try { sessionStorage.removeItem('voidchat-pending-invite'); } catch { /* ignore */ }
-          setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.memberCount ?? g.members.length} members`); setView('chat');
+          setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.memberCount ?? g.members.length} members`); pushChatEntry(); setViewBoth('chat');
         }).catch(() => setOpenError('Could not open the invited group. Please try again.'));
       }
       return; // invite wins over a room code in the same URL
@@ -107,7 +134,8 @@ export default function App() {
       const normalized = normalizeRoomCode(urlRoom);
       if (isValidRoomCode(normalized)) {
         setRoomCode(normalized);
-        setView('join');
+        pushChatEntry();
+        setViewBoth('join');
       }
     }
   }, []);
@@ -119,16 +147,22 @@ export default function App() {
     setChatKind(kind);
     setChatTitle(title);
     setChatSubtitle(subtitle);
-    setView('chat');
+    // One entry per chat session: switching chats on desktop (sidebar
+    // stays visible) must not stack duplicate back entries.
+    pushChatEntry();
+    setViewBoth('chat');
   };
 
   const handleLeaveRoom = () => {
-    setView('landing');
+    setViewBoth('landing');
     setRoomCode('');
     // Clear room from URL hash/query
     if (window.location.search || window.location.hash) {
       window.history.replaceState(null, '', window.location.pathname);
     }
+    // Consume the entry we pushed so the next back press is not a
+    // dead no-op; the popstate handler sees 'landing' and stands down.
+    if (pushedRef.current) { pushedRef.current = false; window.history.back(); }
   };
 
   if (!authed) {
@@ -141,7 +175,7 @@ export default function App() {
             groupByInvite(invite).then(async (g) => {
               const code = await openGroup(g, name);
               try { sessionStorage.removeItem('voidchat-pending-invite'); } catch { /* ignore */ }
-              setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.memberCount ?? g.members.length} members`); setView('chat');
+              setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.memberCount ?? g.members.length} members`); pushChatEntry(); setViewBoth('chat');
             }).catch(() => setOpenError('Could not open the invited group. Please try again.'));
           }
         }} />
@@ -176,7 +210,7 @@ export default function App() {
         {view === 'join' && (
           <JoinRoomPage
             initialRoomCode={roomCode}
-            onBack={() => setView('landing')}
+            onBack={handleLeaveRoom}
             onJoinRoom={handleEnterRoom}
           />
         )}
