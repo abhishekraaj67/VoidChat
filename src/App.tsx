@@ -9,23 +9,38 @@ import { JoinRoomPage } from './client/pages/JoinRoomPage.tsx';
 import { ChatRoomPage } from './client/pages/ChatRoomPage.tsx';
 import { AuthPage } from './client/pages/AuthPage.tsx';
 import { normalizeRoomCode, isValidRoomCode } from './utils/room-code.ts';
-import { openPersonal, openGroup, ChatGroup, openChannel, ChatChannel, openSavedMessages, groupByInvite } from './services/api.ts';
+import { openPersonal, openGroup, ChatGroup, openChannel, ChatChannel, openSavedMessages, groupByInvite, getProfile, ApiError } from './services/api.ts';
+import { ToastProvider } from './client/components/Toast.tsx';
 
 type AppView = 'landing' | 'join' | 'chat';
 
 export default function App() {
   const [view, setView] = useState<AppView>('landing');
   const [roomCode, setRoomCode] = useState<string>('');
-  const [displayName, setDisplayName] = useState<string>(() => localStorage.getItem('teamchat-user') || '');
-  const [authed, setAuthed] = useState<boolean>(() => Boolean(localStorage.getItem('teamchat-token')));
+  const [displayName, setDisplayName] = useState<string>(() => localStorage.getItem('voidchat-user') || '');
+  const [authed, setAuthed] = useState<boolean>(() => Boolean(localStorage.getItem('voidchat-user')));
   const [participantId, setParticipantId] = useState<string>('');
   const [chatKind, setChatKind] = useState<'chat' | 'channel' | 'saved'>('chat');
   const [chatTitle, setChatTitle] = useState<string>('');
   const [chatSubtitle, setChatSubtitle] = useState<string>('');
 
   useEffect(() => {
-    document.documentElement.dataset.theme = localStorage.getItem('teamchat-theme') || 'dark';
-    const accent = localStorage.getItem('teamchat-accent');
+    if (localStorage.getItem('voidchat-user')) {
+      getProfile().catch((err) => {
+        // Only a real 401 means the session is gone; a network blip or
+        // server error must not log the user out.
+        if (err instanceof ApiError && err.status === 401) {
+          localStorage.removeItem('voidchat-user');
+          localStorage.removeItem('voidchat-token');
+          setAuthed(false);
+        }
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = localStorage.getItem('voidchat-theme') || 'dark';
+    const accent = localStorage.getItem('voidchat-accent');
     if (accent) { document.documentElement.dataset.accent = accent; document.documentElement.style.setProperty('--accent', accent); }
   }, []);
 
@@ -60,13 +75,19 @@ export default function App() {
       urlRoom = pathCandidate;
     }
 
-    const invite = searchParams.get('invite');
-    if (invite && localStorage.getItem('teamchat-token')) {
-      groupByInvite(invite).then(async (g) => {
-        const name = localStorage.getItem('teamchat-user') || '';
-        const code = await openGroup(g, name);
-        setRoomCode(code); setChatKind('chat'); setChatTitle(g.name); setChatSubtitle(`${g.members.length} members`); setView('chat');
-      }).catch(() => undefined);
+    const invite = searchParams.get('invite') || sessionStorage.getItem('voidchat-pending-invite') || '';
+    if (invite) {
+      // Keep the invite across the login screen; resolve it once authed.
+      try { sessionStorage.setItem('voidchat-pending-invite', invite); } catch { /* private mode */ }
+      if (localStorage.getItem('voidchat-user')) {
+        groupByInvite(invite).then(async (g) => {
+          const name = localStorage.getItem('voidchat-user') || '';
+          const code = await openGroup(g, name);
+          try { sessionStorage.removeItem('voidchat-pending-invite'); } catch { /* ignore */ }
+          setRoomCode(code); setChatKind('chat'); setChatTitle(g.name); setChatSubtitle(`${g.members.length} members`); setView('chat');
+        }).catch(() => undefined);
+      }
+      return; // invite wins over a room code in the same URL
     }
     if (urlRoom) {
       const normalized = normalizeRoomCode(urlRoom);
@@ -96,10 +117,25 @@ export default function App() {
   };
 
   if (!authed) {
-    return <AuthPage onAuth={(name) => { setDisplayName(name); setAuthed(true); }} />;
+    return (
+      <ToastProvider>
+        <AuthPage onAuth={(name) => {
+          setDisplayName(name); setAuthed(true);
+          const invite = sessionStorage.getItem('voidchat-pending-invite');
+          if (invite) {
+            groupByInvite(invite).then(async (g) => {
+              const code = await openGroup(g, name);
+              try { sessionStorage.removeItem('voidchat-pending-invite'); } catch { /* ignore */ }
+              setRoomCode(code); setChatKind('chat'); setChatTitle(g.name); setChatSubtitle(`${g.members.length} members`); setView('chat');
+            }).catch(() => undefined);
+          }
+        }} />
+      </ToastProvider>
+    );
   }
 
   return (
+    <ToastProvider>
     <div className="h-[100dvh] w-full flex overflow-hidden bg-[#0E1621] text-[#FFFFFF] font-sans antialiased">
       {/* Persistent Telegram Desktop Left Sidebar (Folder Rail + Chat List) */}
       <div className={`${view === 'landing' ? 'flex w-full' : 'hidden'} md:flex md:w-[400px] lg:w-[440px] shrink-0 h-full border-r border-black/50`}>
@@ -147,5 +183,6 @@ export default function App() {
         )}
       </div>
     </div>
+    </ToastProvider>
   );
 }
