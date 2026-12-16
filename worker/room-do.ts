@@ -80,20 +80,22 @@ export class RoomDurableObject {
 
   /** Append one history entry as its own key (no giant-value rewrite).
    *  Entry size is capped: oversized ciphertext/plainText are not stored. */
-  private async appendChatlog(entry: Record<string, unknown>): Promise<void> {
+  /** True when stored, false when this sender+messageId already exists. */
+  private async appendChatlog(entry: Record<string, unknown>): Promise<boolean> {
     const capped: Record<string, unknown> = { ...entry };
     if (typeof capped.plainText === 'string') capped.plainText = capped.plainText.slice(0, 2000);
     if (typeof capped.ciphertext === 'string' && capped.ciphertext.length > 65536) capped.ciphertext = null;
     const dedupe = `${String(capped.senderId)}:${String(capped.recipientId ?? '')}:${String(capped.messageId)}`;
     const key = `msg:${String(capped.storedAt).padStart(15, '0')}:${dedupe}`;
-    await this.enqueueWrite(async () => {
+    return this.enqueueWrite(async () => {
       const existing = await this.state.storage.list({ prefix: 'msg:' });
-      for (const k of existing.keys()) if (k.endsWith(`:${dedupe}`)) return; // duplicate
+      for (const k of existing.keys()) if (k.endsWith(`:${dedupe}`)) return false; // duplicate
       await this.state.storage.put(key, capped);
       if (existing.size >= 1100) { // prune oldest beyond the 1000 cap
         const keys = [...existing.keys()].sort();
         for (const k of keys.slice(0, existing.size - 999)) await this.state.storage.delete(k);
       }
+      return true;
     });
   }
 
@@ -279,10 +281,25 @@ export class RoomDurableObject {
       if (!text && !attData) {
         return new Response(JSON.stringify({ error: 'Text or file required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
-      // Server-issued id + timestamp: client values are not trusted for
-      // ordering or identity (clientMessageId kept only for correlation).
-      const messageId = `post-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      // Adopt a well-formed client messageId as the stored id: the
+      // sender's optimistic timeline entry already carries it, so the
+      // broadcast echo dedupes instead of duplicating, and a retried
+      // post is idempotent. Dedupe keys include the verified sender,
+      // so one user cannot squat another's ids. Ordering still uses
+      // the server timestamp below, never client time.
+      const clientId = typeof b.messageId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(b.messageId) ? b.messageId : null;
+      const messageId = clientId || `post-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       const timestamp = Date.now();
+      if (clientId) {
+        // Retry of an already-stored post: answer success without
+        // re-storing attachment chunks or re-broadcasting.
+        const existing = await this.state.storage.list({ prefix: 'msg:' });
+        for (const k of existing.keys()) {
+          if (k.endsWith(`:${senderName}::${messageId}`)) {
+            return new Response(JSON.stringify({ ok: true, messageId, duplicate: true }), { headers: { 'Content-Type': 'application/json' } });
+          }
+        }
+      }
       await this.touchActivity();
       let attachmentMeta: { name: string; size: number; type: string; ref: string; chunks: number } | null = null;
       if (attData && att) {
@@ -299,8 +316,9 @@ export class RoomDurableObject {
           ref, chunks,
         };
       }
+      let stored = true;
       try {
-        await this.appendChatlog({
+        stored = await this.appendChatlog({
           messageId, clientMessageId: typeof b.messageId === 'string' ? b.messageId.slice(0, 80) : null,
           senderId: senderName, senderName, recipientId: null, iv: null, ciphertext: null,
           plainText: text, timestamp, storedAt: timestamp,
@@ -311,6 +329,9 @@ export class RoomDurableObject {
       } catch (err) {
         console.error(JSON.stringify({ level: 'error', event: 'chatlog_store_failed', error: String(err) }));
         return new Response(JSON.stringify({ error: 'Could not store message. Retry.' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (!stored) {
+        return new Response(JSON.stringify({ ok: true, messageId, duplicate: true }), { headers: { 'Content-Type': 'application/json' } });
       }
       this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' ? b.voiceDurationSec : undefined, expiresAt: this.expiresAt() });
       return new Response(JSON.stringify({ ok: true, messageId, timestamp, attachment: attachmentMeta }), { headers: { 'Content-Type': 'application/json' } });
