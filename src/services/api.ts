@@ -252,7 +252,7 @@ export async function getRoomHistory(code: string): Promise<Array<{messageId:str
     .map((m) => ({ ...m, timestamp: m.storedAt && Math.abs(m.storedAt - m.timestamp) > 30 * 24 * 3600_000 ? m.storedAt : m.timestamp }));
 }
 
-export interface ChatGroup { id: string; name: string; createdBy: string; members: string[]; memberCount?: number; roomCode: string; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string }
+export interface ChatGroup { id: string; name: string; createdBy: string; members: string[]; memberCount?: number; roomCode: string; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string; visibility?: 'public' | 'private' }
 async function apiJson(path: string, init?: RequestInit): Promise<unknown> {
   let res: Response;
   try {
@@ -306,6 +306,7 @@ function asGroup(v: unknown): ChatGroup | null {
     onlyAdminsPost: Boolean(v.onlyAdminsPost),
     topics: stringArray(v.topics),
     inviteCode: typeof v.inviteCode === 'string' ? v.inviteCode : undefined,
+    visibility: v.visibility === 'private' ? 'private' : 'public',
   };
 }
 function asChannel(v: unknown): ChatChannel | null {
@@ -330,8 +331,8 @@ export async function listGroups(): Promise<ChatGroup[]> {
 }
 // Identity always comes from the session token server-side; the legacy
 // identity parameters below are kept only so existing UI callers compile.
-export async function createGroup(name: string, _createdBy?: string): Promise<ChatGroup> {
-  const data = await apiJson('/api/groups', { method: 'POST', body: JSON.stringify({ name }) });
+export async function createGroup(name: string, _createdBy?: string, opts?: { visibility?: 'public' | 'private'; requestId?: string }): Promise<ChatGroup> {
+  const data = await apiJson('/api/groups', { method: 'POST', body: JSON.stringify({ name, visibility: opts?.visibility, requestId: opts?.requestId }) });
   const group = asGroup(isRecord(data) ? data.group : undefined);
   if (!group) throw new ApiError('Server returned an invalid response (no group).');
   return group;
@@ -341,7 +342,7 @@ export async function openPersonal(_me: string, other: string): Promise<string> 
 }
 export async function openGroup(group: ChatGroup, _username?: string): Promise<string> {
   try {
-    await apiJson('/api/groups/join', { method: 'POST', body: JSON.stringify({ id: group.id }) });
+    await apiJson('/api/groups/join', { method: 'POST', body: JSON.stringify({ id: group.id, inviteCode: group.inviteCode }) });
   } catch (err) {
     // Join failure is only non-fatal when we already hold the room code
     // (already a member); otherwise surface it instead of opening blind.
@@ -357,8 +358,8 @@ export async function listChannels(q = ''): Promise<ChatChannel[]> {
   const channels = isRecord(data) && Array.isArray(data.channels) ? data.channels : [];
   return channels.map(asChannel).filter((c): c is ChatChannel => c !== null);
 }
-export async function createChannel(name: string, _createdBy?: string): Promise<ChatChannel> {
-  const data = await apiJson('/api/channels', { method: 'POST', body: JSON.stringify({ name }) });
+export async function createChannel(name: string, _createdBy?: string, opts?: { requestId?: string }): Promise<ChatChannel> {
+  const data = await apiJson('/api/channels', { method: 'POST', body: JSON.stringify({ name, requestId: opts?.requestId }) });
   const channel = asChannel(isRecord(data) ? data.channel : undefined);
   if (!channel) throw new ApiError('Server returned an invalid response (no channel).');
   return channel;
@@ -404,8 +405,8 @@ function asPoll(v: unknown): ChatPoll | null {
     createdBy: typeof v.createdBy === 'string' ? v.createdBy : '',
   };
 }
-export async function createPoll(roomCode: string, question: string, options: string[], _senderName?: string, _senderId?: string): Promise<ChatPoll> {
-  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/poll`, { method: 'POST', body: JSON.stringify({ question, options }) });
+export async function createPoll(roomCode: string, question: string, options: string[], _senderName?: string, _senderId?: string, requestId?: string): Promise<ChatPoll> {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/poll`, { method: 'POST', body: JSON.stringify({ question, options, requestId }) });
   const poll = asPoll(isRecord(data) ? data.poll : undefined);
   if (!poll) throw new ApiError('Server returned an invalid response (no poll).');
   return poll;
@@ -493,7 +494,9 @@ export async function groupByInvite(code: string): Promise<ChatGroup> {
   const data = await apiJson(`/api/groups/invite?code=${encodeURIComponent(code)}`);
   const group = asGroup(isRecord(data) ? data.group : undefined);
   if (!group) throw new ApiError('Server returned an invalid response (no group).');
-  return group;
+  // Server strips inviteCode from the lookup response; keep the code the
+  // user arrived with so openGroup can prove it when joining a private group.
+  return { ...group, inviteCode: code.toUpperCase() };
 }
 
 /** Phase 6: stories. */
