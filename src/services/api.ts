@@ -252,7 +252,7 @@ export async function getRoomHistory(code: string): Promise<Array<{messageId:str
     .map((m) => ({ ...m, timestamp: m.storedAt && Math.abs(m.storedAt - m.timestamp) > 30 * 24 * 3600_000 ? m.storedAt : m.timestamp }));
 }
 
-export interface ChatGroup { id: string; name: string; createdBy: string; members: string[]; roomCode: string; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string }
+export interface ChatGroup { id: string; name: string; createdBy: string; members: string[]; memberCount?: number; roomCode: string; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string }
 async function apiJson(path: string, init?: RequestInit): Promise<unknown> {
   let res: Response;
   try {
@@ -299,6 +299,8 @@ function asGroup(v: unknown): ChatGroup | null {
     name: v.name,
     createdBy: typeof v.createdBy === 'string' ? v.createdBy : '',
     members: stringArray(v.members),
+    // Non-members get an empty members list + the real count.
+    memberCount: typeof v.memberCount === 'number' ? v.memberCount : stringArray(v.members).length,
     roomCode: typeof v.roomCode === 'string' ? v.roomCode : '',
     admins: stringArray(v.admins),
     onlyAdminsPost: Boolean(v.onlyAdminsPost),
@@ -313,6 +315,7 @@ function asChannel(v: unknown): ChatChannel | null {
     name: v.name,
     owner: typeof v.owner === 'string' ? v.owner : '',
     subscribers: stringArray(v.subscribers),
+    subscriberCount: typeof v.subscriberCount === 'number' ? v.subscriberCount : stringArray(v.subscribers).length,
     roomCode: typeof v.roomCode === 'string' ? v.roomCode : '',
   };
 }
@@ -348,7 +351,7 @@ export async function openGroup(group: ChatGroup, _username?: string): Promise<s
 }
 
 /** Phase 2: channels (broadcast) + Saved Messages. */
-export interface ChatChannel { id: string; name: string; owner: string; subscribers: string[]; roomCode: string }
+export interface ChatChannel { id: string; name: string; owner: string; subscribers: string[]; subscriberCount?: number; roomCode: string }
 export async function listChannels(q = ''): Promise<ChatChannel[]> {
   const data = await apiJson(`/api/channels?q=${encodeURIComponent(q)}`);
   const channels = isRecord(data) && Array.isArray(data.channels) ? data.channels : [];
