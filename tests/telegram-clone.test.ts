@@ -42,7 +42,7 @@ describe('Industry-Grade Telegram Desktop Clone', () => {
     expect(ca).toContain('data-msg-contextmenu');
   });
 
-  it('VoidChat Cloudflare worker and API config have zero nexus remnants', () => {
+  it('VoidChat Cloudflare worker and API config have zero old-brand remnants', () => {
     expect(read('wrangler.jsonc')).toContain('"name": "voidchat"');
     expect(read('.env.example')).toContain('VITE_API_BASE_URL=https://voidchat.bholu12.workers.dev');
     expect(read('src/services/api.ts')).toContain('https://voidchat.bholu12.workers.dev');

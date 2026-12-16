@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'fs';
 const read = (p: string) => readFileSync(p, 'utf8');
 
-describe('Telegram Desktop layout, no Nexus remnants', () => {
+describe('Telegram Desktop layout, no old-brand remnants', () => {
   it('folder rail + drawer + chat list', () => {
     const f = read('src/client/pages/LandingPage.tsx');
     for (const t of ['All chats', 'Personal', 'Channels', 'Groups', 'Contacts', 'Edit',
@@ -24,7 +24,7 @@ describe('Telegram Desktop layout, no Nexus remnants', () => {
   it('composer channel placeholder', () => {
     expect(read('src/client/components/MessageInput.tsx')).toContain('Silent broadcast...');
   });
-  it('old Nexus modals deleted', () => {
+  it('old modals deleted', () => {
     for (const f of ['AboutModal', 'FaqModal', 'GuideModal', 'SecurityModal', 'RoomInspector', 'DisappearingModal'])
       expect(existsSync(`src/client/components/${f}.tsx`)).toBe(false);
     expect(existsSync('src/client/pages/CreateRoomPage.tsx')).toBe(false);
