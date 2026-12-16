@@ -461,15 +461,6 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           <MessageInput
             onSendMessage={(text, file, replyTo, viewOnce, voice, dur) => {
               sendMessage(text, file, replyTo, viewOnce, voice, dur);
-              if (chatTitle?.endsWith('_bot') && text) {
-                const cmd = text.trim().toLowerCase();
-                const reply = cmd.startsWith('/start') ? `Namaste! Main ${chatTitle} hu. /help bhejo.`
-                  : cmd.startsWith('/help') ? 'Commands: /start /help /time /echo <text>'
-                  : cmd.startsWith('/time') ? `Time: ${new Date().toLocaleString()}`
-                  : cmd.startsWith('/echo') ? text.trim().slice(5).trim() || '(empty)'
-                  : `🤖 ${chatTitle}: "${text}" mila. /help try karo.`;
-                setTimeout(() => { void postStoredMessage(roomCode, { messageId: `bot-${Date.now()}`, senderId: chatTitle, senderName: chatTitle, text: reply, timestamp: Date.now() }).catch(() => undefined); }, 600);
-              }
             }}
             onTyping={sendTyping}
             disabled={isInputDisabled}

@@ -228,7 +228,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 320);
         }
       }}
-      className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-3 sm:px-6 sm:py-5 text-sm font-sans select-text flex flex-col"
+      className="flex-1 overflow-y-auto overflow-x-hidden px-9 py-3 sm:px-12 sm:py-5 text-sm font-sans select-text flex flex-col"
     >
       {/* Empty state — shown when there are 0 real chat messages */}
       {!hasChatMessages && timeline.length === 0 && !suppressEmptyState && (

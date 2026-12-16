@@ -126,7 +126,7 @@ export class AuthDurableObject {
       const q = (url.searchParams.get('q') || '').toLowerCase();
       const all = await this.state.storage.list<Account>({ prefix: 'user:' });
       const users = [...all.values()].map((a) => a.username)
-        .filter((u) => !isTestName(u) && (!q || u.toLowerCase().includes(q))).sort();
+        .filter((u) => !isTestName(u) && !u.endsWith('_bot') && (!q || u.toLowerCase().includes(q))).sort();
       return json({ users });
     }
     // Group registry: name, createdBy, members, internal roomCode.
@@ -196,7 +196,7 @@ export class AuthDurableObject {
       if (!group) return json({ error: 'Invite not found' }, 404);
       return json({ group });
     }
-    // Phase 6: stories (24h) + bots
+    // Phase 6: stories (24h)
     if (url.pathname === '/stories' && request.method === 'GET') {
       const all = await this.state.storage.list<{ id: string; username: string; text: string; photo?: string; createdAt: number }>({ prefix: 'story:' });
       const stories = [...all.values()].filter((st) => !isTestName(st.username) && Date.now() - st.createdAt < 24 * 3600_000).sort((a, b) => b.createdAt - a.createdAt);
@@ -212,19 +212,6 @@ export class AuthDurableObject {
       const story = { id: `story-${Date.now()}`, username: me.username, text, photo, createdAt: Date.now() };
       await this.state.storage.put(`story:${story.id}`, story);
       return json({ story }, 201);
-    }
-    if (url.pathname === '/bots' && request.method === 'POST') {
-      const me = await authUser();
-      if (!me) return json({ error: 'Login required' }, 401);
-      const b = (await request.json().catch(() => ({}))) as { name?: unknown };
-      const raw = typeof b.name === 'string' ? b.name.trim().toLowerCase().replace(/[^a-z0-9_]/g, '') : '';
-      if (raw.length < 3) return json({ error: 'Bot name at least 3 characters' }, 400);
-      const username = raw.endsWith('_bot') ? raw : `${raw}_bot`;
-      const key = `user:${username}`;
-      if (await this.state.storage.get(key)) return json({ error: 'Bot name taken' }, 409);
-      const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
-      await this.state.storage.put(key, { username, salt, hash: await hashPassword(b64(crypto.getRandomValues(new Uint8Array(24))), salt), createdAt: Date.now(), bio: `Bot by ${me.username}. Commands: /start /help /time /echo` });
-      return json({ bot: { username, owner: me.username } }, 201);
     }
     // Channel registry (Phase 2): name, owner, subscribers, internal roomCode.
     if (url.pathname === '/channels' && request.method === 'GET') {

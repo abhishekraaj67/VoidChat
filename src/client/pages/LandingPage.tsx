@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Users, Megaphone, Bookmark, Archive, Pin, PinOff, Volume2, VolumeX,
-  Menu, ChevronDown, MessageSquare, Bot, CircleDot, User, Radio, Contact,
-  Pencil, Settings, Moon, Phone, CircleUserRound, Check, CheckCheck, X,
+  Menu, ChevronDown, MessageSquare, CircleDot, User, Radio, Contact,
+  Pencil, Settings, Moon, Phone, CircleUserRound, Check, CheckCheck, X, Plus, Camera,
 } from 'lucide-react';
 import {
   listUsers, listGroups, createGroup, ChatGroup,
-  listChannels, createChannel, ChatChannel, listStories, postStory, Story,
+  listChannels, createChannel, ChatChannel, listStories, postStory, Story, getProfile, Profile,
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
 import { APP_VERSION } from '../../version.ts';
@@ -21,8 +21,8 @@ interface LandingPageProps {
   onOpenSaved: () => void;
 }
 
-type Folder = 'all' | 'bots' | 'unread' | 'personal' | 'channels' | 'groups' | 'contacts';
-type Kind = 'saved' | 'personal' | 'group' | 'channel' | 'bot';
+type Folder = 'all' | 'unread' | 'personal' | 'channels' | 'groups' | 'contacts';
+type Kind = 'saved' | 'personal' | 'group' | 'channel';
 interface Entry { key: string; kind: Kind; name: string; preview: string; roomCode?: string; time?: number; unread: number; open: () => void }
 interface ListState { pinned: string[]; archived: string[]; muted: string[] }
 
@@ -44,6 +44,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [folder, setFolder] = useState<Folder>('all');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [myProfile, setMyProfile] = useState<Profile | null>(null);
   const [night, setNight] = useState(() => (localStorage.getItem('teamchat-theme') || 'dark') === 'dark');
   const [emojiStatus, setEmojiStatus] = useState(() => localStorage.getItem('teamchat-emoji-status') || '');
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
@@ -119,30 +121,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         preview: g.members.length ? `${g.members.length} members` : 'Tap to open', roomCode: g.roomCode,
         time: (g as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenGroup(g),
       })),
-      ...users.map((u): Entry => ({
-        key: `personal:${u.toLowerCase()}`, kind: u.endsWith('_bot') ? 'bot' : 'personal', name: u,
-        preview: u.endsWith('_bot') ? 'bot' : 'last seen recently', unread: 0, open: () => onOpenPersonal(u),
+      ...users.filter((u) => !u.endsWith('_bot')).map((u): Entry => ({
+        key: `personal:${u.toLowerCase()}`, kind: 'personal', name: u,
+        preview: 'last seen recently', unread: 0, open: () => onOpenPersonal(u),
       })),
     ];
     return all.filter((e) => !searching || e.name.toLowerCase().includes(q));
   }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q]);
 
   const inFolder = (e: Entry) => searching || folder === 'all' ||
-    (folder === 'bots' && e.kind === 'bot') ||
     (folder === 'unread' && e.unread > 0) ||
     (folder === 'personal' && (e.kind === 'personal' || e.kind === 'saved')) ||
     (folder === 'channels' && e.kind === 'channel') ||
     (folder === 'groups' && e.kind === 'group') ||
-    (folder === 'contacts' && (e.kind === 'personal' || e.kind === 'bot'));
+    (folder === 'contacts' && e.kind === 'personal');
   const byPinned = (a: Entry, b: Entry) =>
     Number(listState.pinned.includes(b.key)) - Number(listState.pinned.includes(a.key)) || (b.time || 0) - (a.time || 0);
   const visible = entries.filter((e) => inFolder(e) && !listState.archived.includes(e.key)).sort(byPinned);
   const archived = entries.filter((e) => listState.archived.includes(e.key)).sort(byPinned);
   const countFor = (f: Folder) => entries.filter((e) => !listState.archived.includes(e.key) &&
-    (f === 'all' || (f === 'bots' && e.kind === 'bot') || (f === 'unread' && e.unread > 0) ||
+    (f === 'all' || (f === 'unread' && e.unread > 0) ||
      (f === 'personal' && (e.kind === 'personal' || e.kind === 'saved')) ||
      (f === 'channels' && e.kind === 'channel') || (f === 'groups' && e.kind === 'group') ||
-     (f === 'contacts' && (e.kind === 'personal' || e.kind === 'bot')))).reduce((a, e) => a + e.unread, 0);
+     (f === 'contacts' && e.kind === 'personal'))).reduce((a, e) => a + e.unread, 0);
 
   const make = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,7 +166,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const FOLDERS: Array<{ id: Folder; label: string; icon: React.ReactNode }> = [
     { id: 'all', label: 'All chats', icon: <MessageSquare className="w-6 h-6" /> },
-    { id: 'bots', label: 'Bots', icon: <Bot className="w-6 h-6" /> },
     { id: 'unread', label: 'Unread', icon: <CircleDot className="w-6 h-6" /> },
     { id: 'personal', label: 'Personal', icon: <User className="w-6 h-6" /> },
     { id: 'channels', label: 'Channels', icon: <Radio className="w-6 h-6" /> },
@@ -192,7 +192,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <span className="flex items-center gap-1">
               {entry.kind === 'channel' && <Megaphone className={`w-3.5 h-3.5 shrink-0 ${isSel ? 'text-white' : 'text-[#8B9BAB]'}`} />}
               {entry.kind === 'group' && <Users className={`w-3.5 h-3.5 shrink-0 ${isSel ? 'text-white' : 'text-[#8B9BAB]'}`} />}
-              {entry.kind === 'bot' && <Bot className={`w-3.5 h-3.5 shrink-0 ${isSel ? 'text-white' : 'text-[#8B9BAB]'}`} />}
               <b className="truncate text-[15px] font-semibold leading-5 text-white">{entry.name}</b>
               {muted && <VolumeX className="w-3.5 h-3.5 text-[#8B9BAB] shrink-0" aria-label="Muted" />}
               <span className="ml-auto flex items-center gap-0.5 shrink-0 pl-2">
@@ -238,6 +237,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     <div id="landing-page" className={`${embedded ? 'h-full w-full' : 'h-[100dvh]'} flex bg-[#0E1621] text-white select-none`} onClick={() => rowMenu && setRowMenu(null)}>
       {/* Folder rail */}
       <nav aria-label="Chat folders" className="hidden md:flex w-[72px] shrink-0 flex-col items-stretch bg-[#0E1621] border-r border-black/50 pt-2 overflow-y-auto">
+        <button id="landing-menu-btn" type="button" aria-label="Menu" onClick={() => setDrawerOpen(true)}
+          className="mx-auto mb-1 w-11 h-11 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#17212B] hover:text-white cursor-pointer shrink-0">
+          <Menu className="w-5 h-5" />
+        </button>
         {FOLDERS.map((f) => {
           const count = countFor(f.id);
           const active = folder === f.id && !searching;
@@ -261,28 +264,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       {/* Chat list */}
       <aside className={`${embedded ? 'flex-1 min-w-0' : 'w-full sm:w-[340px] lg:w-[380px] shrink-0 sm:border-r border-black/50'} flex flex-col bg-[#17212B] relative`}>
         <header className="flex items-center gap-2 px-3 pt-2.5 pb-2">
-          <button id="landing-menu-btn" type="button" aria-label="Menu" onClick={() => setDrawerOpen(true)}
-            className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer shrink-0">
+          <button type="button" aria-label="Menu" onClick={() => setDrawerOpen(true)}
+            className="md:hidden w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer shrink-0">
             <Menu className="w-5 h-5" />
           </button>
-          <label className="flex-1 flex items-center gap-2.5 bg-[#242F3D] rounded-full px-4 h-10 ring-1 ring-transparent focus-within:ring-[#3390EC] transition-shadow">
+          <label className="flex-1 flex items-center gap-2.5 bg-[#242F3D] rounded-full px-4 h-9 ring-1 ring-transparent focus-within:ring-[#3390EC] transition-shadow">
             <Search className="w-4 h-4 text-[#8B9BAB] shrink-0" />
             <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search"
               aria-label="Search users, groups and channels"
-              className="bg-transparent outline-none text-[15px] w-full placeholder:text-[#8B9BAB]" />
+              className="bg-transparent outline-none text-[14px] w-full placeholder:text-[#8B9BAB]" />
             {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="text-[#8B9BAB] hover:text-white cursor-pointer shrink-0"><X className="w-4 h-4" /></button>}
           </label>
+          <button type="button" aria-label="Add story" title="Add story" onClick={addStory}
+            className="w-9 h-9 rounded-full bg-[#242F3D] hover:bg-[#2B5278]/60 flex items-center justify-center text-[#8B9BAB] hover:text-white cursor-pointer shrink-0">
+            <Plus className="w-4 h-4" />
+          </button>
         </header>
 
-        {/* Mobile folder chips */}
-        <div className="flex md:hidden gap-1 px-3 pb-2 overflow-x-auto no-scrollbar" role="tablist" aria-label="Chat folders">
-          {FOLDERS.map((f) => (
-            <button key={f.id} type="button" role="tab" aria-selected={folder === f.id}
-              onClick={() => setFolder(f.id)}
-              className={`px-3 py-1.5 rounded-full text-sm whitespace-nowrap cursor-pointer ${folder === f.id && !searching ? 'bg-[#2B5278] text-white' : 'bg-[#242F3D] text-[#8B9BAB]'}`}>
-              {f.label}
-            </button>
-          ))}
+        {/* Mobile folder tabs */}
+        <div className="flex md:hidden gap-4 px-3 border-b border-black/30 overflow-x-auto no-scrollbar" role="tablist" aria-label="Chat folders">
+          {FOLDERS.map((f) => {
+            const active = folder === f.id && !searching;
+            return (
+              <button key={f.id} type="button" role="tab" aria-selected={active}
+                onClick={() => setFolder(f.id)}
+                className={`py-2 text-sm font-medium whitespace-nowrap cursor-pointer border-b-2 transition-colors ${active ? 'border-[#3390EC] text-[#6AB3F3]' : 'border-transparent text-[#8B9BAB] hover:text-white'}`}>
+                {f.label}
+              </button>
+            );
+          })}
         </div>
 
         <nav className="flex-1 overflow-y-auto" aria-label="Chats">
@@ -389,7 +399,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               )}
             </div>
             <div className="py-1.5">
-              {drawerItem(<CircleUserRound className="w-[22px] h-[22px]" />, 'My Profile', () => { setSettingsOpen(true); setDrawerOpen(false); })}
+              {drawerItem(<CircleUserRound className="w-[22px] h-[22px]" />, 'My Profile', () => { setDrawerOpen(false); setProfileOpen(true); getProfile().then(setMyProfile).catch(() => undefined); })}
               {drawerItem(<Users className="w-[22px] h-[22px]" />, 'New Group', () => { setCreating('group'); setDrawerOpen(false); })}
               {drawerItem(<Megaphone className="w-[22px] h-[22px]" />, 'New Channel', () => { setCreating('channel'); setDrawerOpen(false); })}
               {drawerItem(<Contact className="w-[22px] h-[22px]" />, 'Contacts', () => { setFolder('contacts'); setDrawerOpen(false); })}
@@ -402,7 +412,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </span>)}
             </div>
             <div className="mt-auto px-5 py-4 flex items-center justify-between text-[13px] text-[#5D7285] border-t border-black/30">
-              <span>VoidChat v{APP_VERSION}</span>
+              <div className="leading-tight">
+                <div className="font-semibold text-[#8B9BAB]">VoidChat</div>
+                <div className="text-xs text-[#5D7285]">Version {APP_VERSION} – About</div>
+              </div>
               <button type="button" onClick={() => { localStorage.removeItem('teamchat-token'); localStorage.removeItem('teamchat-user'); window.location.reload(); }}
                 className="text-rose-400 hover:underline cursor-pointer text-xs">Log Out</button>
             </div>
@@ -418,6 +431,52 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             {storyView.photo && <img src={storyView.photo} alt="" className="mt-4 rounded-xl object-cover flex-1 min-h-0" />}
             <p className="m-auto text-2xl text-center whitespace-pre-wrap">{storyView.text}</p>
             <button type="button" onClick={() => setStoryView(null)} className="bg-[#3390EC] rounded-full py-2 cursor-pointer">Close</button>
+          </div>
+        </div>
+      )}
+      {profileOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setProfileOpen(false)}>
+          <div className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-5 pt-4 pb-2">
+              <h2 className="font-semibold text-base">Info</h2>
+              <button type="button" onClick={() => setProfileOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
+            </div>
+            <div className="px-5 pb-5 flex flex-col items-center text-center">
+              {myProfile?.photo ? (
+                <img src={myProfile.photo} alt="" className="w-20 h-20 rounded-full object-cover" />
+              ) : (
+                <div className="w-20 h-20 rounded-full flex items-center justify-center text-2xl font-bold text-white"
+                  style={{ background: `linear-gradient(180deg, ${colorFor(username)}, ${colorFor(username)}bb)` }}>
+                  {initials(username)}
+                </div>
+              )}
+              <div className="mt-3 text-lg font-semibold">{myProfile?.displayName || username}</div>
+              <div className="text-xs text-[#6AB3F3]">online</div>
+              <div className="grid grid-cols-3 gap-2 w-full mt-4">
+                <button type="button" onClick={() => { setProfileOpen(false); setSettingsOpen(true); }}
+                  className="bg-[#242F3D] hover:bg-[#202B36] rounded-xl py-2.5 flex flex-col items-center gap-1 text-xs cursor-pointer">
+                  <Camera className="w-4 h-4 text-[#8B9BAB]" /><span>Set Photo</span>
+                </button>
+                <button type="button" onClick={() => { setProfileOpen(false); addStory(); }}
+                  className="bg-[#242F3D] hover:bg-[#202B36] rounded-xl py-2.5 flex flex-col items-center gap-1 text-xs cursor-pointer">
+                  <Plus className="w-4 h-4 text-[#8B9BAB]" /><span>Add Story</span>
+                </button>
+                <button type="button" onClick={() => { setProfileOpen(false); setSettingsOpen(true); }}
+                  className="bg-[#242F3D] hover:bg-[#202B36] rounded-xl py-2.5 flex flex-col items-center gap-1 text-xs cursor-pointer">
+                  <Pencil className="w-4 h-4 text-[#8B9BAB]" /><span>Edit Info</span>
+                </button>
+              </div>
+              <div className="w-full text-left mt-4 pt-3 border-t border-black/30 space-y-3 text-sm">
+                <div>
+                  <div className="text-[#6AB3F3]">@{username}</div>
+                  <div className="text-xs text-[#8B9BAB]">Username</div>
+                </div>
+                <div>
+                  <div className="text-white">{myProfile?.bio || 'No bio yet'}</div>
+                  <div className="text-xs text-[#8B9BAB]">Bio</div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}

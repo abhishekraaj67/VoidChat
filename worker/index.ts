@@ -101,7 +101,7 @@ export default {
     }
 
     // Code-free chats (Abhishek): users, groups, personal open by username.
-    if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/stories' || url.pathname === '/api/bots' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe') {
+    if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/stories' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe') {
       const stub = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
       const path = url.pathname.replace('/api', '') + url.search;
       const res = await stub.fetch(new Request(`https://do${path}`, {

@@ -304,8 +304,7 @@ export async function groupByInvite(code: string): Promise<ChatGroup> {
   return ((await apiJson(`/api/groups/invite?code=${encodeURIComponent(code)}`)) as {group:ChatGroup}).group;
 }
 
-/** Phase 6: stories + bots. */
+/** Phase 6: stories. */
 export interface Story { id: string; username: string; text: string; photo?: string; createdAt: number }
 export async function listStories(): Promise<Story[]> { return ((await apiJson('/api/stories')) as {stories:Story[]}).stories || []; }
 export async function postStory(text: string, photo?: string): Promise<Story> { return ((await apiJson('/api/stories', { method: 'POST', body: JSON.stringify({ text, photo }) })) as {story:Story}).story; }
-export async function createBot(name: string): Promise<string> { return ((await apiJson('/api/bots', { method: 'POST', body: JSON.stringify({ name }) })) as {bot:{username:string}}).bot.username; }

@@ -1,112 +1,239 @@
 import React, { useEffect, useState } from 'react';
-import { getProfile, updateProfile, listSessions, revokeSessions, setup2fa, enable2fa, disable2fa, createBot, Profile } from '../../services/api.ts';
+import {
+  ArrowLeft, UserCircle2, Lock, MessageSquare, MonitorSmartphone,
+  ShieldCheck, Globe, LogOut, Camera, ChevronRight,
+} from 'lucide-react';
+import { getProfile, updateProfile, listSessions, revokeSessions, setup2fa, enable2fa, disable2fa, Profile } from '../../services/api.ts';
 import { APP_VERSION } from '../../version.ts';
 
-/** Phase 4 settings: profile, privacy, blocked, sessions, 2FA. */
+type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa';
+
+/** Telegram Desktop style Settings modal with categorized sub-screens. */
 export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const [section, setSection] = useState<SettingsSection>('menu');
   const [profile, setProfile] = useState<Profile | null>(null);
   const [sessions, setSessions] = useState<Array<{ id: string; createdAt: number }>>([]);
   const [secret, setSecret] = useState('');
   const [code, setCode] = useState('');
   const [blockName, setBlockName] = useState('');
   const [note, setNote] = useState('');
-  const [botName, setBotName] = useState('');
   const [theme, setTheme] = useState(localStorage.getItem('teamchat-theme') || 'dark');
+
   const applyTheme = (t: string, accent?: string) => {
     setTheme(t); localStorage.setItem('teamchat-theme', t);
     document.documentElement.dataset.theme = t;
-    if (accent) { document.documentElement.dataset.accent = accent; document.documentElement.style.setProperty('--accent', accent); localStorage.setItem('teamchat-accent', accent); }
+    if (accent) {
+      document.documentElement.dataset.accent = accent;
+      document.documentElement.style.setProperty('--accent', accent);
+      localStorage.setItem('teamchat-accent', accent);
+    }
   };
-  const load = () => { getProfile().then(setProfile).catch(() => setNote('Login required')); listSessions().then(setSessions).catch(() => undefined); };
+
+  const load = () => {
+    getProfile().then(setProfile).catch(() => setNote('Login required'));
+    listSessions().then(setSessions).catch(() => undefined);
+  };
+
   useEffect(() => {
     load();
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  const save = async () => { if (!profile) return; await updateProfile({ displayName: profile.displayName, bio: profile.bio, photo: profile.photo, privacy: profile.privacy }).catch(() => undefined); setNote('Saved ✓'); };
-  const onPhoto = (f: File) => { const r = new FileReader(); r.onload = () => setProfile((p) => (p ? { ...p, photo: String(r.result) } : p)); r.readAsDataURL(f); };
+
+  const save = async () => {
+    if (!profile) return;
+    await updateProfile({ displayName: profile.displayName, bio: profile.bio, photo: profile.photo, privacy: profile.privacy }).catch(() => undefined);
+    setNote('Saved ✓');
+  };
+
+  const onPhoto = (f: File) => {
+    const r = new FileReader();
+    r.onload = () => setProfile((p) => (p ? { ...p, photo: String(r.result) } : p));
+    r.readAsDataURL(f);
+  };
+
+  const titles: Record<SettingsSection, string> = {
+    menu: 'Settings',
+    account: 'My Account',
+    privacy: 'Privacy and Security',
+    chat: 'Chat Settings',
+    sessions: 'Active Sessions',
+    '2fa': 'Two-step verification',
+  };
+
+  const menuRow = (icon: React.ReactNode, label: string, sub: string | undefined, onClick: () => void) => (
+    <button type="button" onClick={onClick}
+      className="w-full flex items-center gap-3.5 px-5 py-3 hover:bg-[#202B36] text-left cursor-pointer transition-colors">
+      <span className="text-[#8B9BAB] shrink-0">{icon}</span>
+      <span className="flex-1 min-w-0 text-[15px] text-white truncate">{label}</span>
+      {sub && <span className="text-sm text-[#6AB3F3] shrink-0">{sub}</span>}
+      <ChevronRight className="w-4 h-4 text-[#5D7285] shrink-0" />
+    </button>
+  );
+
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[88vh] overflow-auto p-5 pb-6 space-y-4" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center"><h2 className="font-semibold text-lg">Settings</h2>
-          <button type="button" onClick={onClose} className="ml-auto cursor-pointer">✕</button></div>
-        {!profile ? <p className="text-sm text-[#8B9BAB]">{note || 'Loading…'}</p> : (<>
-          <div className="flex items-center gap-3">
-            {profile.photo ? <img src={profile.photo} alt="" className="w-16 h-16 rounded-full object-cover" />
-              : <div className="w-16 h-16 rounded-full bg-[#3390EC] flex items-center justify-center text-xl font-bold">{profile.username.slice(0, 2).toUpperCase()}</div>}
-            <label className="text-sm text-[#3390EC] cursor-pointer">Change photo
-              <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && onPhoto(e.target.files[0])} /></label>
-          </div>
-          <label className="block text-xs text-[#8B9BAB]">Display name
-            <input value={profile.displayName} onChange={(e) => setProfile({ ...profile, displayName: e.target.value })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none" /></label>
-          <label className="block text-xs text-[#8B9BAB]">Bio
-            <input value={profile.bio} onChange={(e) => setProfile({ ...profile, bio: e.target.value })} placeholder="About you" className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none" /></label>
-          <div className="grid grid-cols-2 gap-2 text-xs text-[#8B9BAB]">
-            <label>Last seen
-              <select value={profile.privacy.lastSeen} onChange={(e) => setProfile({ ...profile, privacy: { ...profile.privacy, lastSeen: e.target.value } })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none">
-                <option value="everyone">Everyone</option><option value="contacts">Contacts</option><option value="nobody">Nobody</option></select></label>
-            <label>Profile photo
-              <select value={profile.privacy.photo} onChange={(e) => setProfile({ ...profile, privacy: { ...profile.privacy, photo: e.target.value } })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none">
-                <option value="everyone">Everyone</option><option value="contacts">Contacts</option><option value="nobody">Nobody</option></select></label>
-          </div>
-          <button type="button" onClick={save} className="w-full bg-[#3390EC] rounded-xl py-2.5 font-medium cursor-pointer">Save profile</button>
-          <div>
-            <h3 className="font-medium mb-1">Blocked users</h3>
-            {profile.blocked.map((u) => (
-              <div key={u} className="flex items-center py-1 text-sm"><span>{u}</span>
-                <button type="button" className="ml-auto text-[#3390EC] cursor-pointer" onClick={() => updateProfile({ unblock: u }).then(load)}>Unblock</button></div>))}
-            <div className="flex gap-2 mt-1">
-              <input value={blockName} onChange={(e) => setBlockName(e.target.value)} placeholder="Username to block" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-              <button type="button" className="bg-[#242F3D] rounded-xl px-3 cursor-pointer" onClick={() => { if (blockName.trim()) updateProfile({ block: blockName.trim() }).then(() => { setBlockName(''); load(); }); }}>Block</button>
-            </div>
-          </div>
-          <div>
-            <h3 className="font-medium mb-1">Sessions ({sessions.length})</h3>
-            {sessions.map((s) => <div key={s.id} className="text-sm text-[#8B9BAB] py-0.5">Session {s.id} · {new Date(s.createdAt).toLocaleString()}</div>)}
-            <button type="button" className="mt-1 text-sm text-red-400 cursor-pointer" onClick={() => revokeSessions().then(() => { localStorage.removeItem('teamchat-token'); setNote('All sessions revoked — log in again'); load(); })}>Terminate all sessions</button>
-          </div>
-          <div>
-            <h3 className="font-medium mb-1">Two-step verification {profile.totpEnabled ? '✓ on' : ''}</h3>
-            {profile.totpEnabled
-              ? <button type="button" className="text-sm text-red-400 cursor-pointer" onClick={() => disable2fa().then(load)}>Disable 2FA</button>
-              : (<>
-                {!secret && <button type="button" className="text-sm text-[#3390EC] cursor-pointer" onClick={() => setup2fa().then((d) => setSecret(d.secret)).catch(() => undefined)}>Set up 2FA</button>}
-                {secret && <div className="space-y-2">
-                  <p className="text-xs text-[#8B9BAB] break-all">Secret (authenticator app me add karo): <b className="text-white">{secret}</b></p>
-                  <div className="flex gap-2">
-                    <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                    <button type="button" className="bg-[#3390EC] rounded-xl px-3 cursor-pointer" onClick={() => enable2fa(code.trim()).then(() => { setSecret(''); setNote('2FA on ✓'); load(); }).catch(() => setNote('Wrong code'))}>Enable</button>
-                  </div></div>}
-              </>)}
-          </div>
-          <div>
-            <h3 className="font-medium mb-1">Theme</h3>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => applyTheme('dark')} className={`px-3 py-1.5 rounded-full text-sm cursor-pointer ${theme === 'dark' ? 'bg-[#3390EC]' : 'bg-[#242F3D]'}`}>Dark</button>
-              <button type="button" onClick={() => applyTheme('light')} className={`px-3 py-1.5 rounded-full text-sm cursor-pointer ${theme === 'light' ? 'bg-[#3390EC]' : 'bg-[#242F3D]'}`}>Light</button>
-              {['#3390EC', '#7c5cff', '#00b894', '#e17055', '#e84393'].map((c) => (
-                <button key={c} type="button" aria-label={`Accent ${c}`} onClick={() => applyTheme(theme, c)}
-                  className="w-7 h-7 rounded-full cursor-pointer" style={{ background: c }} />))}
-            </div>
-          </div>
-          <div>
-            <h3 className="font-medium mb-1">Create bot</h3>
-            <div className="flex gap-2">
-              <input value={botName} onChange={(e) => setBotName(e.target.value)} placeholder="Bot name" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-              <button type="button" className="bg-[#3390EC] rounded-xl px-3 cursor-pointer"
-                onClick={() => { if (botName.trim()) createBot(botName.trim()).then((u) => { setNote(`Bot created: ${u} — PEOPLE list se chat karo, /help bhejo`); setBotName(''); }).catch((e) => setNote(e instanceof Error ? e.message : 'Failed')); }}>Create</button>
-            </div>
-          </div>
-          {note && <p className="text-sm text-[#8B9BAB]">{note}</p>}
-          <div className="pt-2 border-t border-black/30 space-y-2">
-            <button type="button" className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-sm font-medium cursor-pointer"
-              onClick={() => { localStorage.removeItem('teamchat-token'); localStorage.removeItem('teamchat-user'); window.location.reload(); }}>
-              Log Out
+      <div className="bg-[#17212B] text-white rounded-2xl w-full max-w-[380px] max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-2 px-4 py-3.5 border-b border-black/30 shrink-0">
+          {section !== 'menu' && (
+            <button type="button" aria-label="Back" onClick={() => { setSection('menu'); setNote(''); }}
+              className="w-8 h-8 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer">
+              <ArrowLeft className="w-4 h-4" />
             </button>
-            <div className="text-center text-xs text-[#5D7285]">VoidChat v{APP_VERSION}</div>
-          </div>
-        </>)}
+          )}
+          <h2 className="font-semibold text-[17px] flex-1">{titles[section]}</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="w-8 h-8 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer">✕</button>
+        </div>
+
+        <div className="flex-1 overflow-auto">
+          {!profile ? (
+            <p className="p-5 text-sm text-[#8B9BAB]">{note || 'Loading…'}</p>
+          ) : section === 'menu' ? (
+            <div className="pb-4">
+              {/* Hero Profile Header */}
+              <div className="flex items-center gap-3.5 px-5 py-4 border-b border-black/30">
+                <div className="relative shrink-0">
+                  {profile.photo ? (
+                    <img src={profile.photo} alt="" className="w-14 h-14 rounded-full object-cover" />
+                  ) : (
+                    <div className="w-14 h-14 rounded-full bg-[#3390EC] flex items-center justify-center text-lg font-bold">
+                      {profile.username.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <label title="Change photo" className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#242F3D] border border-[#17212B] flex items-center justify-center cursor-pointer hover:bg-[#3390EC]">
+                    <Camera className="w-3.5 h-3.5 text-white" />
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && onPhoto(e.target.files[0])} />
+                  </label>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-base truncate">{profile.displayName || profile.username}</div>
+                  <div className="text-sm text-[#8B9BAB] truncate">@{profile.username}</div>
+                </div>
+              </div>
+
+              <div className="py-1.5">
+                {menuRow(<UserCircle2 className="w-5 h-5" />, 'My Account', undefined, () => setSection('account'))}
+                {menuRow(<Lock className="w-5 h-5" />, 'Privacy and Security', `${profile.blocked.length} blocked`, () => setSection('privacy'))}
+                {menuRow(<MessageSquare className="w-5 h-5" />, 'Chat Settings', theme === 'dark' ? 'Night' : 'Light', () => setSection('chat'))}
+                {menuRow(<MonitorSmartphone className="w-5 h-5" />, 'Active Sessions', String(sessions.length), () => setSection('sessions'))}
+                {menuRow(<ShieldCheck className="w-5 h-5" />, 'Two-step verification', profile.totpEnabled ? 'On' : 'Off', () => setSection('2fa'))}
+                <div className="w-full flex items-center gap-3.5 px-5 py-3 text-[15px] text-white">
+                  <span className="text-[#8B9BAB]"><Globe className="w-5 h-5" /></span>
+                  <span className="flex-1">Language</span>
+                  <span className="text-sm text-[#6AB3F3]">English</span>
+                </div>
+              </div>
+
+              <div className="px-5 pt-3 border-t border-black/30 space-y-2.5">
+                <button type="button"
+                  className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-sm font-medium flex items-center justify-center gap-2 cursor-pointer"
+                  onClick={() => { localStorage.removeItem('teamchat-token'); localStorage.removeItem('teamchat-user'); window.location.reload(); }}>
+                  <LogOut className="w-4 h-4" /> Log Out
+                </button>
+                <div className="text-center text-xs text-[#5D7285]">VoidChat v{APP_VERSION}</div>
+              </div>
+            </div>
+          ) : section === 'account' ? (
+            <div className="p-5 space-y-4">
+              <div className="flex items-center gap-3">
+                {profile.photo ? <img src={profile.photo} alt="" className="w-16 h-16 rounded-full object-cover" />
+                  : <div className="w-16 h-16 rounded-full bg-[#3390EC] flex items-center justify-center text-xl font-bold">{profile.username.slice(0, 2).toUpperCase()}</div>}
+                <label className="text-sm text-[#6AB3F3] cursor-pointer hover:underline">Change photo
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && onPhoto(e.target.files[0])} /></label>
+              </div>
+              <label className="block text-xs text-[#8B9BAB]">Display name
+                <input value={profile.displayName} onChange={(e) => setProfile({ ...profile, displayName: e.target.value })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
+              <label className="block text-xs text-[#8B9BAB]">Bio
+                <input value={profile.bio} onChange={(e) => setProfile({ ...profile, bio: e.target.value })} placeholder="About you" className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
+              <button type="button" onClick={save} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] rounded-xl py-2.5 text-sm font-medium cursor-pointer">Save profile</button>
+              {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
+            </div>
+          ) : section === 'privacy' ? (
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-2 text-xs text-[#8B9BAB]">
+                <label>Last seen
+                  <select value={profile.privacy.lastSeen} onChange={(e) => setProfile({ ...profile, privacy: { ...profile.privacy, lastSeen: e.target.value } })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none">
+                    <option value="everyone">Everyone</option><option value="contacts">Contacts</option><option value="nobody">Nobody</option>
+                  </select>
+                </label>
+                <label>Profile photo
+                  <select value={profile.privacy.photo} onChange={(e) => setProfile({ ...profile, privacy: { ...profile.privacy, photo: e.target.value } })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none">
+                    <option value="everyone">Everyone</option><option value="contacts">Contacts</option><option value="nobody">Nobody</option>
+                  </select>
+                </label>
+              </div>
+              <button type="button" onClick={save} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] rounded-xl py-2.5 text-sm font-medium cursor-pointer">Save privacy</button>
+              <div className="pt-2 border-t border-black/30">
+                <h3 className="text-sm font-medium mb-1">Blocked users</h3>
+                {profile.blocked.map((u) => (
+                  <div key={u} className="flex items-center py-1 text-sm"><span>{u}</span>
+                    <button type="button" className="ml-auto text-[#6AB3F3] cursor-pointer" onClick={() => updateProfile({ unblock: u }).then(load)}>Unblock</button></div>
+                ))}
+                <div className="flex gap-2 mt-2">
+                  <input value={blockName} onChange={(e) => setBlockName(e.target.value)} placeholder="Username to block" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                  <button type="button" className="bg-[#242F3D] hover:bg-[#202B36] rounded-xl px-3 text-sm cursor-pointer" onClick={() => { if (blockName.trim()) updateProfile({ block: blockName.trim() }).then(() => { setBlockName(''); load(); }); }}>Block</button>
+                </div>
+              </div>
+              {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
+            </div>
+          ) : section === 'chat' ? (
+            <div className="p-5 space-y-4">
+              <div>
+                <h3 className="text-sm font-medium mb-2">Color Theme</h3>
+                <div className="flex gap-2 items-center">
+                  <button type="button" onClick={() => applyTheme('dark')} className={`px-3.5 py-1.5 rounded-full text-sm cursor-pointer ${theme === 'dark' ? 'bg-[#3390EC]' : 'bg-[#242F3D]'}`}>Dark</button>
+                  <button type="button" onClick={() => applyTheme('light')} className={`px-3.5 py-1.5 rounded-full text-sm cursor-pointer ${theme === 'light' ? 'bg-[#3390EC]' : 'bg-[#242F3D]'}`}>Light</button>
+                </div>
+              </div>
+              <div>
+                <h3 className="text-sm font-medium mb-2">Accent Color</h3>
+                <div className="flex gap-2.5">
+                  {['#3390EC', '#7c5cff', '#00b894', '#e17055', '#e84393'].map((c) => (
+                    <button key={c} type="button" aria-label={`Accent ${c}`} onClick={() => applyTheme(theme, c)}
+                      className="w-8 h-8 rounded-full cursor-pointer ring-2 ring-white/20 hover:scale-110 transition-transform" style={{ background: c }} />
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : section === 'sessions' ? (
+            <div className="p-5 space-y-3">
+              <h3 className="text-sm font-medium">Active sessions ({sessions.length})</h3>
+              {sessions.map((s) => (
+                <div key={s.id} className="p-2.5 rounded-xl bg-[#242F3D] text-xs text-[#8B9BAB]">
+                  <div className="text-white font-medium">Session {s.id}</div>
+                  <div className="mt-0.5">{new Date(s.createdAt).toLocaleString()}</div>
+                </div>
+              ))}
+              <button type="button" className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-sm text-rose-400 cursor-pointer"
+                onClick={() => revokeSessions().then(() => { localStorage.removeItem('teamchat-token'); setNote('All sessions revoked — log in again'); load(); })}>
+                Terminate all sessions
+              </button>
+              {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
+            </div>
+          ) : (
+            <div className="p-5 space-y-3">
+              <h3 className="text-sm font-medium">Two-step verification {profile.totpEnabled ? '✓ On' : ''}</h3>
+              {profile.totpEnabled ? (
+                <button type="button" className="w-full py-2.5 rounded-xl bg-rose-500/15 text-sm text-rose-400 cursor-pointer" onClick={() => disable2fa().then(load)}>Disable 2FA</button>
+              ) : (
+                <>
+                  {!secret && <button type="button" className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer" onClick={() => setup2fa().then((d) => setSecret(d.secret)).catch(() => undefined)}>Set up 2FA</button>}
+                  {secret && (
+                    <div className="space-y-2.5">
+                      <p className="text-xs text-[#8B9BAB] break-all">Add secret to authenticator app: <b className="text-white">{secret}</b></p>
+                      <div className="flex gap-2">
+                        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                        <button type="button" className="bg-[#3390EC] rounded-xl px-4 text-sm cursor-pointer" onClick={() => enable2fa(code.trim()).then(() => { setSecret(''); setNote('2FA enabled ✓'); load(); }).catch(() => setNote('Wrong code'))}>Enable</button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+              {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

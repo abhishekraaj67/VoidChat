@@ -442,12 +442,12 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`px-2 pt-1.5 sm:px-4 sm:pt-2 bg-transparent shrink-0 transition-colors ${
-        isDragging ? 'bg-[#3390EC]/5 border-[#3390EC]/60' : ''
+      className={`bg-[#17212B] border-t border-black/40 shrink-0 transition-colors ${
+        isDragging ? 'bg-[#3390EC]/10 border-[#3390EC]/60' : ''
       }`}
-      style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))' }}
+      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
-      <div className="max-w-3xl mx-auto">
+      <div className="w-full px-2 sm:px-3 py-1.5">
         {/* Hidden File Input */}
         <input
           id="chat-file-input"
@@ -638,9 +638,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             </div>
           </div>
         ) : (
-          <div className="relative flex items-end gap-1 bg-[#17212B] rounded-[26px] pl-1.5 pr-1.5 py-1.5 shadow-lg ring-1 ring-black/30 focus-within:ring-[#3390EC]/70 transition-shadow">
-            <button type="button" onClick={() => setPanel(panel ? null : 'emoji')} disabled={disabled} aria-label="Emoji, sticker, GIF and poll panel" aria-expanded={Boolean(panel)}
-              className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] cursor-pointer shrink-0" title="Emoji / sticker / GIF / poll"><Smile className="w-6 h-6" /></button>
+          <div className="relative flex items-end gap-1.5 bg-[#17212B] rounded-[26px] px-1 py-0.5">
+            <button
+              id="attach-file-btn"
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={disabled || Boolean(editingMessage)}
+              className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+              title="Attach file" aria-label="Attach file"
+            >
+              <Paperclip className="w-[22px] h-[22px]" />
+            </button>
 
             {/* Textarea */}
             <textarea
@@ -662,21 +670,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                     : 'Add file caption...'
                   : chatKind === 'channel' ? 'Silent broadcast...' : 'Message'
               }
-              className="flex-1 min-w-0 bg-transparent text-white text-base leading-[21px] placeholder-[#8B9BAB] focus:outline-none resize-none px-1.5 py-2 min-h-[40px] max-h-[160px] self-center disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Message"
+              className="flex-1 min-w-0 bg-transparent text-white text-base leading-[21px] placeholder-[#8B9BAB] focus:outline-none resize-none px-1 py-2 min-h-[40px] max-h-[160px] self-center disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Message"
             />
 
             <button type="button" onClick={() => setSilent((v) => !v)} disabled={disabled} aria-label={silent ? 'Silent on' : 'Send silently'} aria-pressed={silent} title={silent ? 'Silent on' : 'Send silently'}
               className={`w-10 h-10 hidden sm:flex items-center justify-center rounded-full hover:bg-[#202B36] cursor-pointer shrink-0 ${silent ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`}><BellOff className="w-[22px] h-[22px]" /></button>
-            <button
-              id="attach-file-btn"
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={disabled || Boolean(editingMessage)}
-              className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-              title="Attach file" aria-label="Attach file"
-            >
-              <Paperclip className="w-[22px] h-[22px]" />
-            </button>
+            <button type="button" onClick={() => setPanel(panel ? null : 'emoji')} disabled={disabled} aria-label="Emoji, sticker, GIF and poll panel" aria-expanded={Boolean(panel)}
+              className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] cursor-pointer shrink-0" title="Emoji / sticker / GIF / poll"><Smile className="w-[22px] h-[22px]" /></button>
             <div className="flex items-center gap-1.5 pb-0.5">
               {text.length > 500 && (
                 <span className="text-[10px] text-[#8B9BAB] pr-1">
