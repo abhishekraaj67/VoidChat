@@ -98,7 +98,7 @@ export default function App() {
           const name = localStorage.getItem('voidchat-user') || '';
           const code = await openGroup(g, name);
           try { sessionStorage.removeItem('voidchat-pending-invite'); } catch { /* ignore */ }
-          setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.members.length} members`); setView('chat');
+          setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.memberCount ?? g.members.length} members`); setView('chat');
         }).catch(() => setOpenError('Could not open the invited group. Please try again.'));
       }
       return; // invite wins over a room code in the same URL
@@ -141,7 +141,7 @@ export default function App() {
             groupByInvite(invite).then(async (g) => {
               const code = await openGroup(g, name);
               try { sessionStorage.removeItem('voidchat-pending-invite'); } catch { /* ignore */ }
-              setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.members.length} members`); setView('chat');
+              setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.memberCount ?? g.members.length} members`); setView('chat');
             }).catch(() => setOpenError('Could not open the invited group. Please try again.'));
           }
         }} />
@@ -165,8 +165,8 @@ export default function App() {
           embedded
           activeRoomCode={roomCode}
           onOpenPersonal={(other) => tryOpen(`chat with ${other}`, async () => { const code = await openPersonal(displayName, other); handleEnterRoom(code, displayName, 'chat', other, '', true); })}
-          onOpenGroup={(group: ChatGroup) => tryOpen(group.name, async () => { const code = await openGroup(group, displayName); handleEnterRoom(code, displayName, 'chat', group.name, `${group.members.length} members`, true); })}
-          onOpenChannel={(channel: ChatChannel) => tryOpen(channel.name, async () => { const code = await openChannel(channel, displayName); handleEnterRoom(code, displayName, 'channel', channel.name, `${channel.subscribers.length} subscribers`, true); })}
+          onOpenGroup={(group: ChatGroup) => tryOpen(group.name, async () => { const code = await openGroup(group, displayName); handleEnterRoom(code, displayName, 'chat', group.name, `${group.memberCount ?? group.members.length} members`, true); })}
+          onOpenChannel={(channel: ChatChannel) => tryOpen(channel.name, async () => { const code = await openChannel(channel, displayName); handleEnterRoom(code, displayName, 'channel', channel.name, `${channel.subscriberCount ?? channel.subscribers.length} subscribers`, true); })}
           onOpenSaved={() => tryOpen('Saved Messages', async () => { const code = await openSavedMessages(displayName); handleEnterRoom(code, displayName, 'saved', 'Saved Messages', 'cloud storage', true); })}
         />
       </div>
