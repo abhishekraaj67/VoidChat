@@ -3,7 +3,7 @@ import {
   ArrowLeft, UserCircle2, Lock, MessageSquare, MonitorSmartphone,
   ShieldCheck, Globe, LogOut, Camera, ChevronRight,
 } from 'lucide-react';
-import { getProfile, updateProfile, listSessions, revokeSessions, setup2fa, enable2fa, disable2fa, changePassword, logout, Profile } from '../../services/api.ts';
+import { getProfile, updateProfile, listSessions, revokeSessions, setup2fa, enable2fa, disable2fa, regenerateRecoveryCodes, changePassword, logout, Profile } from '../../services/api.ts';
 import { APP_VERSION } from '../../version.ts';
 
 type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password';
@@ -19,6 +19,8 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [newPw, setNewPw] = useState('');
   const [newPw2, setNewPw2] = useState('');
   const [blockName, setBlockName] = useState('');
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [savedCodes, setSavedCodes] = useState(false);
   const [note, setNote] = useState('');
   const [theme, setTheme] = useState(localStorage.getItem('voidchat-theme') || 'dark');
 
@@ -254,10 +256,14 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Your password (required)" autoComplete="current-password" aria-label="Your password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
               {profile.totpEnabled ? (
                 <div className="space-y-2.5">
-                  <p className="text-xs text-[#8B9BAB]">Enter the current 6-digit code from your authenticator app to turn two-step verification off.</p>
-                  <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" aria-label="Authenticator code"
+                  <p className="text-xs text-[#8B9BAB]">Enter the current 6-digit authenticator code — or a recovery code — to turn two-step verification off or regenerate recovery codes.</p>
+                  <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit or recovery code" autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-label="Authenticator or recovery code"
                     className="w-full bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                  <button type="button" disabled={code.trim().length !== 6 || !pw} className="w-full py-2.5 rounded-xl bg-rose-500/15 text-sm text-rose-400 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => disable2fa(code.trim(), pw).then(() => { setCode(''); setPw(''); setNote('2FA disabled'); load(); }).catch(() => setNote('Wrong password or code'))}>Disable 2FA</button>
+                  <p className={`text-xs ${profile.recoveryCodesRemaining === 0 ? 'text-rose-400' : profile.recoveryCodesRemaining <= 2 ? 'text-amber-400' : 'text-[#8B9BAB]'}`}>
+                    Recovery codes remaining: {profile.recoveryCodesRemaining}{profile.recoveryCodesRemaining === 0 ? ' — regenerate now, or losing your authenticator locks you out.' : ''}
+                  </p>
+                  <button type="button" disabled={!code.trim() || !pw} className="w-full py-2.5 rounded-xl bg-[#242F3D] text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => regenerateRecoveryCodes(code.trim(), pw).then((r) => { setCode(''); setRecoveryCodes(r.recoveryCodes); setSavedCodes(false); setNote('New recovery codes generated — old ones no longer work.'); load(); }).catch(() => setNote('Wrong password or code'))}>Regenerate recovery codes</button>
+                  <button type="button" disabled={!code.trim() || !pw} className="w-full py-2.5 rounded-xl bg-rose-500/15 text-sm text-rose-400 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => disable2fa(code.trim(), pw).then(() => { setCode(''); setPw(''); setNote('2FA disabled'); load(); }).catch(() => setNote('Wrong password or code'))}>Disable 2FA</button>
                 </div>
               ) : (
                 <>
@@ -267,11 +273,25 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                       <p className="text-xs text-[#8B9BAB] break-all">Add secret to authenticator app: <b className="text-white">{secret}</b></p>
                       <div className="flex gap-2">
                         <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" aria-label="Authenticator code" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                        <button type="button" className="bg-[#3390EC] rounded-xl px-4 text-sm cursor-pointer" onClick={() => enable2fa(code.trim(), pw).then(() => { setSecret(''); setCode(''); setPw(''); setNote('2FA enabled ✓'); load(); }).catch(() => setNote('Wrong password or code'))}>Enable</button>
+                        <button type="button" className="bg-[#3390EC] rounded-xl px-4 text-sm cursor-pointer" onClick={() => enable2fa(code.trim(), pw).then((r) => { setSecret(''); setCode(''); setPw(''); setRecoveryCodes(r.recoveryCodes); setSavedCodes(false); setNote('2FA enabled ✓'); load(); }).catch(() => setNote('Wrong password or code'))}>Enable</button>
                       </div>
                     </div>
                   )}
                 </>
+              )}
+              {recoveryCodes.length > 0 && (
+                <div className="space-y-2.5 rounded-xl bg-[#242F3D] p-3">
+                  <p className="text-xs text-amber-400">Save these recovery codes now — they are shown only once. Each works once, instead of your authenticator code (password still required).</p>
+                  <pre className="text-sm leading-6 select-all">{recoveryCodes.join('\n')}</pre>
+                  <div className="flex gap-2">
+                    <button type="button" className="flex-1 py-2 rounded-xl bg-[#3390EC] text-sm cursor-pointer" onClick={() => { void navigator.clipboard?.writeText(recoveryCodes.join('\n')).catch(() => undefined); setNote('Recovery codes copied'); }}>Copy all</button>
+                    <button type="button" className="flex-1 py-2 rounded-xl bg-[#17212B] text-sm cursor-pointer" onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([recoveryCodes.join('\n')], { type: 'text/plain' })); a.download = 'voidchat-recovery-codes.txt'; a.click(); URL.revokeObjectURL(a.href); }}>Download .txt</button>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-[#8B9BAB] cursor-pointer">
+                    <input type="checkbox" checked={savedCodes} onChange={(e) => setSavedCodes(e.target.checked)} /> I saved these codes somewhere safe
+                  </label>
+                  <button type="button" disabled={!savedCodes} className="w-full py-2 rounded-xl bg-[#17212B] text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => setRecoveryCodes([])}>Done</button>
+                </div>
               )}
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
             </div>
