@@ -8,7 +8,6 @@ import { SearchBar } from '../components/SearchBar.tsx';
 import { PinnedBar } from '../components/PinnedBar.tsx';
 import { ViewOnceModal } from '../components/ViewOnceModal.tsx';
 import { VoiceCallModal } from '../components/VoiceCallModal.tsx';
-import { ToastProvider } from '../components/Toast.tsx';
 import { ConfirmationModal } from '../components/ConfirmationModal.tsx';
 import { useRoomSocket } from '../../hooks/useRoomSocket.ts';
 import { useTabNotifications } from '../../hooks/useTabNotifications.ts';
@@ -115,14 +114,29 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   // Watch for genuinely new incoming messages (not edits/deletes/replays,
   // and never from blocked participants) while the tab may be inactive.
   const seenIncomingIdsRef = useRef<Set<string>>(new Set());
+  const historySeededRef = useRef(false);
   useEffect(() => {
+    // First non-empty timeline is history load: mark seen, never notify.
+    const seeding = !historySeededRef.current && timeline.length > 0;
+    if (seeding) historySeededRef.current = true;
+    let muted = false;
+    try { muted = localStorage.getItem(`voidchat-muted-${roomCode}`) === '1'; } catch { /* ignore */ }
     for (const item of timeline) {
       if (item.kind !== 'message' || item.senderId === participantId) continue;
       if (seenIncomingIdsRef.current.has(item.id)) continue;
       seenIncomingIdsRef.current.add(item.id);
-      if (!blockedParticipantIds.has(item.senderId) && !item.text?.startsWith('[[SILENT]]')) notifyIncomingMessage();
+      if (!seeding && !muted && !blockedParticipantIds.has(item.senderId) && !item.text?.startsWith('[[SILENT]]')) notifyIncomingMessage();
     }
-  }, [timeline, participantId, blockedParticipantIds, notifyIncomingMessage]);
+    // Cap the seen set (oldest first) so long rooms don't leak memory.
+    if (seenIncomingIdsRef.current.size > 2000) {
+      const excess = seenIncomingIdsRef.current.size - 2000;
+      let dropped = 0;
+      for (const id of seenIncomingIdsRef.current) {
+        if (dropped++ >= excess) break;
+        seenIncomingIdsRef.current.delete(id);
+      }
+    }
+  }, [timeline, participantId, blockedParticipantIds, notifyIncomingMessage, roomCode]);
 
   // Ask for notification permission on the first user gesture in the room;
   // browsers ignore permission prompts without one.
@@ -232,26 +246,36 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
   const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
   const [forwardTargets, setForwardTargets] = useState<Array<{ label: string; roomCode?: string; user?: string }>>([]);
+  const [forwardNote, setForwardNote] = useState('');
+  const [forwardBusy, setForwardBusy] = useState(false);
   const handleForward = useCallback((msg: ChatMessage) => {
-    setForwardMsg(msg);
+    setForwardMsg(msg); setForwardNote(''); setForwardTargets([]);
     Promise.all([listGroups().catch(() => []), listChannels().catch(() => []), listUsers().catch(() => [])]).then(([gs, cs, us]) => {
+      const me = displayName.toLowerCase();
       setForwardTargets([
-        ...gs.map((g) => ({ label: `👥 ${g.name}`, roomCode: g.roomCode })),
-        ...cs.map((c) => ({ label: `📣 ${c.name}`, roomCode: c.roomCode })),
-        ...us.filter((u) => u.toLowerCase() !== displayName.toLowerCase()).map((u) => ({ label: `👤 ${u}`, user: u })),
+        // Only chats the user actually belongs to (roomCode is only
+        // returned to members/subscribers by the server).
+        ...gs.filter((g) => g.roomCode && g.members.some((m) => m.toLowerCase() === me)).map((g) => ({ label: `👥 ${g.name}`, roomCode: g.roomCode })),
+        ...cs.filter((c) => c.roomCode && c.subscribers.some((m) => m.toLowerCase() === me)).map((c) => ({ label: `📣 ${c.name}`, roomCode: c.roomCode })),
+        ...us.filter((u) => u.toLowerCase() !== me).map((u) => ({ label: `👤 ${u}`, user: u })),
       ]);
     });
   }, [displayName]);
-  const doForward = useCallback(async (t: { roomCode?: string; user?: string }) => {
-    if (!forwardMsg?.text) return;
-    const code = t.roomCode || (t.user ? await openPersonal(displayName, t.user) : '');
-    if (!code) return;
-    await fetch(`/api/rooms/${code}/ensure`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => undefined);
-    await postStoredMessage(code, { messageId: `fwd-${Date.now()}`, senderId: participantId, senderName: displayName, text: `[[FWD:${forwardMsg.senderName}]] ${forwardMsg.text}`, timestamp: Date.now() }).catch(() => undefined);
-    setForwardMsg(null);
-  }, [forwardMsg, displayName, participantId]);
+  const doForward = useCallback(async (t: { label: string; roomCode?: string; user?: string }) => {
+    if (!forwardMsg?.text || forwardBusy) return;
+    setForwardBusy(true); setForwardNote('');
+    try {
+      const code = t.roomCode || (t.user ? await openPersonal(displayName, t.user) : '');
+      if (!code) throw new Error('no target');
+      await postStoredMessage(code, { messageId: `fwd-${Date.now()}`, senderId: participantId, senderName: displayName, text: `[[FWD:${forwardMsg.senderName}]] ${forwardMsg.text}`, timestamp: Date.now() });
+      setForwardNote(`Forwarded to ${t.label.replace(/^\S+ /, '')} ✓`);
+      setTimeout(() => setForwardMsg(null), 900);
+    } catch {
+      setForwardNote('Forward failed — you may not be a member of that chat.');
+    } finally { setForwardBusy(false); }
+  }, [forwardMsg, forwardBusy, displayName, participantId]);
   const handleCreatePoll = useCallback((question: string, options: string[]) => {
-    createPoll(roomCode, question, options, displayName, participantId).catch(() => undefined);
+    createPoll(roomCode, question, options, displayName, participantId).catch(() => setForwardNote('Poll could not be created — try again.'));
   }, [roomCode, displayName, participantId]);
 
   const handleOpenViewOnce = (imageUrl: string, senderName: string, messageId: string) => {
@@ -298,19 +322,20 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'f')) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault(); setIsSearchOpen((v) => !v); if (isSearchOpen) setSearchQuery('');
       } else if (e.key === 'Escape') {
         if (isLeaveConfirmOpen) setIsLeaveConfirmOpen(false);
         else if (viewOnceData) handleCloseViewOnce();
         else if (isSearchOpen) { setIsSearchOpen(false); setSearchQuery(''); }
+        else if (forwardMsg) setForwardMsg(null);
         else if (replyingTo) setReplyingTo(null);
         else if (editingMessage) setEditingMessage(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isLeaveConfirmOpen, isSearchOpen, viewOnceData, replyingTo, editingMessage]);
+  }, [isLeaveConfirmOpen, isSearchOpen, viewOnceData, replyingTo, editingMessage, forwardMsg]);
 
   const isInputDisabled = status !== 'connected' || !isReadyToSend || roomExpired;
   let disabledReason: string | undefined;
@@ -322,10 +347,15 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     disabledReason = 'Reconnecting...';
   } else if (status === 'disconnected') {
     disabledReason = 'You are offline';
+  } else if (!isReadyToSend) {
+    disabledReason = otherParticipantCount === 0
+      ? 'Waiting for the other person to join…'
+      : missingKeyCount > 0
+        ? 'Setting up encryption with the other person…'
+        : 'Preparing secure chat…';
   }
 
   return (
-    <ToastProvider>
       <div
         id="chat-room-container"
         className={`${embedded ? 'relative h-full' : 'fixed inset-0 h-[100dvh]'} tg-wallpaper flex flex-col w-full text-[#FFFFFF] overflow-hidden`}
@@ -340,10 +370,10 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           chatSubtitle={
             peerTyping ? 'typing...'
             : chatKind === 'channel' ? chatSubtitle
-            : chatKind === 'saved' ? 'cloud storage'
+            : chatKind === 'saved' ? 'Your saved messages'
             : roomMode === 'group' ? `${participants.length} ${participants.length === 1 ? 'member' : 'members'}${participants.length > 1 ? `, ${participants.length} online` : ''}`
             : participants.length >= 2 ? 'online'
-            : peerLastSeen ? 'last seen recently' : 'last seen recently'
+            : peerLastSeen ? 'last seen recently' : 'waiting to join'
           }
           participantCount={participants.length}
           onToggleSearch={() => { setIsSearchOpen((v) => !v); if (isSearchOpen) setSearchQuery(''); }}
@@ -458,6 +488,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             onForward={handleForward}
           />
 
+          {forwardNote && !forwardMsg && <p role="status" className="px-4 py-1 text-xs text-[#6AB3F3] bg-[#17212B]">{forwardNote}</p>}
           <MessageInput
             onSendMessage={(text, file, replyTo, viewOnce, voice, dur) => {
               sendMessage(text, file, replyTo, viewOnce, voice, dur);
@@ -478,12 +509,14 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
 
         {forwardMsg && (
           <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setForwardMsg(null)}>
-            <div className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm max-h-[70vh] overflow-auto p-4" onClick={(e) => e.stopPropagation()}>
-              <div className="font-semibold mb-2">Forward to…</div>
+            <div role="dialog" aria-modal="true" aria-label="Forward message" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm max-h-[70vh] overflow-auto p-4" onClick={(e) => e.stopPropagation()}>
+              <div className="font-semibold mb-1">Forward to…</div>
+              <p className="text-xs text-amber-400/90 mb-2">Forwarded text is stored in that chat's history (not end-to-end encrypted there).</p>
               {forwardTargets.length === 0 && <div className="text-sm text-[#8B9BAB]">Loading chats…</div>}
               {forwardTargets.map((t, i) => (
-                <button key={i} type="button" onClick={() => void doForward(t)} className="block w-full text-left px-3 py-2 rounded-lg hover:bg-white/10 cursor-pointer">{t.label}</button>
+                <button key={i} type="button" disabled={forwardBusy} onClick={() => void doForward(t)} className="block w-full text-left px-3 py-2 rounded-lg hover:bg-white/10 cursor-pointer disabled:opacity-50">{t.label}</button>
               ))}
+              {forwardNote && <p role="status" className="text-sm text-[#6AB3F3] mt-2">{forwardNote}</p>}
             </div>
           </div>
         )}
@@ -520,9 +553,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         {/* Leave confirmation */}
         <ConfirmationModal
           isOpen={isLeaveConfirmOpen}
-          title={chatKind === 'channel' ? 'Leave channel?' : roomMode === 'group' ? 'Leave group?' : 'Close chat?'}
-          description={chatKind === 'channel' ? 'You will no longer receive posts from this channel.' : roomMode === 'group' ? 'You will no longer receive messages from this group.' : 'Return to your chat list?'}
-          confirmLabel="Leave"
+          title="Close chat?"
+          description="Return to your chat list? You will stay a member of this chat."
+          confirmLabel="Close"
           cancelLabel="Cancel"
           variant="danger"
           onConfirm={handleConfirmLeave}
@@ -530,6 +563,5 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         />
 
       </div>
-    </ToastProvider>
   );
 };

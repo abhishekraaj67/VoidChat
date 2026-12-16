@@ -22,7 +22,7 @@ export const JoinRoomPage: React.FC<Props> = ({ onBack, onJoinRoom, initialRoomC
         if (cancelled) return;
         const max = info.maxParticipants ?? 10;
         if (info.isFull || info.participantCount >= max) { setError('This group is full.'); return; }
-        onJoinRoom(code, localStorage.getItem('teamchat-user') || 'Guest');
+        onJoinRoom(code, localStorage.getItem('voidchat-user') || 'Guest');
       } catch {
         if (!cancelled) setError('Could not open this chat. Please check your connection.');
       }
@@ -32,14 +32,14 @@ export const JoinRoomPage: React.FC<Props> = ({ onBack, onJoinRoom, initialRoomC
   }, [code]);
   return (
     <div className="min-h-screen flex flex-col bg-[#0E1621] text-white px-4 py-6">
-      <button onClick={onBack} className="flex items-center gap-1.5 text-sm text-[#8B9BAB] hover:text-white cursor-pointer self-start">
+      <button type="button" onClick={onBack} className="flex items-center gap-1.5 text-sm text-[#8B9BAB] hover:text-white cursor-pointer self-start">
         <ArrowLeft className="w-4 h-4" /> Back
       </button>
       <main className="m-auto text-center space-y-3">
         {error ? (
           <>
             <p className="text-[16px] font-medium">{error}</p>
-            <button onClick={onBack} className="bg-[#3390EC] rounded-full px-5 py-2.5 text-sm font-medium cursor-pointer">Go to chats</button>
+            <button type="button" onClick={onBack} className="bg-[#3390EC] rounded-full px-5 py-2.5 text-sm font-medium cursor-pointer">Go to chats</button>
           </>
         ) : (
           <>

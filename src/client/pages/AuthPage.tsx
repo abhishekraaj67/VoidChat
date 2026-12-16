@@ -18,8 +18,14 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { if (data.need2fa) setNeed2fa(true); throw new Error(data.error || 'Failed'); }
-      localStorage.setItem('teamchat-user', data.username);
-      localStorage.setItem('teamchat-token', data.token);
+      localStorage.setItem('voidchat-user', data.username);
+      // Web: session lives in an HttpOnly cookie, never localStorage.
+      // Capacitor native shell cannot use cross-origin cookies, so it
+      // keeps the Bearer token.
+      const native = Boolean((window as unknown as { Capacitor?: unknown }).Capacitor) ||
+        window.location.protocol === 'capacitor:' || window.location.protocol === 'file:';
+      if (native) localStorage.setItem('voidchat-token', data.token);
+      else localStorage.removeItem('voidchat-token');
       onAuth(data.username, data.token);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed');
@@ -36,12 +42,12 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
         </div>
         <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username" aria-label="Username" autoComplete="username" required
           className="w-full bg-[#242F3D] rounded-xl px-4 py-3.5 outline-none ring-1 ring-transparent focus:ring-[#3390EC] transition-shadow placeholder:text-[#8B9BAB]" />
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" aria-label="Password" autoComplete="current-password" required
+        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={mode === 'signup' ? 'Password (min 10 characters)' : 'Password'} aria-label="Password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required
           className="w-full bg-[#242F3D] rounded-xl px-4 py-3.5 outline-none ring-1 ring-transparent focus:ring-[#3390EC] transition-shadow placeholder:text-[#8B9BAB]" />
-        {need2fa && <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="2FA code (6 digits)" inputMode="numeric"
+        {need2fa && <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="2FA code (6 digits)" inputMode="numeric" autoComplete="one-time-code" aria-label="Two-factor code"
           className="w-full bg-[#242F3D] rounded-xl px-4 py-3 outline-none placeholder:text-[#8B9BAB]" />}
         {error && <p role="alert" className="rounded-xl bg-rose-950/50 border border-rose-800/60 px-4 py-2.5 text-sm text-rose-200">{error}</p>}
-        <button disabled={busy} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] active:scale-[0.99] font-medium rounded-xl py-3.5 cursor-pointer disabled:opacity-60 transition">
+        <button type="submit" disabled={busy} aria-busy={busy} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] active:scale-[0.99] font-medium rounded-xl py-3.5 cursor-pointer disabled:opacity-60 transition">
           {busy ? 'Please wait…' : mode === 'login' ? 'Log In' : 'Sign Up'}
         </button>
         <button type="button" onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}
