@@ -30,6 +30,15 @@ async function hashPassword(password: string, saltB64: string, iterations = PBKD
   return b64(new Uint8Array(bits));
 }
 
+/** Session storage key: sha256(token), never the bearer token itself.
+ *  A storage dump/list leak must not hand out live session tokens.
+ *  Legacy plaintext keys (`session:<token>`) are migrated on first use. */
+export async function sessionStorageKey(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(token));
+  const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `session:${hex}`;
+}
+
 /** Constant-time string comparison (no early exit on mismatch). */
 export function timingSafeEqual(a: string, b: string): boolean {
   const len = Math.max(a.length, b.length);
@@ -119,17 +128,29 @@ export class AuthDurableObject {
       const cookie = /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '';
       const token = bearer || safeDecode(cookie);
       if (!token) return null;
-      const sess = await this.state.storage.get<{ username: string; createdAt?: number; expiresAt?: number }>(`session:${token}`);
-      if (!sess) return null;
+      const hashedKey = await sessionStorageKey(token);
+      let sess = await this.state.storage.get<{ username: string; createdAt?: number; expiresAt?: number }>(hashedKey);
+      if (!sess) {
+        // Legacy plaintext key: migrate on hit so old sessions survive
+        // the upgrade but the bearer token stops living in storage.
+        const legacy = await this.state.storage.get<{ username: string; createdAt?: number; expiresAt?: number }>(`session:${token}`);
+        if (!legacy) return null;
+        sess = legacy;
+        await this.state.storage.put(hashedKey, legacy);
+        await this.state.storage.delete(`session:${token}`);
+      }
       const expiresAt = sess.expiresAt ?? ((sess.createdAt || 0) + SESSION_TTL_MS);
-      if (Date.now() > expiresAt) { await this.state.storage.delete(`session:${token}`); return null; }
+      if (Date.now() > expiresAt) { await this.state.storage.delete(hashedKey); return null; }
       return (await this.state.storage.get<Account>(`user:${sess.username.toLowerCase()}`)) || null;
     };
     if (url.pathname === '/logout' && request.method === 'POST') {
       const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
       const cookie = /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '';
       const token = bearer || safeDecode(cookie);
-      if (token) await this.state.storage.delete(`session:${token}`);
+      if (token) {
+        await this.state.storage.delete(await sessionStorageKey(token));
+        await this.state.storage.delete(`session:${token}`); // legacy key
+      }
       return new Response(JSON.stringify({ ok: true }), { headers: {
         'Content-Type': 'application/json',
         'Set-Cookie': 'voidchat_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0',
@@ -498,7 +519,7 @@ export class AuthDurableObject {
   private async makeToken(username: string): Promise<string> {
     const token = b64(crypto.getRandomValues(new Uint8Array(24)));
     const now = Date.now();
-    await this.state.storage.put(`session:${token}`, { username, createdAt: now, expiresAt: now + SESSION_TTL_MS });
+    await this.state.storage.put(await sessionStorageKey(token), { username, createdAt: now, expiresAt: now + SESSION_TTL_MS });
     return token;
   }
 

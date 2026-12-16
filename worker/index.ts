@@ -117,7 +117,7 @@ export default {
     try {
       return await handleFetch(request, env);
     } catch (err) {
-      console.error('worker fetch failed', err);
+      console.error(JSON.stringify({ level: 'error', event: 'worker_fetch_failed', error: String(err) }));
       const headers = new Headers({ 'Content-Type': 'application/json' });
       applySecurityHeaders(headers);
       return new Response(JSON.stringify({ error: 'Internal server error' }), { status: 500, headers });
@@ -155,6 +155,13 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         JSON.stringify({ error: 'Origin not allowed by CORS policy' }),
         { status: 403, headers: { 'Content-Type': 'application/json' } }
       );
+    }
+
+    // Liveness probe: no auth, no DO wake-up, nothing sensitive.
+    if (url.pathname === '/api/health' && request.method === 'GET') {
+      const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      applySecurityHeaders(headers, effectiveCorsOrigin);
+      return new Response(JSON.stringify({ ok: true, service: 'voidchat', ts: Date.now() }), { headers });
     }
 
     // Auth: POST /api/auth/signup | /api/auth/login

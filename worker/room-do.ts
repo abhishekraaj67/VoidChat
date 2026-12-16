@@ -309,7 +309,7 @@ export class RoomDurableObject {
           voiceDurationSec: typeof b.voiceDurationSec === 'number' ? b.voiceDurationSec : undefined,
         });
       } catch (err) {
-        console.error('chatlog store failed', err);
+        console.error(JSON.stringify({ level: 'error', event: 'chatlog_store_failed', error: String(err) }));
         return new Response(JSON.stringify({ error: 'Could not store message. Retry.' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
       }
       this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' ? b.voiceDurationSec : undefined, expiresAt: this.expiresAt() });
@@ -368,7 +368,7 @@ export class RoomDurableObject {
       const text = `[[POLL:${pollId}]] ${question}`;
       try {
         await this.appendChatlog({ messageId, senderId: senderName, senderName, recipientId: null, iv: null, ciphertext: null, plainText: text, timestamp: Date.now(), storedAt: Date.now() });
-      } catch (err) { console.error('poll chatlog store failed', err); }
+      } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'poll_chatlog_store_failed', error: String(err) })); }
       this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp: Date.now(), expiresAt: this.expiresAt() });
       return new Response(JSON.stringify({ poll }), { status: 201, headers: { 'Content-Type': 'application/json' } });
     }
@@ -704,7 +704,7 @@ export class RoomDurableObject {
               const stub = accounts.get(accounts.idFromName('accounts'));
               const res = await stub.fetch(new Request('https://do/verify', { headers: { Authorization: `Bearer ${presentedToken}` } }));
               if (res.ok) verifiedUsername = ((await res.json()) as { username?: string }).username || '';
-            } catch (err) { console.error('token verify failed', err); }
+            } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'token_verify_failed', error: String(err) })); }
           }
           if (this.allowedUsers && !this.userAllowed(verifiedUsername)) {
             this.sendTo(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'This is a private chat. Login with the right account to join.' });
@@ -725,7 +725,7 @@ export class RoomDurableObject {
                 }
                 if (access.known) canPost = Boolean(access.canPost);
               }
-            } catch (err) { console.error('room-access check failed', err); }
+            } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'room_access_check_failed', error: String(err) })); }
           }
         }
 
@@ -948,7 +948,7 @@ export class RoomDurableObject {
             timestamp: msg.timestamp,
             storedAt: Date.now(),
           });
-        } catch (err) { console.error('chatlog store failed', err); }
+        } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'chatlog_store_failed', error: String(err) })); }
         return true;
       }
 
