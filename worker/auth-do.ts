@@ -66,7 +66,7 @@ export function randomCode(prefix: string, length: number): string {
   }
   return out;
 }
-interface GroupRecord { id: string; name: string; createdBy: string; members: string[]; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string; roomCode: string; createdAt?: number; memberCount?: number }
+interface GroupRecord { id: string; name: string; createdBy: string; members: string[]; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string; roomCode: string; createdAt?: number; memberCount?: number; visibility?: 'public' | 'private' }
 interface ChannelRecord { id: string; name: string; owner: string; subscribers: string[]; roomCode: string; createdAt?: number; subscriberCount?: number }
 function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...extraHeaders } });
@@ -367,10 +367,27 @@ export class AuthDurableObject {
     if (url.pathname === '/groups' && request.method === 'POST') {
       const creator = await authUser();
       if (!creator) return json({ error: 'Login required' }, 401);
-      const b = (await request.json().catch(() => ({}))) as { name?: unknown };
+      const b = (await request.json().catch(() => ({}))) as { name?: unknown; visibility?: unknown; requestId?: unknown };
       const name = typeof b.name === 'string' ? b.name.trim().slice(0, 60) : '';
       const createdBy = creator.username; // identity from token, never body
       if (!name) return json({ error: 'Group name required' }, 400);
+      // Default stays public (owner decision pending); only an exact
+      // 'private' opt-in makes an invite-only group.
+      const visibility = b.visibility === 'private' ? 'private' as const : 'public' as const;
+      const requestId = typeof b.requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(b.requestId) ? b.requestId : '';
+      if (requestId) {
+        const prior = await this.state.storage.get<{ kind: string; id: string }>(`idem:${createdBy.toLowerCase()}:${requestId}`);
+        if (prior) {
+          if (prior.kind !== 'group') return json({ error: 'Request id already used' }, 409);
+          const existing = await this.state.storage.get<GroupRecord>(`group:${prior.id}`);
+          if (existing) {
+            // Repair any index a crash mid-create left missing.
+            await this.state.storage.put(`roomidx:${existing.roomCode}`, { kind: 'group', id: existing.id });
+            if (existing.inviteCode) await this.state.storage.put(`invite:${existing.inviteCode}`, existing.id);
+            return json({ group: existing, duplicate: true }, 200);
+          }
+        }
+      }
       if (!this.creationLimiter.check(`create:${createdBy.toLowerCase()}`).allowed) {
         return json({ error: 'Too many groups/channels created. Try later.' }, 429);
       }
@@ -378,30 +395,39 @@ export class AuthDurableObject {
       // the (discoverable) id reveals neither the room nor the invite.
       let group: GroupRecord | null = null;
       for (let attempt = 0; attempt < 5 && !group; attempt++) {
-        const candidate: GroupRecord = { id: randomCode('G', 10), name, createdBy, members: [createdBy], admins: [createdBy], onlyAdminsPost: false, topics: [], inviteCode: randomCode('', 10), roomCode: randomCode('G', 11), createdAt: Date.now() };
+        const candidate: GroupRecord = { id: randomCode('G', 10), name, createdBy, members: [createdBy], admins: [createdBy], onlyAdminsPost: false, topics: [], inviteCode: randomCode('', 10), roomCode: randomCode('G', 11), createdAt: Date.now(), visibility };
         if (!(await this.state.storage.get(`group:${candidate.id}`)) &&
-            !(await this.state.storage.get(`roomidx:${candidate.roomCode}`))) group = candidate;
+            !(await this.state.storage.get(`roomidx:${candidate.roomCode}`)) &&
+            !(await this.state.storage.get(`invite:${candidate.inviteCode}`))) group = candidate;
       }
       if (!group) return json({ error: 'Could not allocate group. Retry.' }, 503);
       await this.state.storage.put(`group:${group.id}`, group);
       await this.state.storage.put(`roomidx:${group.roomCode}`, { kind: 'group', id: group.id });
       await this.state.storage.put(`invite:${group.inviteCode}`, group.id);
+      if (requestId) await this.state.storage.put(`idem:${createdBy.toLowerCase()}:${requestId}`, { kind: 'group', id: group.id });
       return json({ group }, 201);
     }
-    // Product model decision: groups are discoverable and joinable by id
-    // (client joins from the discovery list). The security gate is not
-    // joining — it is history/post/poll/WS access, which requires
-    // membership via /room-access, so a non-member who merely knows an id
-    // or roomCode reads nothing. Invite codes remain for direct invites.
+    // Product model: public groups are discoverable and joinable by id
+    // (client joins from the discovery list); the history/post/poll/WS
+    // gate is membership via /room-access. Private groups (opt-in at
+    // create, or admin toggle) are invite-only: not listed to
+    // non-members, and joining needs the invite code.
     if (url.pathname === '/groups/join' && request.method === 'POST') {
       const me = await authUser();
       if (!me) return json({ error: 'Login required' }, 401);
-      const b = (await request.json().catch(() => ({}))) as { id?: unknown };
+      const b = (await request.json().catch(() => ({}))) as { id?: unknown; inviteCode?: unknown };
       const id = typeof b.id === 'string' ? b.id : '';
       const username = me.username;
       if (id === 'TEAM12') return json({ group: { id: 'TEAM12', name: 'TEAM12', createdBy: 'Manager 12', members: username ? [username] : [], roomCode: 'TEAM12' } });
-      const group = await this.state.storage.get<{ id: string; name: string; createdBy: string; members: string[]; roomCode: string }>(`group:${id}`);
+      const group = await this.state.storage.get<GroupRecord>(`group:${id}`);
       if (!group) return json({ error: 'Group not found' }, 404);
+      const alreadyMember = group.members.includes(username) || group.createdBy === username;
+      if (group.visibility === 'private' && !alreadyMember) {
+        const supplied = typeof b.inviteCode === 'string' ? b.inviteCode.toUpperCase() : '';
+        if (!group.inviteCode || !timingSafeEqual(supplied, group.inviteCode)) {
+          return json({ error: 'This group is private — an invite link is required' }, 403);
+        }
+      }
       if (username && !group.members.includes(username)) {
         group.members.push(username);
         await this.state.storage.put(`group:${id}`, group);
@@ -435,6 +461,7 @@ export class AuthDurableObject {
         else if (action === 'demote' && target) group.admins = group.admins.filter((a) => a !== target);
         else if (action === 'remove' && target) { group.members = group.members.filter((m) => m !== target); group.admins = group.admins.filter((a) => a !== target); }
         else if (action === 'permission') group.onlyAdminsPost = Boolean(b.value);
+        else if (action === 'visibility') (group as unknown as GroupRecord).visibility = b.value ? 'private' : 'public';
         else return json({ error: 'Unknown action' }, 400);
       }
       await this.state.storage.put(`group:${id}`, group);
@@ -508,10 +535,22 @@ export class AuthDurableObject {
     if (url.pathname === '/channels' && request.method === 'POST') {
       const creator = await authUser();
       if (!creator) return json({ error: 'Login required' }, 401);
-      const b = (await request.json().catch(() => ({}))) as { name?: unknown };
+      const b = (await request.json().catch(() => ({}))) as { name?: unknown; requestId?: unknown };
       const name = typeof b.name === 'string' ? b.name.trim().slice(0, 60) : '';
       const owner = creator.username; // identity from token, never body
       if (!name) return json({ error: 'Channel name required' }, 400);
+      const requestId = typeof b.requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(b.requestId) ? b.requestId : '';
+      if (requestId) {
+        const prior = await this.state.storage.get<{ kind: string; id: string }>(`idem:${owner.toLowerCase()}:${requestId}`);
+        if (prior) {
+          if (prior.kind !== 'channel') return json({ error: 'Request id already used' }, 409);
+          const existing = await this.state.storage.get<ChannelRecord>(`channel:${prior.id}`);
+          if (existing) {
+            await this.state.storage.put(`roomidx:${existing.roomCode}`, { kind: 'channel', id: existing.id });
+            return json({ channel: existing, duplicate: true }, 200);
+          }
+        }
+      }
       if (!this.creationLimiter.check(`create:${owner.toLowerCase()}`).allowed) {
         return json({ error: 'Too many groups/channels created. Try later.' }, 429);
       }
@@ -524,6 +563,7 @@ export class AuthDurableObject {
       if (!channel) return json({ error: 'Could not allocate channel. Retry.' }, 503);
       await this.state.storage.put(`channel:${channel.id}`, channel);
       await this.state.storage.put(`roomidx:${channel.roomCode}`, { kind: 'channel', id: channel.id });
+      if (requestId) await this.state.storage.put(`idem:${owner.toLowerCase()}:${requestId}`, { kind: 'channel', id: channel.id });
       return json({ channel }, 201);
     }
     if (url.pathname === '/channels/subscribe' && request.method === 'POST') {
@@ -618,8 +658,10 @@ export class AuthDurableObject {
   }
 
   private async listGroups(username: string) {
-    const all = await this.state.storage.list<{ id: string; name: string; createdBy: string; members: string[]; roomCode: string; inviteCode?: string; createdAt?: number }>({ prefix: 'group:' });
+    const all = await this.state.storage.list<GroupRecord>({ prefix: 'group:' });
     const groups = [...all.values()]
+      // Private groups are invisible to non-members (not even the name).
+      .filter((g) => g.visibility !== 'private' || (g.members || []).includes(username) || g.createdBy === username)
       .map((g) => (g.members || []).includes(username)
         ? { ...g, memberCount: (g.members || []).length }
         : { ...g, members: [], admins: [], topics: [], roomCode: '', inviteCode: undefined, memberCount: (g.members || []).length })

@@ -26,6 +26,11 @@ import { DurableObjectState } from './types.ts';
 
 function safeDecode(v: string): string { try { return decodeURIComponent(v); } catch { return v; } }
 
+/** Opaque history cursor for one stored entry (sender+message identity). */
+function historyCursor(e: Record<string, unknown>): string {
+  return `${String(e.senderId)}:${String(e.recipientId ?? '')}:${String(e.messageId)}`;
+}
+
 // Cloudflare Workers WebSocket extensions
 interface CFWebSocket extends WebSocket {
   accept(): void;
@@ -281,7 +286,33 @@ export class RoomDurableObject {
         return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
       }
       const log = await this.readChatlog();
-      return new Response(JSON.stringify({ roomCode: this.roomCode, count: log.length, messages: log }), {
+      // Never ship iv/ciphertext: the client renders plainText only, and
+      // ciphertext entries could add megabytes to every room open.
+      const stripped = log.map((e) => {
+        const { iv: _iv, ciphertext: _ct, ...rest } = e;
+        return rest;
+      });
+      // Optional cursor pagination: ?limit=50&before=<cursor>. Without
+      // params the full (<=1000) history is returned, as before.
+      const limitRaw = Number(url.searchParams.get('limit'));
+      if (Number.isInteger(limitRaw) && limitRaw > 0) {
+        const limit = Math.min(limitRaw, 500);
+        const before = url.searchParams.get('before') || '';
+        let end = stripped.length;
+        if (before) {
+          const idx = stripped.findIndex((e) => historyCursor(e) === before);
+          // Unknown cursor (pruned): return the newest page rather than
+          // an empty one, so the client never loses the thread.
+          if (idx >= 0) end = idx;
+        }
+        const page = stripped.slice(Math.max(0, end - limit), end);
+        const hasMore = end - page.length > 0;
+        return new Response(JSON.stringify({
+          roomCode: this.roomCode, count: page.length, messages: page,
+          hasMore, nextCursor: hasMore && page.length ? historyCursor(page[0]) : null,
+        }), { headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ roomCode: this.roomCode, count: stripped.length, messages: stripped }), {
         headers: { 'Content-Type': 'application/json' },
       });
     }
@@ -391,30 +422,47 @@ export class RoomDurableObject {
       const senderName = (request.headers.get('X-Username') || '').slice(0, 60);
       if (!senderName) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
       if (!this.userAllowed(senderName)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
-      const b = (await request.json().catch(() => ({}))) as { question?: unknown; options?: unknown };
+      const b = (await request.json().catch(() => ({}))) as { question?: unknown; options?: unknown; requestId?: unknown };
+      const requestId = typeof b.requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(b.requestId) ? b.requestId : '';
       const question = typeof b.question === 'string' ? b.question.trim().slice(0, 200) : '';
       const options = Array.isArray(b.options) ? b.options.filter((o): o is string => typeof o === 'string' && !!o.trim()).map((o) => o.trim().slice(0, 80)).slice(0, 10) : [];
       if (!question || options.length < 2) return new Response(JSON.stringify({ error: 'Poll needs question + 2 options' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       if (!this.isInitialized() || this.isExpired()) {
         return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
       }
-      const pollId = `poll-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const poll = { id: pollId, question, options, votes: options.map(() => 0), voters: {} as Record<string, number>, createdBy: senderName, createdAt: Date.now() };
-      await this.enqueueWrite(async () => {
-        const polls = (await this.state.storage.get<Record<string, typeof poll>>('polls')) || {};
+      type PollRecord = { id: string; question: string; options: string[]; votes: number[]; voters: Record<string, number>; createdBy: string; createdAt: number; clientRequestId?: string };
+      // Idempotent create: a retry with the same client requestId (same
+      // creator) returns the existing poll instead of a duplicate poll +
+      // duplicate chatlog message. Dedupe window = retained polls (100).
+      const outcome = await this.enqueueWrite(async (): Promise<{ poll: PollRecord; duplicate: boolean }> => {
+        const polls = (await this.state.storage.get<Record<string, PollRecord>>('polls')) || {};
+        if (requestId) {
+          const existing = Object.values(polls).find((x) => x.clientRequestId === requestId && x.createdBy === senderName);
+          if (existing) return { poll: existing, duplicate: true };
+        }
+        const pollId = `poll-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const poll: PollRecord = { id: pollId, question, options, votes: options.map(() => 0), voters: {}, createdBy: senderName, createdAt: Date.now(), ...(requestId ? { clientRequestId: requestId } : {}) };
         polls[pollId] = poll;
         const ids = Object.keys(polls);
         if (ids.length > 100) for (const id of ids.slice(0, ids.length - 100)) delete polls[id];
         await this.state.storage.put('polls', polls);
+        return { poll, duplicate: false };
       });
+      const poll = outcome.poll;
+      const pollId = poll.id;
       await this.touchActivity();
       const messageId = `msg-${pollId}`;
-      const text = `[[POLL:${pollId}]] ${question}`;
+      const text = `[[POLL:${pollId}]] ${poll.question}`;
       try {
         await this.appendChatlog({ messageId, senderId: senderName, senderName, recipientId: null, iv: null, ciphertext: null, plainText: text, timestamp: Date.now(), storedAt: Date.now() });
       } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'poll_chatlog_store_failed', error: String(err) })); }
-      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp: Date.now(), expiresAt: this.expiresAt() });
-      return new Response(JSON.stringify({ poll }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+      // Duplicate retry: chatlog append above already dedupes (repairs a
+      // first attempt that stored the poll but failed the chatlog), and
+      // no second broadcast goes out.
+      if (!outcome.duplicate) {
+        this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp: Date.now(), expiresAt: this.expiresAt() });
+      }
+      return new Response(JSON.stringify({ poll, ...(outcome.duplicate ? { duplicate: true } : {}) }), { status: outcome.duplicate ? 200 : 201, headers: { 'Content-Type': 'application/json' } });
     }
     if (url.pathname === '/poll-vote' && request.method === 'POST') {
       const username = (request.headers.get('X-Username') || '').slice(0, 60);

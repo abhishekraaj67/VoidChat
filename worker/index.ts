@@ -518,7 +518,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         }
         const roomBody = request.method === 'POST' ? await readBodyCapped(request, action === 'post' ? 6 * 1024 * 1024 : 64 * 1024) : undefined;
         if (roomBody === null) return tooLarge(gateHeaders);
-        const doResponse = await roomStub.fetch(new Request(`https://do/${action}${action === 'attachment' ? url.search : ''}`, {
+        const doResponse = await roomStub.fetch(new Request(`https://do/${action}${action === 'attachment' || action === 'history' ? url.search : ''}`, {
           method: request.method,
           headers: { 'Content-Type': 'application/json', 'X-Username': auth.username },
           body: roomBody,
