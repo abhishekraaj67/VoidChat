@@ -20,3 +20,19 @@ describe('UI/UX polish design system', () => {
     for (const t of ['voidchat-draft:', 'rounded-[26px]', 'bg-[#3390EC]', 'Send message', "placeholder"]) expect(f).toContain(t);
   });
 });
+
+describe('Safety number verification UI wiring', () => {
+  it('info panel shows fingerprints and can mark verified; banner links to it', async () => {
+    const fs = await import('node:fs');
+    const panel = fs.readFileSync('src/client/components/GroupInfoPanel.tsx', 'utf8');
+    const page = fs.readFileSync('src/client/pages/ChatRoomPage.tsx', 'utf8');
+    expect(panel).toContain('safety numbers');
+    expect(panel).toContain('Mark verified');
+    expect(panel).toContain('sirf is session ke liye');
+    expect(page).toContain('crypto.setPeerVerified');
+    expect(page).toContain('crypto.peerFingerprints');
+    expect(page).toContain('unverifiedPeerIds.length > 0');
+    // Ephemeral keys: verified state must never persist to storage.
+    expect(panel).not.toContain('localStorage');
+  });
+});
