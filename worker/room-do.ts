@@ -270,28 +270,69 @@ export class RoomDurableObject {
       const senderName = (request.headers.get('X-Username') || '').slice(0, 60);
       if (!senderName) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
       if (!this.userAllowed(senderName)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
-      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown };
+      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown; attachment?: unknown; isVoiceNote?: unknown; voiceDurationSec?: unknown };
       const text = typeof b.text === 'string' ? b.text.trim().slice(0, 2000) : '';
-      if (!text) {
-        return new Response(JSON.stringify({ error: 'Text required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      // Cloud storage: file/voice/photo stored server-side in chunks so it
+      // delivers with nobody online (Telegram cloud model).
+      const att = (b.attachment && typeof b.attachment === 'object') ? b.attachment as Record<string, unknown> : null;
+      const attData = att && typeof att.dataUrl === 'string' && att.dataUrl.startsWith('data:') && att.dataUrl.length <= 5_500_000 ? att.dataUrl : null;
+      if (!text && !attData) {
+        return new Response(JSON.stringify({ error: 'Text or file required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
       // Server-issued id + timestamp: client values are not trusted for
       // ordering or identity (clientMessageId kept only for correlation).
       const messageId = `post-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       const timestamp = Date.now();
       await this.touchActivity();
+      let attachmentMeta: { name: string; size: number; type: string; ref: string; chunks: number } | null = null;
+      if (attData && att) {
+        const ref = `att-${timestamp}-${Math.random().toString(36).slice(2, 10)}`;
+        const CHUNK = 400_000;
+        const chunks = Math.ceil(attData.length / CHUNK);
+        for (let i = 0; i < chunks; i += 1) {
+          await this.state.storage.put(`att:${ref}:${i}`, attData.slice(i * CHUNK, (i + 1) * CHUNK));
+        }
+        attachmentMeta = {
+          name: typeof att.name === 'string' ? att.name.slice(0, 200) : 'file',
+          size: typeof att.size === 'number' ? att.size : 0,
+          type: typeof att.type === 'string' ? att.type.slice(0, 100) : 'application/octet-stream',
+          ref, chunks,
+        };
+      }
       try {
         await this.appendChatlog({
           messageId, clientMessageId: typeof b.messageId === 'string' ? b.messageId.slice(0, 80) : null,
           senderId: senderName, senderName, recipientId: null, iv: null, ciphertext: null,
           plainText: text, timestamp, storedAt: timestamp,
+          attachment: attachmentMeta,
+          isVoiceNote: b.isVoiceNote === true,
+          voiceDurationSec: typeof b.voiceDurationSec === 'number' ? b.voiceDurationSec : undefined,
         });
       } catch (err) {
         console.error('chatlog store failed', err);
         return new Response(JSON.stringify({ error: 'Could not store message. Retry.' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
       }
-      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, expiresAt: this.expiresAt() });
-      return new Response(JSON.stringify({ ok: true, messageId, timestamp }), { headers: { 'Content-Type': 'application/json' } });
+      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' ? b.voiceDurationSec : undefined, expiresAt: this.expiresAt() });
+      return new Response(JSON.stringify({ ok: true, messageId, timestamp, attachment: attachmentMeta }), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if (url.pathname === '/attachment') {
+      if (!this.isInitialized() || this.isExpired()) {
+        return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (!this.userAllowed(request.headers.get('X-Username'))) {
+        return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      }
+      const ref = (url.searchParams.get('ref') || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 60);
+      const chunks = Math.min(20, Math.max(0, Number(url.searchParams.get('chunks')) || 0));
+      if (!ref || !chunks) return new Response(JSON.stringify({ error: 'Bad attachment ref' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      let dataUrl = '';
+      for (let i = 0; i < chunks; i += 1) {
+        const part = await this.state.storage.get<string>(`att:${ref}:${i}`);
+        if (typeof part !== 'string') return new Response(JSON.stringify({ error: 'Attachment not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+        dataUrl += part;
+      }
+      return new Response(JSON.stringify({ dataUrl }), { headers: { 'Content-Type': 'application/json' } });
     }
 
     // Phase 3 polls: create / vote / list. Stored in DO, results live.
