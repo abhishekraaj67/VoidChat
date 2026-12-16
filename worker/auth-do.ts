@@ -9,7 +9,8 @@ interface Account { username: string; salt: string; hash: string; createdAt: num
   displayName?: string; bio?: string; photo?: string;
   privacy?: { lastSeen: string; photo: string }; blocked?: string[];
   totpSecret?: string; totpEnabled?: boolean;
-  pendingTotpSecret?: string; pendingTotpExpiresAt?: number }
+  pendingTotpSecret?: string; pendingTotpExpiresAt?: number;
+  recoveryCodeHashes?: string[]; recoveryCodesCreatedAt?: number }
 
 // Cloudflare Workers hard-caps PBKDF2 at 100,000 iterations:
 // deriveBits throws NotSupportedError above that (local workerd does
@@ -113,6 +114,53 @@ async function totpValid(secret: string, code: string): Promise<number | null> {
     if (timingSafeEqual(await totpCode(secret, at), code)) return Math.floor(at / 30000);
   }
   return null;
+}
+
+// 2FA recovery codes: substitute for TOTP only, password still required
+// first (not password recovery). 10 codes x 12 chars from the
+// unambiguous charset (~59 bits each), shown once as XXXX-XXXX-XXXX,
+// stored only as SHA-256 hashes. Fast hash is safe at this entropy;
+// PBKDF2 x10 inside the serialized login queue would be a DoS lever.
+export function normalizeRecoveryCode(code: string): string {
+  return code.toUpperCase().replace(/[-\s]/g, '');
+}
+async function recoveryHash(normalized: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(`voidchat-recovery:${normalized}`));
+  return [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+async function makeRecoveryCodes(): Promise<{ plain: string[]; hashes: string[] }> {
+  const plain: string[] = []; const hashes: string[] = [];
+  while (plain.length < 10) {
+    const raw = randomCode('', 12);
+    const shown = `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8)}`;
+    if (plain.includes(shown)) continue;
+    plain.push(shown); hashes.push(await recoveryHash(raw));
+  }
+  return { plain, hashes };
+}
+/** Single-use: splices the match out of the account (caller persists).
+ *  Compares against every stored hash, no early exit. */
+async function consumeRecoveryCode(me: Account, code: string): Promise<boolean> {
+  const normalized = normalizeRecoveryCode(code);
+  if (!/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{12}$/.test(normalized)) return false;
+  const candidate = await recoveryHash(normalized);
+  let match = -1;
+  (me.recoveryCodeHashes || []).forEach((h, i) => { if (timingSafeEqual(h, candidate)) match = i; });
+  if (match < 0) return false;
+  me.recoveryCodeHashes = (me.recoveryCodeHashes || []).filter((_, i) => i !== match);
+  return true;
+}
+/** Fresh TOTP counter OR a recovery code, for re-setup/disable/
+ *  regenerate: without this, losing the authenticator means burning
+ *  one code per login and never being able to turn 2FA off. */
+async function secondFactorOk(me: Account, code: unknown): Promise<boolean> {
+  if (typeof code !== 'string' || !code.trim()) return false;
+  if (/^\d{6}$/.test(code.trim()) && me.totpSecret) {
+    const counter = await totpValid(me.totpSecret, code.trim());
+    if (counter !== null && counter > (me.lastTotpCounter ?? -1)) { me.lastTotpCounter = counter; return true; }
+    return false;
+  }
+  return consumeRecoveryCode(me, code);
 }
 
 
@@ -282,7 +330,7 @@ export class AuthDurableObject {
       const me = sessInfo.me;
       const key = `user:${me.username.toLowerCase()}`;
       if (url.pathname === '/profile' && request.method === 'GET') {
-        return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', privacy: me.privacy || { lastSeen: 'everyone', photo: 'everyone' }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled) } });
+        return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', privacy: me.privacy || { lastSeen: 'everyone', photo: 'everyone' }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled), recoveryCodesRemaining: me.recoveryCodeHashes?.length ?? 0 } });
       }
       if (url.pathname === '/profile' && request.method === 'POST') {
         const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
@@ -345,9 +393,7 @@ export class AuthDurableObject {
         const b = (await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
         if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to set up 2FA' }, 401);
         if (me.totpEnabled) {
-          const counter = me.totpSecret && typeof b.code === 'string' ? await totpValid(me.totpSecret, b.code.trim()) : null;
-          if (counter === null || counter <= (me.lastTotpCounter ?? -1)) return json({ error: 'Enter current 2FA code to re-setup' }, 400);
-          me.lastTotpCounter = counter;
+          if (!(await secondFactorOk(me, b.code))) return json({ error: 'Enter current 2FA or recovery code to re-setup' }, 400);
         }
         // Pending secret only: the active secret keeps working for login
         // until enable promotes the pending one (abandoned re-setup must
@@ -372,21 +418,36 @@ export class AuthDurableObject {
         me.totpSecret = pending;
         me.pendingTotpSecret = undefined; me.pendingTotpExpiresAt = undefined;
         me.totpEnabled = true;
+        // Fresh set on every enable: old codes must not bypass a new
+        // secret. Plaintext returned exactly once, never stored.
+        const recovery = await makeRecoveryCodes();
+        me.recoveryCodeHashes = recovery.hashes;
+        me.recoveryCodesCreatedAt = Date.now();
         await this.state.storage.put(key, me);
-        return json({ ok: true, totpEnabled: true });
+        return json({ ok: true, totpEnabled: true, recoveryCodes: recovery.plain }, 200, { 'Cache-Control': 'no-store' });
       }
       if (url.pathname === '/2fa/disable' && request.method === 'POST') {
         const b = (await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
         if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to disable 2FA' }, 401);
         if (me.totpEnabled && me.totpSecret) {
-          const counter = typeof b.code === 'string' ? await totpValid(me.totpSecret, b.code.trim()) : null;
-          if (counter === null || counter <= (me.lastTotpCounter ?? -1)) return json({ error: 'Enter 2FA code to disable' }, 400);
-          me.lastTotpCounter = counter;
+          if (!(await secondFactorOk(me, b.code))) return json({ error: 'Enter 2FA or recovery code to disable' }, 400);
         }
         me.totpEnabled = false; me.totpSecret = undefined;
+        me.recoveryCodeHashes = undefined; me.recoveryCodesCreatedAt = undefined;
         me.pendingTotpSecret = undefined; me.pendingTotpExpiresAt = undefined;
         await this.state.storage.put(key, me);
         return json({ ok: true });
+      }
+      if (url.pathname === '/2fa/recovery/regenerate' && request.method === 'POST') {
+        const b = (await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
+        if (!me.totpEnabled) return json({ error: '2FA is not enabled' }, 400);
+        if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to regenerate recovery codes' }, 401);
+        if (!(await secondFactorOk(me, b.code))) return json({ error: 'Enter 2FA or recovery code to regenerate' }, 400);
+        const recovery = await makeRecoveryCodes();
+        me.recoveryCodeHashes = recovery.hashes;
+        me.recoveryCodesCreatedAt = Date.now();
+        await this.state.storage.put(key, me);
+        return json({ ok: true, recoveryCodes: recovery.plain }, 200, { 'Cache-Control': 'no-store' });
       }
     }
     // User search/list: logged-in only, usernames only, never credentials.
@@ -698,15 +759,25 @@ export class AuthDurableObject {
       if (account.totpEnabled && account.totpSecret) {
         const code = typeof pre.code === 'string' ? pre.code.trim() : '';
         if (!code) return json({ need2fa: true, error: 'Enter 2FA code' }, 401);
-        const counter = await totpValid(account.totpSecret, code);
-        if (counter === null || counter <= (account.lastTotpCounter ?? -1)) {
+        // 6 digits = TOTP; anything else is tried as a recovery code
+        // (single-use, same guessing budget, no oracle in the error).
+        let factorOk = false;
+        if (/^\d{6}$/.test(code)) {
+          const counter = await totpValid(account.totpSecret, code);
+          if (counter !== null && counter > (account.lastTotpCounter ?? -1)) {
+            account.lastTotpCounter = counter;
+            factorOk = true;
+          }
+        } else {
+          factorOk = await consumeRecoveryCode(account, code);
+        }
+        if (!factorOk) {
           // Wrong code spends from the same guessing budget as a wrong
           // password; the no-code prompt above spends nothing.
           const lockSec = await recordFail();
           if (lockSec) return json({ need2fa: true, error: `Too many failed attempts. Try again in ${lockSec}s.` }, 429, { 'Retry-After': String(lockSec) });
-          return json({ need2fa: true, error: 'Wrong 2FA code' }, 401);
+          return json({ need2fa: true, error: 'Wrong 2FA or recovery code' }, 401);
         }
-        account.lastTotpCounter = counter;
         await this.state.storage.put(key, account);
       }
       if (pre.upgradeSalt && pre.upgradeHash && account.hash === pre.snapshotHash) {

@@ -78,6 +78,15 @@ export class RoomDurableObject {
     this.writeQueue = run.catch(() => undefined);
     return run;
   }
+  /** Serializes joins: auth awaits must not let concurrent joins both
+   *  pass capacity, duplicate a participantId, or kick a live socket
+   *  before the newcomer is verified. */
+  private joinQueue: Promise<unknown> = Promise.resolve();
+  private enqueueJoin<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.joinQueue.then(fn, fn);
+    this.joinQueue = run.catch(() => undefined);
+    return run;
+  }
   private userAllowed(username: string | null): boolean {
     if (!this.allowedUsers) return true;
     return Boolean(username) && this.allowedUsers.includes((username as string).toLowerCase());
@@ -714,6 +723,11 @@ export class RoomDurableObject {
   }
 
   private async processMessage(ws: WebSocket, msg: ClientMessage, cookieToken = ''): Promise<boolean> {
+    if (msg.type === 'join') return this.enqueueJoin(() => this.processMessageInner(ws, msg, cookieToken));
+    return this.processMessageInner(ws, msg, cookieToken);
+  }
+
+  private async processMessageInner(ws: WebSocket, msg: ClientMessage, cookieToken = ''): Promise<boolean> {
     if (!this.isInitialized() || this.isExpired()) {
       this.sendTo(ws, {
         type: 'error',
@@ -771,18 +785,6 @@ export class RoomDurableObject {
           return false;
         }
 
-        // If reconnecting before old zombie socket timed out, gracefully close & prune old socket
-        for (const [oldWs, s] of this.sessions.entries()) {
-          if (s.participant.id === msg.participantId && oldWs !== ws) {
-            try {
-              oldWs.close(1000, 'Reconnected from new socket');
-            } catch {
-              // ignore
-            }
-            this.sessions.delete(oldWs);
-          }
-        }
-
         // Identity + membership: verify the session token if presented.
         // Personal/Saved rooms (allowedUsers) and known group/channel
         // rooms require a verified member; ad-hoc typed-code rooms keep
@@ -805,21 +807,46 @@ export class RoomDurableObject {
             ws.close(4003, 'Unauthorized');
             return false;
           }
-          if (accounts && !this.allowedUsers) {
-            try {
-              const stub = accounts.get(accounts.idFromName('accounts'));
-              const res = await stub.fetch(new Request(
-                `https://do/room-access?roomCode=${encodeURIComponent(this.roomCode)}&u=${encodeURIComponent(verifiedUsername)}`));
-              if (res.ok) {
-                const access = (await res.json()) as { allowed?: boolean; canPost?: boolean; known?: boolean };
-                if (access.known && !access.allowed) {
-                  this.sendTo(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'Join this group/channel first.' });
-                  ws.close(4003, 'Unauthorized');
-                  return false;
+          if (!this.allowedUsers) {
+            // Persistent group/channel rooms fail CLOSED: no token, a
+            // bad token, a missing binding, or a failed access check
+            // must never become membership. Ad-hoc ephemeral code rooms
+            // keep the code-as-credential model. The '-' sentinel can
+            // never be a username, so `known` is still reported for
+            // anonymous joiners instead of a 401 that hid the denial.
+            const deny = () => {
+              this.sendTo(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'Join this group/channel first.' });
+              ws.close(4003, 'Unauthorized');
+              return false;
+            };
+            if (!accounts) {
+              if (this.persistent) return deny();
+            } else {
+              try {
+                const stub = accounts.get(accounts.idFromName('accounts'));
+                const res = await stub.fetch(new Request(
+                  `https://do/room-access?roomCode=${encodeURIComponent(this.roomCode)}&u=${encodeURIComponent(verifiedUsername || '-')}`));
+                if (!res.ok) {
+                  if (this.persistent) return deny();
+                } else {
+                  const access = (await res.json()) as { allowed?: boolean; canPost?: boolean; known?: boolean };
+                  if (access.known && !access.allowed) return deny();
+                  if (access.known) canPost = Boolean(access.canPost);
                 }
-                if (access.known) canPost = Boolean(access.canPost);
+              } catch (err) {
+                console.error(JSON.stringify({ level: 'error', event: 'room_access_check_failed', error: String(err) }));
+                if (this.persistent) return deny();
               }
-            } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'room_access_check_failed', error: String(err) })); }
+            }
+          }
+        }
+
+        // Verified: now a reconnect may replace its zombie socket.
+        // (Before auth this let anyone kick a victim by participantId.)
+        for (const [oldWs, s] of this.sessions.entries()) {
+          if (s.participant.id === msg.participantId && oldWs !== ws) {
+            try { oldWs.close(1000, 'Reconnected from new socket'); } catch { /* ignore */ }
+            this.sessions.delete(oldWs);
           }
         }
 
