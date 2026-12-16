@@ -3,18 +3,21 @@ import {
   ArrowLeft, UserCircle2, Lock, MessageSquare, MonitorSmartphone,
   ShieldCheck, Globe, LogOut, Camera, ChevronRight,
 } from 'lucide-react';
-import { getProfile, updateProfile, listSessions, revokeSessions, setup2fa, enable2fa, disable2fa, logout, Profile } from '../../services/api.ts';
+import { getProfile, updateProfile, listSessions, revokeSessions, setup2fa, enable2fa, disable2fa, changePassword, logout, Profile } from '../../services/api.ts';
 import { APP_VERSION } from '../../version.ts';
 
-type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa';
+type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password';
 
 /** Telegram Desktop style Settings modal with categorized sub-screens. */
 export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [section, setSection] = useState<SettingsSection>('menu');
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [sessions, setSessions] = useState<Array<{ id: string; createdAt: number }>>([]);
+  const [sessions, setSessions] = useState<Array<{ id: string; createdAt: number; current?: boolean }>>([]);
   const [secret, setSecret] = useState('');
   const [code, setCode] = useState('');
+  const [pw, setPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [newPw2, setNewPw2] = useState('');
   const [blockName, setBlockName] = useState('');
   const [note, setNote] = useState('');
   const [theme, setTheme] = useState(localStorage.getItem('voidchat-theme') || 'dark');
@@ -79,6 +82,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     chat: 'Chat Settings',
     sessions: 'Active Sessions',
     '2fa': 'Two-step verification',
+    password: 'Change password',
   };
 
   const menuRow = (icon: React.ReactNode, label: string, sub: string | undefined, onClick: () => void) => (
@@ -137,6 +141,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 {menuRow(<MessageSquare className="w-5 h-5" />, 'Chat Settings', theme === 'dark' ? 'Night' : 'Light', () => setSection('chat'))}
                 {menuRow(<MonitorSmartphone className="w-5 h-5" />, 'Active Sessions', String(sessions.length), () => setSection('sessions'))}
                 {menuRow(<ShieldCheck className="w-5 h-5" />, 'Two-step verification', profile.totpEnabled ? 'On' : 'Off', () => setSection('2fa'))}
+                {menuRow(<Lock className="w-5 h-5" />, 'Change password', undefined, () => setSection('password'))}
                 <div className="w-full flex items-center gap-3.5 px-5 py-3 text-[15px] text-white">
                   <span className="text-[#8B9BAB]"><Globe className="w-5 h-5" /></span>
                   <span className="flex-1">Language</span>
@@ -220,7 +225,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               <h3 className="text-sm font-medium">Active sessions ({sessions.length})</h3>
               {sessions.map((s) => (
                 <div key={s.id} className="p-2.5 rounded-xl bg-[#242F3D] text-xs text-[#8B9BAB]">
-                  <div className="text-white font-medium">Session {s.id}</div>
+                  <div className="text-white font-medium">Session {s.id}{s.current ? ' · this device' : ''}</div>
                   <div className="mt-0.5">{new Date(s.createdAt).toLocaleString()}</div>
                 </div>
               ))}
@@ -230,25 +235,39 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               </button>
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
             </div>
+          ) : section === 'password' ? (
+            <div className="p-5 space-y-3">
+              <p className="text-xs text-[#8B9BAB]">Changing your password signs out every other session. This device stays signed in.</p>
+              <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Current password" autoComplete="current-password" aria-label="Current password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
+              <input type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} placeholder="New password (min 10 characters)" autoComplete="new-password" aria-label="New password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
+              <input type="password" value={newPw2} onChange={(e) => setNewPw2(e.target.value)} placeholder="Repeat new password" autoComplete="new-password" aria-label="Repeat new password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
+              <button type="button" disabled={!pw || newPw.length < 10 || newPw !== newPw2} className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => changePassword(pw, newPw).then((r) => { setPw(''); setNewPw(''); setNewPw2(''); setNote(`Password changed ✓${r.revoked ? ` ${r.revoked} other session(s) signed out.` : ''}`); load(); }).catch((err) => setNote(err instanceof Error ? err.message : 'Could not change password'))}>
+                Change password
+              </button>
+              {newPw && newPw2 && newPw !== newPw2 && <p className="text-xs text-rose-400">New passwords do not match.</p>}
+              {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
+            </div>
           ) : (
             <div className="p-5 space-y-3">
               <h3 className="text-sm font-medium">Two-step verification {profile.totpEnabled ? '✓ On' : ''}</h3>
+              <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Your password (required)" autoComplete="current-password" aria-label="Your password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
               {profile.totpEnabled ? (
                 <div className="space-y-2.5">
                   <p className="text-xs text-[#8B9BAB]">Enter the current 6-digit code from your authenticator app to turn two-step verification off.</p>
                   <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" aria-label="Authenticator code"
                     className="w-full bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                  <button type="button" disabled={code.trim().length !== 6} className="w-full py-2.5 rounded-xl bg-rose-500/15 text-sm text-rose-400 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => disable2fa(code.trim()).then(() => { setCode(''); setNote('2FA disabled'); load(); }).catch(() => setNote('Wrong code'))}>Disable 2FA</button>
+                  <button type="button" disabled={code.trim().length !== 6 || !pw} className="w-full py-2.5 rounded-xl bg-rose-500/15 text-sm text-rose-400 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => disable2fa(code.trim(), pw).then(() => { setCode(''); setPw(''); setNote('2FA disabled'); load(); }).catch(() => setNote('Wrong password or code'))}>Disable 2FA</button>
                 </div>
               ) : (
                 <>
-                  {!secret && <button type="button" className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer" onClick={() => setup2fa().then((d) => setSecret(d.secret)).catch(() => setNote('Could not start 2FA setup — try again.'))}>Set up 2FA</button>}
+                  {!secret && <button type="button" disabled={!pw} className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => setup2fa(pw).then((d) => setSecret(d.secret)).catch(() => setNote('Wrong password — could not start 2FA setup.'))}>Set up 2FA</button>}
                   {secret && (
                     <div className="space-y-2.5">
                       <p className="text-xs text-[#8B9BAB] break-all">Add secret to authenticator app: <b className="text-white">{secret}</b></p>
                       <div className="flex gap-2">
                         <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" aria-label="Authenticator code" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                        <button type="button" className="bg-[#3390EC] rounded-xl px-4 text-sm cursor-pointer" onClick={() => enable2fa(code.trim()).then(() => { setSecret(''); setNote('2FA enabled ✓'); load(); }).catch(() => setNote('Wrong code'))}>Enable</button>
+                        <button type="button" className="bg-[#3390EC] rounded-xl px-4 text-sm cursor-pointer" onClick={() => enable2fa(code.trim(), pw).then(() => { setSecret(''); setCode(''); setPw(''); setNote('2FA enabled ✓'); load(); }).catch(() => setNote('Wrong password or code'))}>Enable</button>
                       </div>
                     </div>
                   )}
