@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Users, Megaphone, Bookmark, Archive, Pin, PinOff, Volume2, VolumeX,
-  Menu, ChevronDown, MessageSquare, CircleDot, User, Radio, Contact,
-  Pencil, Settings, Moon, Phone, CircleUserRound, Check, CheckCheck, X, Plus, Camera,
+  Menu, ChevronDown, MessageSquare, User, Radio, Contact,
+  Pencil, Settings, Moon, CircleUserRound, CheckCheck, X, Plus, Camera,
 } from 'lucide-react';
 import {
   listUsers, listGroups, createGroup, ChatGroup,
-  listChannels, createChannel, ChatChannel, listStories, postStory, Story, getProfile, Profile,
+  listChannels, createChannel, ChatChannel, listStories, postStory, Story, getProfile, Profile, logout,
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
 import { APP_VERSION } from '../../version.ts';
@@ -46,8 +46,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [myProfile, setMyProfile] = useState<Profile | null>(null);
-  const [night, setNight] = useState(() => (localStorage.getItem('teamchat-theme') || 'dark') === 'dark');
-  const [emojiStatus, setEmojiStatus] = useState(() => localStorage.getItem('teamchat-emoji-status') || '');
+  const [night, setNight] = useState(() => (localStorage.getItem('voidchat-theme') || 'dark') === 'dark');
+  const [emojiStatus, setEmojiStatus] = useState(() => localStorage.getItem('voidchat-emoji-status') || '');
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [selected, setSelected] = useState('');
   const [users, setUsers] = useState<string[]>([]);
@@ -64,7 +64,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const storageKey = `teamchat-list-${username.toLowerCase()}`;
+  const storageKey = `voidchat-list-${username.toLowerCase()}`;
   const [listState, setListState] = useState<ListState>(() => {
     try {
       const raw = JSON.parse(localStorage.getItem(storageKey) || '{}') as Partial<ListState>;
@@ -75,9 +75,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     setListState(next);
     try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* ignore */ }
   };
-  const toggleIn = (field: keyof ListState, key: string) => {
+  const toggleIn = (field: keyof ListState, key: string, roomCode?: string) => {
     const has = listState[field].includes(key);
     saveListState({ ...listState, [field]: has ? listState[field].filter((k) => k !== key) : [...listState[field], key] });
+    // One mute system: the roomCode key is what Header + notifications read.
+    if (field === 'muted' && roomCode) {
+      try { localStorage.setItem(`voidchat-muted-${roomCode}`, has ? '0' : '1'); } catch { /* ignore */ }
+    }
     setRowMenu(null);
   };
 
@@ -94,23 +98,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); }
-      else if (e.key === 'Escape') { setQuery(''); setRowMenu(null); setDrawerOpen(false); }
+      else if (e.key === 'Escape') { setQuery(''); setRowMenu(null); setDrawerOpen(false); setStoryView(null); setProfileOpen(false); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   useEffect(() => {
+    let alive = true;
     const t = setTimeout(() => {
-      listUsers(query.trim()).then((u) => setUsers(u.filter((x) => x.toLowerCase() !== username.toLowerCase()))).catch(() => undefined);
+      listUsers(query.trim())
+        .then((u) => { if (alive) setUsers(u.filter((x) => x.toLowerCase() !== username.toLowerCase())); })
+        .catch(() => undefined);
     }, 200);
-    return () => clearTimeout(t);
+    return () => { alive = false; clearTimeout(t); };
   }, [query, username]);
 
   const q = query.trim().toLowerCase();
   const searching = q.length > 0;
   const entries = useMemo<Entry[]>(() => {
     const all: Entry[] = [
-      { key: 'saved', kind: 'saved', name: 'Saved Messages', preview: 'cloud storage', unread: 0, open: onOpenSaved },
+      { key: 'saved', kind: 'saved', name: 'Saved Messages', preview: 'Your saved messages', unread: 0, open: onOpenSaved },
       ...channels.map((c): Entry => ({
         key: `channel:${c.id}`, kind: 'channel', name: c.name,
         preview: `${c.subscribers.length} subscribers`, roomCode: c.roomCode,
@@ -123,7 +130,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       })),
       ...users.filter((u) => !u.endsWith('_bot')).map((u): Entry => ({
         key: `personal:${u.toLowerCase()}`, kind: 'personal', name: u,
-        preview: 'last seen recently', unread: 0, open: () => onOpenPersonal(u),
+        preview: 'Tap to chat', unread: 0, open: () => onOpenPersonal(u),
       })),
     ];
     return all.filter((e) => !searching || e.name.toLowerCase().includes(q));
@@ -154,19 +161,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     } catch (err) { setError(err instanceof Error ? err.message : 'Failed'); }
   };
   const addStory = () => {
-    const text = window.prompt('Story text (24h)');
-    if (text?.trim()) postStory(text.trim()).then(() => listStories().then(setStories)).catch(() => undefined);
+    const text = window.prompt('Story text (24h, max 280 characters)');
+    const clean = text?.trim().slice(0, 280);
+    if (!clean) return;
+    postStory(clean)
+      .then(() => listStories().then(setStories))
+      .catch(() => setError('Could not post story — try again.'));
   };
   const toggleNight = () => {
     const next = !night; setNight(next);
     const theme = next ? 'dark' : 'light';
-    localStorage.setItem('teamchat-theme', theme);
+    localStorage.setItem('voidchat-theme', theme);
     document.documentElement.dataset.theme = theme;
   };
 
   const FOLDERS: Array<{ id: Folder; label: string; icon: React.ReactNode }> = [
     { id: 'all', label: 'All chats', icon: <MessageSquare className="w-6 h-6" /> },
-    { id: 'unread', label: 'Unread', icon: <CircleDot className="w-6 h-6" /> },
     { id: 'personal', label: 'Personal', icon: <User className="w-6 h-6" /> },
     { id: 'channels', label: 'Channels', icon: <Radio className="w-6 h-6" /> },
     { id: 'groups', label: 'Groups', icon: <Users className="w-6 h-6" /> },
@@ -179,7 +189,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     const isArchived = listState.archived.includes(entry.key);
     const isSel = Boolean((activeRoomCode && entry.roomCode === activeRoomCode) || selected === entry.key);
     let draft = '';
-    try { draft = entry.roomCode ? localStorage.getItem(`teamchat-draft:${entry.roomCode}`) || '' : ''; } catch { draft = ''; }
+    try { draft = entry.roomCode ? sessionStorage.getItem(`voidchat-draft:${entry.roomCode}`) || '' : ''; } catch { draft = ''; }
     return (
       <div key={entry.key} className="relative" onContextMenu={(e) => { e.preventDefault(); setRowMenu(entry.key); }} data-contextmenu="chat-row">
         <button type="button" onClick={() => { setSelected(entry.key); entry.open(); }}
@@ -215,7 +225,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button onClick={() => toggleIn('pinned', entry.key)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
               {pinned ? <PinOff className="w-4 h-4 text-[#8B9BAB]" /> : <Pin className="w-4 h-4 text-[#8B9BAB]" />} {pinned ? 'Unpin' : 'Pin'}
             </button>
-            <button onClick={() => toggleIn('muted', entry.key)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
+            <button onClick={() => toggleIn('muted', entry.key, entry.roomCode)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
               {muted ? <Volume2 className="w-4 h-4 text-[#8B9BAB]" /> : <VolumeX className="w-4 h-4 text-[#8B9BAB]" />} {muted ? 'Unmute' : 'Mute'}
             </button>
             <button onClick={() => toggleIn('archived', entry.key)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
@@ -257,7 +267,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         })}
         <button type="button" onClick={() => setSettingsOpen(true)}
           className="flex flex-col items-center gap-1 py-2.5 text-[#8B9BAB] hover:text-white hover:bg-[#17212B]/60 cursor-pointer">
-          <Pencil className="w-6 h-6" /><span className="text-[11px] leading-3">Edit</span>
+          <Settings className="w-6 h-6" /><span className="text-[11px] leading-3">Settings</span>
         </button>
       </nav>
 
@@ -349,15 +359,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button type="button" onClick={() => setCreating(null)} className="text-[#8B9BAB] text-sm px-2 cursor-pointer">Cancel</button>
           </form>
         )}
-        <div className="hidden">
-          <button id="landing-create-group-btn" onClick={() => setCreating('group')}>New group</button>
-          <button id="landing-create-channel-btn" onClick={() => setCreating('channel')}>New channel</button>
-        </div>
       </aside>
 
       {/* Hamburger drawer */}
       {drawerOpen && (
-        <div className="fixed inset-0 z-50 flex" role="dialog" aria-label="Menu">
+        <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Menu">
           <div className="w-[290px] max-w-[85vw] bg-[#17212B] flex flex-col shadow-2xl overflow-y-auto">
             <div className="px-5 pt-6 pb-4">
               <button type="button" onClick={addStory} title="My story" className="cursor-pointer">
@@ -377,11 +383,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {emojiPickerOpen && (
                 <div className="mt-2 p-2 rounded-xl bg-[#242F3D] flex flex-wrap gap-1.5 items-center">
                   {['😀', '🔥', '💻', '🎮', '🎧', '✈️', '☕', '💤', '🚀'].map((em) => (
-                    <button key={em} type="button" onClick={() => { setEmojiStatus(em); localStorage.setItem('teamchat-emoji-status', em); setEmojiPickerOpen(false); }}
+                    <button key={em} type="button" onClick={() => { setEmojiStatus(em); localStorage.setItem('voidchat-emoji-status', em); setEmojiPickerOpen(false); }}
                       className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer text-base">{em}</button>
                   ))}
                   {emojiStatus && (
-                    <button type="button" onClick={() => { setEmojiStatus(''); localStorage.removeItem('teamchat-emoji-status'); setEmojiPickerOpen(false); }}
+                    <button type="button" onClick={() => { setEmojiStatus(''); localStorage.removeItem('voidchat-emoji-status'); setEmojiPickerOpen(false); }}
                       className="text-xs text-rose-400 px-2 py-1 rounded hover:bg-white/10 cursor-pointer ml-auto">Clear</button>
                   )}
                 </div>
@@ -391,7 +397,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   {stories.map((st) => (
                     <button key={st.id} type="button" onClick={() => setStoryView(st)} className="shrink-0 text-center cursor-pointer" title={st.username}>
                       <span className="w-11 h-11 rounded-full border-2 border-[#3390EC] bg-[#242F3D] flex items-center justify-center text-xs font-bold overflow-hidden">
-                        {st.photo ? <img src={st.photo} alt="" className="w-full h-full object-cover" /> : initials(st.username)}
+                        {st.photo ? <img src={st.photo} alt="" loading="lazy" className="w-full h-full object-cover" /> : initials(st.username)}
                       </span>
                     </button>
                   ))}
@@ -403,7 +409,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {drawerItem(<Users className="w-[22px] h-[22px]" />, 'New Group', () => { setCreating('group'); setDrawerOpen(false); })}
               {drawerItem(<Megaphone className="w-[22px] h-[22px]" />, 'New Channel', () => { setCreating('channel'); setDrawerOpen(false); })}
               {drawerItem(<Contact className="w-[22px] h-[22px]" />, 'Contacts', () => { setFolder('contacts'); setDrawerOpen(false); })}
-              {drawerItem(<Phone className="w-[22px] h-[22px]" />, 'Calls', () => { setFolder('personal'); setDrawerOpen(false); })}
               {drawerItem(<Bookmark className="w-[22px] h-[22px]" />, 'Saved Messages', () => { setDrawerOpen(false); onOpenSaved(); })}
               {drawerItem(<Settings className="w-[22px] h-[22px]" />, 'Settings', () => { setSettingsOpen(true); setDrawerOpen(false); })}
               {drawerItem(<Moon className="w-[22px] h-[22px]" />, 'Night Mode', toggleNight,
@@ -416,7 +421,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="font-semibold text-[#8B9BAB]">VoidChat</div>
                 <div className="text-xs text-[#5D7285]">Version {APP_VERSION} – About</div>
               </div>
-              <button type="button" onClick={() => { localStorage.removeItem('teamchat-token'); localStorage.removeItem('teamchat-user'); window.location.reload(); }}
+              <button type="button" onClick={() => { void logout().then(() => { localStorage.removeItem('voidchat-token'); localStorage.removeItem('voidchat-user'); window.location.reload(); }); }}
                 className="text-rose-400 hover:underline cursor-pointer text-xs">Log Out</button>
             </div>
           </div>
@@ -426,9 +431,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {storyView && (
         <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4" onClick={() => setStoryView(null)}>
-          <div className="w-full max-w-sm aspect-[9/16] max-h-[85vh] bg-[#17212B] rounded-2xl p-5 flex flex-col text-white" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label={`Story by ${storyView.username}`} className="w-full max-w-sm aspect-[9/16] max-h-[85vh] bg-[#17212B] rounded-2xl p-5 flex flex-col text-white" onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-semibold">{storyView.username} <span className="text-[#8B9BAB] font-normal">{new Date(storyView.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>
-            {storyView.photo && <img src={storyView.photo} alt="" className="mt-4 rounded-xl object-cover flex-1 min-h-0" />}
+            {storyView.photo && <img src={storyView.photo} alt="" loading="lazy" className="mt-4 rounded-xl object-cover flex-1 min-h-0" />}
             <p className="m-auto text-2xl text-center whitespace-pre-wrap">{storyView.text}</p>
             <button type="button" onClick={() => setStoryView(null)} className="bg-[#3390EC] rounded-full py-2 cursor-pointer">Close</button>
           </div>
@@ -436,14 +441,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       )}
       {profileOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setProfileOpen(false)}>
-          <div className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label="My profile" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 pt-4 pb-2">
               <h2 className="font-semibold text-base">Info</h2>
-              <button type="button" onClick={() => setProfileOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
+              <button type="button" aria-label="Close profile" onClick={() => setProfileOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
             </div>
             <div className="px-5 pb-5 flex flex-col items-center text-center">
               {myProfile?.photo ? (
-                <img src={myProfile.photo} alt="" className="w-20 h-20 rounded-full object-cover" />
+                <img src={myProfile.photo} alt="" loading="lazy" className="w-20 h-20 rounded-full object-cover" />
               ) : (
                 <div className="w-20 h-20 rounded-full flex items-center justify-center text-2xl font-bold text-white"
                   style={{ background: `linear-gradient(180deg, ${colorFor(username)}, ${colorFor(username)}bb)` }}>
@@ -451,7 +456,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               )}
               <div className="mt-3 text-lg font-semibold">{myProfile?.displayName || username}</div>
-              <div className="text-xs text-[#6AB3F3]">online</div>
+              <div className="text-xs text-[#6AB3F3]">@{username}</div>
               <div className="grid grid-cols-3 gap-2 w-full mt-4">
                 <button type="button" onClick={() => { setProfileOpen(false); setSettingsOpen(true); }}
                   className="bg-[#242F3D] hover:bg-[#202B36] rounded-xl py-2.5 flex flex-col items-center gap-1 text-xs cursor-pointer">
