@@ -8,7 +8,8 @@ interface Account { username: string; salt: string; hash: string; createdAt: num
   iterations?: number; lastTotpCounter?: number;
   displayName?: string; bio?: string; photo?: string;
   privacy?: { lastSeen: string; photo: string }; blocked?: string[];
-  totpSecret?: string; totpEnabled?: boolean }
+  totpSecret?: string; totpEnabled?: boolean;
+  pendingTotpSecret?: string; pendingTotpExpiresAt?: number }
 
 // Cloudflare Workers hard-caps PBKDF2 at 100,000 iterations:
 // deriveBits throws NotSupportedError above that (local workerd does
@@ -136,7 +137,7 @@ export class AuthDurableObject {
 
   private async handleFetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    const authUser = async (): Promise<Account | null> => {
+    const authSession = async (): Promise<{ me: Account; sessionKey: string } | null> => {
       const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
       const cookie = /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '';
       const token = bearer || safeDecode(cookie);
@@ -154,7 +155,16 @@ export class AuthDurableObject {
       }
       const expiresAt = sess.expiresAt ?? ((sess.createdAt || 0) + SESSION_TTL_MS);
       if (Date.now() > expiresAt) { await this.state.storage.delete(hashedKey); return null; }
-      return (await this.state.storage.get<Account>(`user:${sess.username.toLowerCase()}`)) || null;
+      const me = (await this.state.storage.get<Account>(`user:${sess.username.toLowerCase()}`)) || null;
+      return me ? { me, sessionKey: hashedKey } : null;
+    };
+    const authUser = async (): Promise<Account | null> => (await authSession())?.me ?? null;
+    // Re-auth proof for sensitive actions: a stolen session alone must
+    // not plant/disable 2FA or change the password (permanent lockout).
+    const verifyPassword = async (me: Account, supplied: unknown): Promise<boolean> => {
+      if (typeof supplied !== 'string' || !supplied) return false;
+      const iters = Math.min(me.iterations ?? PBKDF2_ITERATIONS, PBKDF2_ITERATIONS);
+      return timingSafeEqual(await hashPassword(supplied, me.salt, iters), me.hash);
     };
     if (url.pathname === '/logout' && request.method === 'POST') {
       const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
@@ -215,9 +225,10 @@ export class AuthDurableObject {
       return json({ allowed: false, canPost: false, known: false, username });
     }
     // Phase 4: profile / privacy / blocked / sessions / 2FA (token required)
-    if (url.pathname === '/profile' || url.pathname === '/sessions' || url.pathname.startsWith('/2fa') || url.pathname === '/sessions/revoke') {
-      const me = await authUser();
-      if (!me) return json({ error: 'Login required' }, 401);
+    if (url.pathname === '/profile' || url.pathname === '/sessions' || url.pathname.startsWith('/2fa') || url.pathname === '/sessions/revoke' || url.pathname === '/auth/change-password') {
+      const sessInfo = await authSession();
+      if (!sessInfo) return json({ error: 'Login required' }, 401);
+      const me = sessInfo.me;
       const key = `user:${me.username.toLowerCase()}`;
       if (url.pathname === '/profile' && request.method === 'GET') {
         return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', privacy: me.privacy || { lastSeen: 'everyone', photo: 'everyone' }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled) } });
@@ -241,15 +252,37 @@ export class AuthDurableObject {
         return json({ ok: true, blocked: me.blocked || [] });
       }
       if (url.pathname === '/sessions' && request.method === 'GET') {
-        const all = await this.state.storage.list<{ username: string; createdAt: number }>({ prefix: 'session:' });
-        const mine = await Promise.all([...all.entries()].filter(([, v]) => v.username === me.username)
-          .map(async ([k, v]) => {
-            // Never expose a token prefix: id is a truncated hash of it.
-            const digest = await crypto.subtle.digest('SHA-256', enc.encode(k.slice(8)));
-            const id = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 12);
-            return { id, createdAt: v.createdAt };
-          }));
+        const all = await this.state.storage.list<{ username: string; createdAt: number; expiresAt?: number }>({ prefix: 'session:' });
+        const mine = [];
+        for (const [k, v] of all.entries()) {
+          if (v.username !== me.username) continue;
+          const expiresAt = v.expiresAt ?? ((v.createdAt || 0) + SESSION_TTL_MS);
+          if (Date.now() > expiresAt) { await this.state.storage.delete(k); continue; }
+          // Never expose a token prefix: id is a truncated hash of it.
+          const digest = await crypto.subtle.digest('SHA-256', enc.encode(k.slice(8)));
+          const id = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 12);
+          mine.push({ id, createdAt: v.createdAt, expiresAt, current: k === sessInfo.sessionKey });
+        }
         return json({ sessions: mine });
+      }
+      if (url.pathname === '/auth/change-password' && request.method === 'POST') {
+        const b = (await request.json().catch(() => ({}))) as { currentPassword?: unknown; newPassword?: unknown };
+        if (typeof b.newPassword !== 'string' || b.newPassword.length < 10) return json({ error: 'New password at least 10 characters' }, 400);
+        if (b.newPassword === b.currentPassword) return json({ error: 'New password must be different' }, 400);
+        if (!(await verifyPassword(me, b.currentPassword))) return json({ error: 'Current password is wrong' }, 401);
+        me.salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+        me.hash = await hashPassword(b.newPassword, me.salt);
+        me.iterations = PBKDF2_ITERATIONS;
+        await this.state.storage.put(key, me);
+        await this.state.storage.delete(`loginfail:${me.username.toLowerCase()}`);
+        // Keep this session, revoke every other one: a password change
+        // after a compromise must evict the attacker's sessions.
+        const all = await this.state.storage.list<{ username: string }>({ prefix: 'session:' });
+        let revoked = 0;
+        for (const [k, v] of all.entries()) {
+          if (v.username === me.username && k !== sessInfo.sessionKey) { await this.state.storage.delete(k); revoked += 1; }
+        }
+        return json({ ok: true, revoked });
       }
       if (url.pathname === '/sessions/revoke' && request.method === 'POST') {
         const all = await this.state.storage.list<{ username: string }>({ prefix: 'session:' });
@@ -258,33 +291,49 @@ export class AuthDurableObject {
         return json({ ok: true, revoked });
       }
       if (url.pathname === '/2fa/setup' && request.method === 'POST') {
+        const b = (await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
+        if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to set up 2FA' }, 401);
         if (me.totpEnabled) {
-          const b = (await request.json().catch(() => ({}))) as { code?: unknown };
           const counter = me.totpSecret && typeof b.code === 'string' ? await totpValid(me.totpSecret, b.code.trim()) : null;
           if (counter === null || counter <= (me.lastTotpCounter ?? -1)) return json({ error: 'Enter current 2FA code to re-setup' }, 400);
           me.lastTotpCounter = counter;
         }
-        me.totpSecret = base32(crypto.getRandomValues(new Uint8Array(20)));
+        // Pending secret only: the active secret keeps working for login
+        // until enable promotes the pending one (abandoned re-setup must
+        // not lock the owner out).
+        me.pendingTotpSecret = base32(crypto.getRandomValues(new Uint8Array(20)));
+        me.pendingTotpExpiresAt = Date.now() + 10 * 60_000;
         await this.state.storage.put(key, me);
-        return json({ secret: me.totpSecret, otpauth: `otpauth://totp/VoidChat:${me.username}?secret=${me.totpSecret}&issuer=VoidChat` });
+        return json({ secret: me.pendingTotpSecret, otpauth: `otpauth://totp/VoidChat:${me.username}?secret=${me.pendingTotpSecret}&issuer=VoidChat` });
       }
       if (url.pathname === '/2fa/enable' && request.method === 'POST') {
-        const b = (await request.json().catch(() => ({}))) as { code?: unknown };
-        const counter = me.totpSecret && typeof b.code === 'string' ? await totpValid(me.totpSecret, b.code.trim()) : null;
+        const b = (await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
+        if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to enable 2FA' }, 401);
+        // Legacy in-flight setups stored the pending secret in totpSecret
+        // with 2FA still off; accept that only while disabled.
+        const pending = me.pendingTotpSecret && (me.pendingTotpExpiresAt ?? 0) > Date.now()
+          ? me.pendingTotpSecret
+          : (!me.totpEnabled ? me.totpSecret : undefined);
+        if (!pending) return json({ error: '2FA setup expired — start again' }, 400);
+        const counter = typeof b.code === 'string' ? await totpValid(pending, b.code.trim()) : null;
         if (counter === null || counter <= (me.lastTotpCounter ?? -1)) return json({ error: 'Wrong 2FA code' }, 400);
         me.lastTotpCounter = counter;
+        me.totpSecret = pending;
+        me.pendingTotpSecret = undefined; me.pendingTotpExpiresAt = undefined;
         me.totpEnabled = true;
         await this.state.storage.put(key, me);
         return json({ ok: true, totpEnabled: true });
       }
       if (url.pathname === '/2fa/disable' && request.method === 'POST') {
+        const b = (await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
+        if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to disable 2FA' }, 401);
         if (me.totpEnabled && me.totpSecret) {
-          const b = (await request.json().catch(() => ({}))) as { code?: unknown };
           const counter = typeof b.code === 'string' ? await totpValid(me.totpSecret, b.code.trim()) : null;
           if (counter === null || counter <= (me.lastTotpCounter ?? -1)) return json({ error: 'Enter 2FA code to disable' }, 400);
           me.lastTotpCounter = counter;
         }
         me.totpEnabled = false; me.totpSecret = undefined;
+        me.pendingTotpSecret = undefined; me.pendingTotpExpiresAt = undefined;
         await this.state.storage.put(key, me);
         return json({ ok: true });
       }
@@ -293,10 +342,18 @@ export class AuthDurableObject {
     if (url.pathname === '/users') {
       if (!(await authUser())) return json({ error: 'Login required' }, 401);
       const q = (url.searchParams.get('q') || '').toLowerCase();
-      const all = await this.state.storage.list<Account>({ prefix: 'user:' });
+      // Lightweight username index: listing full Account records loads
+      // every hash/TOTP secret/photo just to return names. One-time
+      // backfill, flag set last; signup maintains the index after that.
+      if (!(await this.state.storage.get('meta:username-index-v1'))) {
+        const all = await this.state.storage.list<Account>({ prefix: 'user:' });
+        for (const a of all.values()) await this.state.storage.put(`username:${a.username.toLowerCase()}`, a.username);
+        await this.state.storage.put('meta:username-index-v1', 1);
+      }
+      const idx = await this.state.storage.list<string>({ prefix: 'username:' });
       const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 500, 1), 500);
       const offset = Math.max(Number(url.searchParams.get('offset')) || 0, 0);
-      const users = [...all.values()].map((a) => a.username)
+      const users = [...idx.values()]
         .filter((u) => !u.endsWith('_bot') && (!q || u.toLowerCase().includes(q))).sort()
         .slice(offset, offset + limit);
       return json({ users });
@@ -386,18 +443,23 @@ export class AuthDurableObject {
     if (url.pathname === '/groups/invite' && request.method === 'GET') {
       if (!(await authUser())) return json({ error: 'Login required' }, 401);
       const code = (url.searchParams.get('code') || '').toUpperCase();
-      const indexedId = code ? await this.state.storage.get<string>(`invite:${code}`) : undefined;
+      // Invite codes are 10 chars from the code charset; anything else
+      // is a miss without touching storage (no scan amplification).
+      if (!/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{10}$/.test(code)) return json({ error: 'Invite not found' }, 404);
+      const indexedId = await this.state.storage.get<string>(`invite:${code}`);
       let group = indexedId ? await this.state.storage.get<GroupRecord>(`group:${indexedId}`) : undefined;
-      if (!group) {
-        // Legacy groups predate the invite index: scan once, then backfill.
+      if (!group && !(await this.state.storage.get('meta:invite-index-v1'))) {
+        // Legacy groups predate the invite index: one scan backfills
+        // every group, flag set last; after that a miss is just a miss.
         const all = await this.state.storage.list<GroupRecord>({ prefix: 'group:' });
+        for (const g of all.values()) if (g.inviteCode) await this.state.storage.put(`invite:${g.inviteCode}`, g.id);
+        await this.state.storage.put('meta:invite-index-v1', 1);
         group = [...all.values()].find((g) => g.inviteCode === code);
-        if (group?.inviteCode) await this.state.storage.put(`invite:${group.inviteCode}`, group.id);
       }
       if (!group) return json({ error: 'Invite not found' }, 404);
       // Invite lookup is pre-join: member/admin lists stay private.
       // roomCode is kept — the client needs it to open after joining.
-      return json({ group: { ...group, members: [], admins: [], topics: [], memberCount: group.members.length } });
+      return json({ group: { ...group, members: [], admins: [], topics: [], inviteCode: undefined, memberCount: group.members.length } });
     }
     // Phase 6: stories (24h) + bots
     if (url.pathname === '/stories' && request.method === 'GET') {
@@ -492,6 +554,7 @@ export class AuthDurableObject {
       const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
       const account: Account = { username, salt, hash: await hashPassword(password, salt), iterations: PBKDF2_ITERATIONS, createdAt: Date.now() };
       await this.state.storage.put(key, account);
+      await this.state.storage.put(`username:${username.toLowerCase()}`, username);
       // Clear any shadow fail counter so a pre-locked future username
       // cannot DoS the brand-new account's first login.
       await this.state.storage.delete(`loginfail:${username.toLowerCase()}`);

@@ -199,9 +199,9 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     }
 
     // Code-free chats (Abhishek): users, groups, personal open by username.
-    if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/stories' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe') {
-      // 2FA code checks are guessable (6 digits): same per-IP budget as login.
-      if (url.pathname.startsWith('/api/2fa/') && request.method === 'POST') {
+    if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/auth/change-password' || url.pathname === '/api/stories' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe') {
+      // 2FA codes and password re-auth are guessable: same per-IP budget as login.
+      if ((url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/auth/change-password') && request.method === 'POST') {
         const twoFaAllowed = await rateAllowed(env.AUTH_LIMITER ?? env.RATE_LIMIT, `2fa:${clientIp}`, authLimiter);
         if (!twoFaAllowed) {
           const headers = new Headers({ 'Content-Type': 'application/json', 'Retry-After': '60' });
