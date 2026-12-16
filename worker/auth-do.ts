@@ -1,23 +1,57 @@
 /** Basic accounts: username + PBKDF2-hashed password, session token. */
 import { DurableObjectState } from './types.ts';
+import { SlidingWindowRateLimiter } from './rate-limit.ts';
 
 interface Account { username: string; salt: string; hash: string; createdAt: number;
+  iterations?: number; lastTotpCounter?: number;
   displayName?: string; bio?: string; photo?: string;
   privacy?: { lastSeen: string; photo: string }; blocked?: string[];
   totpSecret?: string; totpEnabled?: boolean }
+
+export const PBKDF2_ITERATIONS = 600_000; // OWASP recommendation for PBKDF2-HMAC-SHA256
+export const SESSION_TTL_MS = 30 * 24 * 3600_000;
 
 const enc = new TextEncoder();
 function b64(bytes: Uint8Array): string {
   let s = ''; bytes.forEach((b) => { s += String.fromCharCode(b); });
   return btoa(s);
 }
-async function hashPassword(password: string, saltB64: string): Promise<string> {
+async function hashPassword(password: string, saltB64: string, iterations = PBKDF2_ITERATIONS): Promise<string> {
   const salt = Uint8Array.from(atob(saltB64), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt, iterations: 100_000, hash: 'SHA-256' }, key, 256);
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, key, 256);
   return b64(new Uint8Array(bits));
 }
+
+/** Constant-time string comparison (no early exit on mismatch). */
+export function timingSafeEqual(a: string, b: string): boolean {
+  const len = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < len; i++) diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  return diff === 0;
+}
+
+/** Only raster image data URIs may be stored as photo/story media (no SVG). */
+export function isSafeImageDataUri(value: unknown, maxLen: number): value is string {
+  return typeof value === 'string' && value.length < maxLen &&
+    /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value);
+}
+/** Unguessable code from CSPRNG (never derived from name/creator/time). */
+const CODE_CHARSET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+export function randomCode(prefix: string, length: number): string {
+  let out = prefix;
+  const buf = new Uint8Array(32);
+  let i = buf.length;
+  while (out.length < prefix.length + length) {
+    if (i >= buf.length) { crypto.getRandomValues(buf); i = 0; }
+    const b = buf[i++];
+    if (b < 248) out += CODE_CHARSET[b % CODE_CHARSET.length];
+  }
+  return out;
+}
+interface GroupRecord { id: string; name: string; createdBy: string; members: string[]; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string; roomCode: string; createdAt?: number }
+interface ChannelRecord { id: string; name: string; owner: string; subscribers: string[]; roomCode: string; createdAt?: number }
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
@@ -44,31 +78,102 @@ async function totpCode(secret: string, at = Date.now()): Promise<string> {
   const code = ((sig[off] & 127) << 24) | (sig[off + 1] << 16) | (sig[off + 2] << 8) | sig[off + 3];
   return String(code % 1000000).padStart(6, '0');
 }
-async function totpValid(secret: string, code: string): Promise<boolean> {
-  for (const drift of [-30000, 0, 30000]) if ((await totpCode(secret, Date.now() + drift)) === code) return true;
-  return false;
+async function totpValid(secret: string, code: string): Promise<number | null> {
+  for (const drift of [-30000, 0, 30000]) {
+    const at = Date.now() + drift;
+    if (timingSafeEqual(await totpCode(secret, at), code)) return Math.floor(at / 30000);
+  }
+  return null;
 }
 
 
-const KEEP_NAMES = new Set(['abhishekraaj07', 'manager12', 'team12']);
-export function isTestName(value: string): boolean {
-  const v = (value || '').toLowerCase();
-  if (KEEP_NAMES.has(v)) return false;
-  return /(^|[^a-z])test|test\d|p\dtest|phase\d|subscriber\d|member\d|helper\d+_bot|manager12test/.test(v);
-}
+// NOTE: production code does not filter "test" names out of lists; test
+// accounts are data to clean up, not logic to ship.
 
 export class AuthDurableObject {
+  /** Serializes mutations: signup check+put and read-modify-write puts
+   *  cannot interleave (no account overwrite, no lost updates). */
+  private writeQueue: Promise<unknown> = Promise.resolve();
+  private creationLimiter = new SlidingWindowRateLimiter({ windowMs: 3600_000, maxRequests: 30 });
   constructor(private state: DurableObjectState) {}
 
   async fetch(request: Request): Promise<Response> {
+    if (request.method === 'POST') {
+      const run = this.writeQueue.then(() => this.handleFetch(request), () => this.handleFetch(request));
+      this.writeQueue = run.catch(() => undefined);
+      return run;
+    }
+    return this.handleFetch(request);
+  }
+
+  private async handleFetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const authUser = async (): Promise<Account | null> => {
-      const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+      const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+      const cookie = /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '';
+      const token = bearer || decodeURIComponent(cookie);
       if (!token) return null;
-      const sess = await this.state.storage.get<{ username: string }>(`session:${token}`);
+      const sess = await this.state.storage.get<{ username: string; createdAt?: number; expiresAt?: number }>(`session:${token}`);
       if (!sess) return null;
+      const expiresAt = sess.expiresAt ?? ((sess.createdAt || 0) + SESSION_TTL_MS);
+      if (Date.now() > expiresAt) { await this.state.storage.delete(`session:${token}`); return null; }
       return (await this.state.storage.get<Account>(`user:${sess.username.toLowerCase()}`)) || null;
     };
+    if (url.pathname === '/logout' && request.method === 'POST') {
+      const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+      const cookie = /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '';
+      const token = bearer || decodeURIComponent(cookie);
+      if (token) await this.state.storage.delete(`session:${token}`);
+      return new Response(JSON.stringify({ ok: true }), { headers: {
+        'Content-Type': 'application/json',
+        'Set-Cookie': 'voidchat_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0',
+      }});
+    }
+    // Internal only (never routed publicly by the worker): token -> username.
+    if (url.pathname === '/verify') {
+      const me = await authUser();
+      if (!me) return json({ error: 'Login required' }, 401);
+      return json({ username: me.username, blocked: me.blocked || [] });
+    }
+    if (url.pathname === '/exists') {
+      const u = (url.searchParams.get('u') || '').toLowerCase();
+      const acc = u ? await this.state.storage.get<Account>(`user:${u}`) : null;
+      return json({ exists: Boolean(acc), blocked: acc?.blocked || [] });
+    }
+    // Internal only (worker/room DO via binding, never routed publicly):
+    // may this user open/post in this group/channel room? `u` is the
+    // worker-verified username; without it the bearer/cookie token is used.
+    if (url.pathname === '/room-access') {
+      const roomCode = url.searchParams.get('roomCode') || '';
+      let username = (url.searchParams.get('u') || '').trim();
+      if (!username) {
+        const me = await authUser();
+        if (!me) return json({ error: 'Login required' }, 401);
+        username = me.username;
+      }
+      if (roomCode === 'TEAM12') return json({ allowed: true, canPost: true, known: true, kind: 'group', username });
+      // Fast path: roomCode index; legacy groups/channels have id==roomCode.
+      const idx = await this.state.storage.get<{ kind: 'group' | 'channel'; id: string }>(`roomidx:${roomCode}`);
+      const group = idx?.kind === 'group'
+        ? await this.state.storage.get<GroupRecord>(`group:${idx.id}`)
+        : await this.state.storage.get<GroupRecord>(`group:${roomCode}`);
+      if (group && group.roomCode === roomCode) {
+        const isAdmin = group.createdBy === username || (group.admins || []).includes(username);
+        const allowed = group.members.includes(username) || isAdmin;
+        return json({ allowed, known: true, kind: 'group', username,
+          canPost: allowed && (!group.onlyAdminsPost || isAdmin) });
+      }
+      const channel = idx?.kind === 'channel'
+        ? await this.state.storage.get<ChannelRecord>(`channel:${idx.id}`)
+        : await this.state.storage.get<ChannelRecord>(`channel:${roomCode}`);
+      if (channel && channel.roomCode === roomCode) {
+        const allowed = channel.subscribers.includes(username);
+        // Channels are broadcast: only the owner posts.
+        return json({ allowed, known: true, kind: 'channel', username,
+          canPost: channel.owner === username });
+      }
+      return json({ allowed: false, canPost: false, known: false, username });
+    }
     // Phase 4: profile / privacy / blocked / sessions / 2FA (token required)
     if (url.pathname === '/profile' || url.pathname === '/sessions' || url.pathname.startsWith('/2fa') || url.pathname === '/sessions/revoke') {
       const me = await authUser();
@@ -81,7 +186,7 @@ export class AuthDurableObject {
         const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         if (typeof b.displayName === 'string') me.displayName = b.displayName.trim().slice(0, 60) || me.username;
         if (typeof b.bio === 'string') me.bio = b.bio.trim().slice(0, 160);
-        if (typeof b.photo === 'string' && b.photo.length < 300000) me.photo = b.photo;
+        if (isSafeImageDataUri(b.photo, 300000)) me.photo = b.photo;
         if (b.privacy && typeof b.privacy === 'object') {
           const pv = b.privacy as Record<string, unknown>;
           me.privacy = { lastSeen: typeof pv.lastSeen === 'string' ? pv.lastSeen : 'everyone', photo: typeof pv.photo === 'string' ? pv.photo : 'everyone' };
@@ -93,8 +198,13 @@ export class AuthDurableObject {
       }
       if (url.pathname === '/sessions' && request.method === 'GET') {
         const all = await this.state.storage.list<{ username: string; createdAt: number }>({ prefix: 'session:' });
-        const mine = [...all.entries()].filter(([, v]) => v.username === me.username)
-          .map(([k, v]) => ({ id: k.slice(8, 16), createdAt: v.createdAt }));
+        const mine = await Promise.all([...all.entries()].filter(([, v]) => v.username === me.username)
+          .map(async ([k, v]) => {
+            // Never expose a token prefix: id is a truncated hash of it.
+            const digest = await crypto.subtle.digest('SHA-256', enc.encode(k.slice(8)));
+            const id = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 12);
+            return { id, createdAt: v.createdAt };
+          }));
         return json({ sessions: mine });
       }
       if (url.pathname === '/sessions/revoke' && request.method === 'POST') {
@@ -104,52 +214,90 @@ export class AuthDurableObject {
         return json({ ok: true, revoked });
       }
       if (url.pathname === '/2fa/setup' && request.method === 'POST') {
+        if (me.totpEnabled) {
+          const b = (await request.json().catch(() => ({}))) as { code?: unknown };
+          const counter = me.totpSecret && typeof b.code === 'string' ? await totpValid(me.totpSecret, b.code.trim()) : null;
+          if (counter === null || counter <= (me.lastTotpCounter ?? -1)) return json({ error: 'Enter current 2FA code to re-setup' }, 400);
+          me.lastTotpCounter = counter;
+        }
         me.totpSecret = base32(crypto.getRandomValues(new Uint8Array(20)));
         await this.state.storage.put(key, me);
         return json({ secret: me.totpSecret, otpauth: `otpauth://totp/VoidChat:${me.username}?secret=${me.totpSecret}&issuer=VoidChat` });
       }
       if (url.pathname === '/2fa/enable' && request.method === 'POST') {
         const b = (await request.json().catch(() => ({}))) as { code?: unknown };
-        if (!me.totpSecret || typeof b.code !== 'string' || !(await totpValid(me.totpSecret, b.code.trim()))) return json({ error: 'Wrong 2FA code' }, 400);
+        const counter = me.totpSecret && typeof b.code === 'string' ? await totpValid(me.totpSecret, b.code.trim()) : null;
+        if (counter === null || counter <= (me.lastTotpCounter ?? -1)) return json({ error: 'Wrong 2FA code' }, 400);
+        me.lastTotpCounter = counter;
         me.totpEnabled = true;
         await this.state.storage.put(key, me);
         return json({ ok: true, totpEnabled: true });
       }
       if (url.pathname === '/2fa/disable' && request.method === 'POST') {
+        if (me.totpEnabled && me.totpSecret) {
+          const b = (await request.json().catch(() => ({}))) as { code?: unknown };
+          const counter = typeof b.code === 'string' ? await totpValid(me.totpSecret, b.code.trim()) : null;
+          if (counter === null || counter <= (me.lastTotpCounter ?? -1)) return json({ error: 'Enter 2FA code to disable' }, 400);
+          me.lastTotpCounter = counter;
+        }
         me.totpEnabled = false; me.totpSecret = undefined;
         await this.state.storage.put(key, me);
         return json({ ok: true });
       }
     }
-    // User search/list: usernames only, never credentials.
+    // User search/list: logged-in only, usernames only, never credentials.
     if (url.pathname === '/users') {
+      if (!(await authUser())) return json({ error: 'Login required' }, 401);
       const q = (url.searchParams.get('q') || '').toLowerCase();
       const all = await this.state.storage.list<Account>({ prefix: 'user:' });
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 500, 1), 500);
+      const offset = Math.max(Number(url.searchParams.get('offset')) || 0, 0);
       const users = [...all.values()].map((a) => a.username)
-        .filter((u) => !isTestName(u) && !u.endsWith('_bot') && (!q || u.toLowerCase().includes(q))).sort();
+        .filter((u) => !u.endsWith('_bot') && (!q || u.toLowerCase().includes(q))).sort()
+        .slice(offset, offset + limit);
       return json({ users });
     }
     // Group registry: name, createdBy, members, internal roomCode.
     if (url.pathname === '/groups' && request.method === 'GET') {
-      return json({ groups: await this.listGroups() });
+      const me = await authUser();
+      if (!me) return json({ error: 'Login required' }, 401);
+      return json({ groups: await this.listGroups(me.username) });
     }
     if (url.pathname === '/groups' && request.method === 'POST') {
       const creator = await authUser();
       if (!creator) return json({ error: 'Login required' }, 401);
-      const b = (await request.json().catch(() => ({}))) as { name?: unknown; createdBy?: unknown };
+      const b = (await request.json().catch(() => ({}))) as { name?: unknown };
       const name = typeof b.name === 'string' ? b.name.trim().slice(0, 60) : '';
-      const createdBy = typeof b.createdBy === 'string' ? b.createdBy.trim() : '';
-      if (!name || !createdBy) return json({ error: 'Group name required' }, 400);
-      const digest = await crypto.subtle.digest('SHA-256', enc.encode(`${name.toLowerCase()}:${createdBy.toLowerCase()}:${Date.now()}`));
-      const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
-      const group = { id: `G${hex.slice(0, 11)}`, name, createdBy, members: [createdBy], admins: [createdBy], onlyAdminsPost: false, topics: [] as string[], inviteCode: hex.slice(11, 21), roomCode: `G${hex.slice(0, 11)}`, createdAt: Date.now() };
+      const createdBy = creator.username; // identity from token, never body
+      if (!name) return json({ error: 'Group name required' }, 400);
+      if (!this.creationLimiter.check(`create:${createdBy.toLowerCase()}`).allowed) {
+        return json({ error: 'Too many groups/channels created. Try later.' }, 429);
+      }
+      // id, roomCode and inviteCode are independent CSPRNG values: knowing
+      // the (discoverable) id reveals neither the room nor the invite.
+      let group: GroupRecord | null = null;
+      for (let attempt = 0; attempt < 5 && !group; attempt++) {
+        const candidate: GroupRecord = { id: randomCode('G', 10), name, createdBy, members: [createdBy], admins: [createdBy], onlyAdminsPost: false, topics: [], inviteCode: randomCode('', 10), roomCode: randomCode('G', 11), createdAt: Date.now() };
+        if (!(await this.state.storage.get(`group:${candidate.id}`)) &&
+            !(await this.state.storage.get(`roomidx:${candidate.roomCode}`))) group = candidate;
+      }
+      if (!group) return json({ error: 'Could not allocate group. Retry.' }, 503);
       await this.state.storage.put(`group:${group.id}`, group);
+      await this.state.storage.put(`roomidx:${group.roomCode}`, { kind: 'group', id: group.id });
+      await this.state.storage.put(`invite:${group.inviteCode}`, group.id);
       return json({ group }, 201);
     }
+    // Product model decision: groups are discoverable and joinable by id
+    // (client joins from the discovery list). The security gate is not
+    // joining — it is history/post/poll/WS access, which requires
+    // membership via /room-access, so a non-member who merely knows an id
+    // or roomCode reads nothing. Invite codes remain for direct invites.
     if (url.pathname === '/groups/join' && request.method === 'POST') {
-      const b = (await request.json().catch(() => ({}))) as { id?: unknown; username?: unknown };
+      const me = await authUser();
+      if (!me) return json({ error: 'Login required' }, 401);
+      const b = (await request.json().catch(() => ({}))) as { id?: unknown };
       const id = typeof b.id === 'string' ? b.id : '';
-      const username = typeof b.username === 'string' ? b.username.trim() : '';
+      const username = me.username;
       if (id === 'TEAM12') return json({ group: { id: 'TEAM12', name: 'TEAM12', createdBy: 'Manager 12', members: username ? [username] : [], roomCode: 'TEAM12' } });
       const group = await this.state.storage.get<{ id: string; name: string; createdBy: string; members: string[]; roomCode: string }>(`group:${id}`);
       if (!group) return json({ error: 'Group not found' }, 404);
@@ -172,6 +320,8 @@ export class AuthDurableObject {
       group.admins = group.admins || [group.createdBy];
       group.topics = group.topics || [];
       const isAdmin = group.admins.includes(me.username) || group.createdBy === me.username;
+      const isMember = group.members.includes(me.username) || isAdmin;
+      if ((action === 'topic' || action === 'add') && !isMember) return json({ error: 'Members only' }, 403);
       if (action === 'topic') {
         if (!target) return json({ error: 'Topic name required' }, 400);
         if (!group.topics.includes(target.slice(0, 60))) group.topics.push(target.slice(0, 60));
@@ -190,56 +340,88 @@ export class AuthDurableObject {
       return json({ group });
     }
     if (url.pathname === '/groups/invite' && request.method === 'GET') {
+      if (!(await authUser())) return json({ error: 'Login required' }, 401);
       const code = (url.searchParams.get('code') || '').toUpperCase();
-      const all = await this.state.storage.list<{ id: string; inviteCode?: string }>({ prefix: 'group:' });
-      const group = [...all.values()].find((g) => g.inviteCode === code);
+      const indexedId = code ? await this.state.storage.get<string>(`invite:${code}`) : undefined;
+      let group = indexedId ? await this.state.storage.get<GroupRecord>(`group:${indexedId}`) : undefined;
+      if (!group) {
+        // Legacy groups predate the invite index: scan once, then backfill.
+        const all = await this.state.storage.list<GroupRecord>({ prefix: 'group:' });
+        group = [...all.values()].find((g) => g.inviteCode === code);
+        if (group?.inviteCode) await this.state.storage.put(`invite:${group.inviteCode}`, group.id);
+      }
       if (!group) return json({ error: 'Invite not found' }, 404);
       return json({ group });
     }
-    // Phase 6: stories (24h)
+    // Phase 6: stories (24h) + bots
     if (url.pathname === '/stories' && request.method === 'GET') {
+      if (!(await authUser())) return json({ error: 'Login required' }, 401);
       const all = await this.state.storage.list<{ id: string; username: string; text: string; photo?: string; createdAt: number }>({ prefix: 'story:' });
-      const stories = [...all.values()].filter((st) => !isTestName(st.username) && Date.now() - st.createdAt < 24 * 3600_000).sort((a, b) => b.createdAt - a.createdAt);
-      return json({ stories });
+      const stories = [];
+      for (const [k, st] of all.entries()) {
+        if (Date.now() - st.createdAt >= 24 * 3600_000) await this.state.storage.delete(k); // sweep: expired stories are deleted, not just hidden
+        else stories.push(st);
+      }
+      stories.sort((a, b) => b.createdAt - a.createdAt);
+      return json({ stories: stories.slice(0, 200) });
     }
     if (url.pathname === '/stories' && request.method === 'POST') {
       const me = await authUser();
       if (!me) return json({ error: 'Login required' }, 401);
       const b = (await request.json().catch(() => ({}))) as { text?: unknown; photo?: unknown };
       const text = typeof b.text === 'string' ? b.text.trim().slice(0, 200) : '';
-      const photo = typeof b.photo === 'string' && b.photo.length < 400000 ? b.photo : undefined;
+      const photo = isSafeImageDataUri(b.photo, 400000) ? b.photo : undefined;
       if (!text && !photo) return json({ error: 'Story text or photo required' }, 400);
-      const story = { id: `story-${Date.now()}`, username: me.username, text, photo, createdAt: Date.now() };
+      if (!this.creationLimiter.check(`story:${me.username.toLowerCase()}`).allowed) {
+        return json({ error: 'Too many stories. Try later.' }, 429);
+      }
+      const allStories = await this.state.storage.list<{ createdAt: number }>({ prefix: 'story:' });
+      for (const [k, st] of allStories.entries()) {
+        if (Date.now() - st.createdAt >= 24 * 3600_000) await this.state.storage.delete(k);
+      }
+      const story = { id: `story-${randomCode('', 12).toLowerCase()}`, username: me.username, text, photo, createdAt: Date.now() };
       await this.state.storage.put(`story:${story.id}`, story);
       return json({ story }, 201);
     }
     // Channel registry (Phase 2): name, owner, subscribers, internal roomCode.
     if (url.pathname === '/channels' && request.method === 'GET') {
+      const me = await authUser();
+      if (!me) return json({ error: 'Login required' }, 401);
       const q = (url.searchParams.get('q') || '').toLowerCase();
       const all = await this.state.storage.list<{ id: string; name: string; owner: string; subscribers: string[]; roomCode: string; createdAt?: number }>({ prefix: 'channel:' });
       const channels = [...all.values()]
-        .filter((c) => !isTestName(c.name) && !isTestName(c.owner) && (!q || c.name.toLowerCase().includes(q)))
-        .map((c) => ({ ...c, subscribers: c.subscribers.filter((s) => !isTestName(s)) }))
+        .filter((c) => !q || c.name.toLowerCase().includes(q))
+        .map((c) => c.subscribers.includes(me.username) ? c : { ...c, roomCode: '' })
         .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
       return json({ channels });
     }
     if (url.pathname === '/channels' && request.method === 'POST') {
       const creator = await authUser();
       if (!creator) return json({ error: 'Login required' }, 401);
-      const b = (await request.json().catch(() => ({}))) as { name?: unknown; createdBy?: unknown };
+      const b = (await request.json().catch(() => ({}))) as { name?: unknown };
       const name = typeof b.name === 'string' ? b.name.trim().slice(0, 60) : '';
-      const owner = typeof b.createdBy === 'string' ? b.createdBy.trim() : '';
-      if (!name || !owner) return json({ error: 'Channel name required' }, 400);
-      const digest = await crypto.subtle.digest('SHA-256', enc.encode(`channel:${name.toLowerCase()}:${owner.toLowerCase()}:${Date.now()}`));
-      const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
-      const channel = { id: `C${hex.slice(0, 11)}`, name, owner, subscribers: [owner], roomCode: `C${hex.slice(0, 11)}`, createdAt: Date.now() };
+      const owner = creator.username; // identity from token, never body
+      if (!name) return json({ error: 'Channel name required' }, 400);
+      if (!this.creationLimiter.check(`create:${owner.toLowerCase()}`).allowed) {
+        return json({ error: 'Too many groups/channels created. Try later.' }, 429);
+      }
+      let channel: ChannelRecord | null = null;
+      for (let attempt = 0; attempt < 5 && !channel; attempt++) {
+        const candidate: ChannelRecord = { id: randomCode('C', 10), name, owner, subscribers: [owner], roomCode: randomCode('C', 11), createdAt: Date.now() };
+        if (!(await this.state.storage.get(`channel:${candidate.id}`)) &&
+            !(await this.state.storage.get(`roomidx:${candidate.roomCode}`))) channel = candidate;
+      }
+      if (!channel) return json({ error: 'Could not allocate channel. Retry.' }, 503);
       await this.state.storage.put(`channel:${channel.id}`, channel);
+      await this.state.storage.put(`roomidx:${channel.roomCode}`, { kind: 'channel', id: channel.id });
       return json({ channel }, 201);
     }
     if (url.pathname === '/channels/subscribe' && request.method === 'POST') {
-      const b = (await request.json().catch(() => ({}))) as { id?: unknown; username?: unknown };
+      const me = await authUser();
+      if (!me) return json({ error: 'Login required' }, 401);
+      const b = (await request.json().catch(() => ({}))) as { id?: unknown };
       const id = typeof b.id === 'string' ? b.id : '';
-      const username = typeof b.username === 'string' ? b.username.trim() : '';
+      const username = me.username;
       const channel = await this.state.storage.get<{ id: string; name: string; owner: string; subscribers: string[]; roomCode: string }>(`channel:${id}`);
       if (!channel) return json({ error: 'Channel not found' }, 404);
       if (username && !channel.subscribers.includes(username)) {
@@ -252,36 +434,54 @@ export class AuthDurableObject {
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
     if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) return json({ error: 'Username 3-24 letters, numbers or _' }, 400);
-    if (password.length < 6) return json({ error: 'Password at least 6 characters' }, 400);
+    if (url.pathname === '/signup' && password.length < 10) return json({ error: 'Password at least 10 characters' }, 400);
+    if (!password) return json({ error: 'Password required' }, 400);
     const key = `user:${username.toLowerCase()}`;
 
     if (url.pathname === '/signup') {
       const existing = await this.state.storage.get<Account>(key);
       if (existing) return json({ error: 'Username already taken' }, 409);
       const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
-      const account: Account = { username, salt, hash: await hashPassword(password, salt), createdAt: Date.now() };
+      const account: Account = { username, salt, hash: await hashPassword(password, salt), iterations: PBKDF2_ITERATIONS, createdAt: Date.now() };
       await this.state.storage.put(key, account);
-      return json({ username, token: await this.makeToken(username) }, 201);
+      return this.sessionResponse(username, 201);
     }
     if (url.pathname === '/login') {
       const account = await this.state.storage.get<Account>(key);
-      if (!account || (await hashPassword(password, account.salt)) !== account.hash) {
+      // Legacy accounts were hashed at 100k iterations; verify with their
+      // stored count, then transparently upgrade to the current cost.
+      const iterations = account ? (account.iterations ?? 100_000) : PBKDF2_ITERATIONS;
+      // Dummy hash for missing accounts: same PBKDF2 cost either way, so
+      // response timing does not reveal whether the username exists.
+      const candidate = await hashPassword(password, account?.salt ?? 'ZHVtbXktc2FsdC0wMDAwMDA=', iterations);
+      if (!account || !timingSafeEqual(candidate, account.hash)) {
         return json({ error: 'Wrong username or password' }, 401);
       }
       if (account.totpEnabled && account.totpSecret) {
         const code = typeof body.code === 'string' ? body.code.trim() : '';
         if (!code) return json({ need2fa: true, error: 'Enter 2FA code' }, 401);
-        if (!(await totpValid(account.totpSecret, code))) return json({ need2fa: true, error: 'Wrong 2FA code' }, 401);
+        const counter = await totpValid(account.totpSecret, code);
+        if (counter === null || counter <= (account.lastTotpCounter ?? -1)) {
+          return json({ need2fa: true, error: 'Wrong 2FA code' }, 401);
+        }
+        account.lastTotpCounter = counter;
+        await this.state.storage.put(key, account);
       }
-      return json({ username: account.username, token: await this.makeToken(account.username) });
+      if (iterations < PBKDF2_ITERATIONS) {
+        account.salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+        account.hash = await hashPassword(password, account.salt);
+        account.iterations = PBKDF2_ITERATIONS;
+        await this.state.storage.put(key, account);
+      }
+      return this.sessionResponse(account.username, 200);
     }
     return json({ error: 'Not found' }, 404);
   }
 
-  private async listGroups() {
-    const all = await this.state.storage.list<{ id: string; name: string; createdBy: string; members: string[]; roomCode: string; createdAt?: number }>({ prefix: 'group:' });
-    const groups = [...all.values()].filter((g) => g.id === 'TEAM12' || (!isTestName(g.name) && !isTestName(g.createdBy)))
-      .map((g) => ({ ...g, members: (g.members || []).filter((m) => !isTestName(m)) }))
+  private async listGroups(username: string) {
+    const all = await this.state.storage.list<{ id: string; name: string; createdBy: string; members: string[]; roomCode: string; inviteCode?: string; createdAt?: number }>({ prefix: 'group:' });
+    const groups = [...all.values()]
+      .map((g) => (g.members || []).includes(username) ? g : { ...g, roomCode: '', inviteCode: undefined })
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
     if (!groups.some((g) => g.id === 'TEAM12')) {
       groups.unshift({ id: 'TEAM12', name: 'TEAM12', createdBy: 'Manager 12', members: [], roomCode: 'TEAM12' });
@@ -291,7 +491,20 @@ export class AuthDurableObject {
 
   private async makeToken(username: string): Promise<string> {
     const token = b64(crypto.getRandomValues(new Uint8Array(24)));
-    await this.state.storage.put(`session:${token}`, { username, createdAt: Date.now() });
+    const now = Date.now();
+    await this.state.storage.put(`session:${token}`, { username, createdAt: now, expiresAt: now + SESSION_TTL_MS });
     return token;
+  }
+
+  /** Login/signup response: token in body (Capacitor) + HttpOnly cookie (web). */
+  private async sessionResponse(username: string, status: number): Promise<Response> {
+    const token = await this.makeToken(username);
+    return new Response(JSON.stringify({ username, token }), {
+      status,
+      headers: {
+        'Content-Type': 'application/json',
+        'Set-Cookie': `voidchat_session=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+      },
+    });
   }
 }

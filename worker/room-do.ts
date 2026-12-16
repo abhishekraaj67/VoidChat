@@ -1,7 +1,7 @@
 /**
- * NEXUS Room Durable Object
+ * VoidChat Room Durable Object
  *
- * Implements an isolated, temporary, zero-knowledge real-time relay for a single room.
+ * Implements an isolated, temporary, encrypted real-time relay for a single room.
  *
  * Key Guarantees:
  * - Dual mode: Private rooms allow exactly 2 participants; Group rooms allow up to 10
@@ -39,6 +39,10 @@ const DEFAULT_INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
 
 interface ParticipantSession {
   participant: Participant;
+  /** Verified account username (token), when presented at join. */
+  verifiedUsername?: string;
+  /** False in onlyAdminsPost groups / channels for non-owner members. */
+  canPost: boolean;
   ws: CFWebSocket | WebSocket;
   rateLimiter: SlidingWindowRateLimiter;
   lastTypingBroadcast: number;
@@ -55,6 +59,61 @@ export class RoomDurableObject {
   private sessions: Map<CFWebSocket | WebSocket, ParticipantSession> = new Map();
   private inactivityTimeoutMs: number = DEFAULT_INACTIVITY_TIMEOUT_MS;
   private lastPersistedAt: number = 0;
+  /** Personal/Saved rooms: only these usernames may read/post/join. */
+  private allowedUsers: string[] | null = null;
+  /** Serializes chatlog/poll read-modify-write so parallel frames cannot lose entries. */
+  private writeQueue: Promise<unknown> = Promise.resolve();
+  private enqueueWrite<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.writeQueue.then(fn, fn);
+    this.writeQueue = run.catch(() => undefined);
+    return run;
+  }
+  private userAllowed(username: string | null): boolean {
+    if (!this.allowedUsers) return true;
+    return Boolean(username) && this.allowedUsers.includes((username as string).toLowerCase());
+  }
+
+  /** Append one history entry as its own key (no giant-value rewrite).
+   *  Entry size is capped: oversized ciphertext/plainText are not stored. */
+  private async appendChatlog(entry: Record<string, unknown>): Promise<void> {
+    const capped: Record<string, unknown> = { ...entry };
+    if (typeof capped.plainText === 'string') capped.plainText = capped.plainText.slice(0, 2000);
+    if (typeof capped.ciphertext === 'string' && capped.ciphertext.length > 65536) capped.ciphertext = null;
+    const dedupe = `${String(capped.senderId)}:${String(capped.recipientId ?? '')}:${String(capped.messageId)}`;
+    const key = `msg:${String(capped.storedAt).padStart(15, '0')}:${dedupe}`;
+    await this.enqueueWrite(async () => {
+      const existing = await this.state.storage.list({ prefix: 'msg:' });
+      for (const k of existing.keys()) if (k.endsWith(`:${dedupe}`)) return; // duplicate
+      await this.state.storage.put(key, capped);
+      if (existing.size >= 1100) { // prune oldest beyond the 1000 cap
+        const keys = [...existing.keys()].sort();
+        for (const k of keys.slice(0, existing.size - 999)) await this.state.storage.delete(k);
+      }
+    });
+  }
+
+  private async readChatlog(): Promise<Record<string, unknown>[]> {
+    const [legacy, perMessage] = await Promise.all([
+      this.state.storage.get<Record<string, unknown>[]>('chatlog'),
+      this.state.storage.list<Record<string, unknown>>({ prefix: 'msg:' }),
+    ]);
+    const seen = new Set<string>();
+    const merged: Record<string, unknown>[] = [];
+    for (const e of [...(legacy || []), ...[...perMessage.entries()].sort().map(([, v]) => v)]) {
+      const dedupe = `${String(e.senderId)}:${String(e.recipientId ?? '')}:${String(e.messageId)}`;
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      merged.push(e);
+    }
+    return merged.slice(-1000);
+  }
+
+  private async clearStoredHistory(): Promise<void> {
+    await this.state.storage.delete('chatlog');
+    await this.state.storage.delete('polls');
+    const msgs = await this.state.storage.list({ prefix: 'msg:' });
+    for (const k of msgs.keys()) await this.state.storage.delete(k);
+  }
 
   constructor(state: DurableObjectState, env: Record<string, unknown>) {
     this.state = state;
@@ -72,6 +131,7 @@ export class RoomDurableObject {
         mode?: RoomMode;
         createdAt: number;
         lastActiveAt: number;
+        allowedUsers?: string[];
       }>('meta');
 
       if (stored) {
@@ -79,6 +139,7 @@ export class RoomDurableObject {
         // Rooms created before dual-mode have no stored mode: they are private.
         this.mode = isRoomMode(stored.mode) ? stored.mode : 'private';
         this.createdAt = stored.createdAt;
+        this.allowedUsers = stored.allowedUsers?.length ? stored.allowedUsers : null;
         this.lastActiveAt = stored.lastActiveAt;
         this.lastPersistedAt = stored.lastActiveAt;
 
@@ -104,8 +165,18 @@ export class RoomDurableObject {
     const url = new URL(request.url);
 
     if (url.pathname === '/init' && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { roomCode?: string; mode?: unknown };
+      const body = (await request.json().catch(() => ({}))) as { roomCode?: string; mode?: unknown; allowedUsers?: unknown };
       const requestedCode = body.roomCode || url.searchParams.get('code') || '';
+      const allowedUsers = Array.isArray(body.allowedUsers)
+        ? body.allowedUsers.filter((u): u is string => typeof u === 'string').map((u) => u.toLowerCase()).slice(0, 10)
+        : null;
+      // Existing personal/saved room created before allowedUsers existed:
+      // bind it now instead of leaving it open.
+      if (allowedUsers?.length && this.isInitialized() && !this.isExpired() && !this.allowedUsers) {
+        this.allowedUsers = allowedUsers;
+        await this.persistMeta();
+        return new Response(JSON.stringify({ success: true, bound: true }), { headers: { 'Content-Type': 'application/json' } });
+      }
 
       // A generated code can collide with a live room. Never overwrite that
       // room's mode/metadata or orphan its participants; the Worker retries
@@ -124,7 +195,10 @@ export class RoomDurableObject {
         });
       }
 
+      // Expired/new room must not inherit the previous room's history.
+      await this.clearStoredHistory();
       this.roomCode = requestedCode;
+      this.allowedUsers = allowedUsers?.length ? allowedUsers : null;
       this.mode = isRoomMode(body.mode) ? body.mode : 'private';
       this.createdAt = Date.now();
       this.lastActiveAt = this.createdAt;
@@ -162,9 +236,15 @@ export class RoomDurableObject {
     }
 
     if (url.pathname === '/history') {
-      // Server-side chat storage (Abhishek, 2026-12-15): encrypted
-      // envelopes only — server never holds keys or plaintext.
-      const log = (await this.state.storage.get<unknown[]>('chatlog')) || [];
+      // Stored history (owner decision 2026-12-15): auth + membership are
+      // enforced by the worker (X-Username) and allowedUsers here.
+      if (!this.isInitialized() || this.isExpired()) {
+        return new Response(JSON.stringify({ error: 'Room not found or expired' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (!this.userAllowed(request.headers.get('X-Username'))) {
+        return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      }
+      const log = await this.readChatlog();
       return new Response(JSON.stringify({ roomCode: this.roomCode, count: log.length, messages: log }), {
         headers: { 'Content-Type': 'application/json' },
       });
@@ -177,75 +257,91 @@ export class RoomDurableObject {
       if (!this.isInitialized() || this.isExpired()) {
         return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
       }
-      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; senderId?: unknown; senderName?: unknown; text?: unknown; timestamp?: unknown };
+      const senderName = (request.headers.get('X-Username') || '').slice(0, 60);
+      if (!senderName) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      if (!this.userAllowed(senderName)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown };
       const text = typeof b.text === 'string' ? b.text.trim().slice(0, 2000) : '';
-      const senderName = typeof b.senderName === 'string' ? b.senderName.trim().slice(0, 60) : '';
-      if (!text || !senderName) {
+      if (!text) {
         return new Response(JSON.stringify({ error: 'Text required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
-      const messageId = typeof b.messageId === 'string' && b.messageId ? b.messageId.slice(0, 80) : `post-${Date.now()}`;
-      const timestamp = typeof b.timestamp === 'number' && Number.isFinite(b.timestamp) ? b.timestamp : Date.now();
+      // Server-issued id + timestamp: client values are not trusted for
+      // ordering or identity (clientMessageId kept only for correlation).
+      const messageId = `post-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const timestamp = Date.now();
       await this.touchActivity();
       try {
-        const log = (await this.state.storage.get<Record<string, unknown>[]>('chatlog')) || [];
-        if (!log.some((e) => e.messageId === messageId)) log.push({
-          messageId, senderId: typeof b.senderId === 'string' ? b.senderId : senderName,
-          senderName, recipientId: null, iv: null, ciphertext: null,
-          plainText: text, timestamp, storedAt: Date.now(),
+        await this.appendChatlog({
+          messageId, clientMessageId: typeof b.messageId === 'string' ? b.messageId.slice(0, 80) : null,
+          senderId: senderName, senderName, recipientId: null, iv: null, ciphertext: null,
+          plainText: text, timestamp, storedAt: timestamp,
         });
-        await this.state.storage.put('chatlog', log.slice(-1000));
-      } catch { /* storage failure must not break posting */ }
-      this.broadcast({ type: 'stored-message', messageId, senderId: typeof b.senderId === 'string' ? b.senderId : senderName, senderName, text, timestamp, expiresAt: this.expiresAt() });
-      return new Response(JSON.stringify({ ok: true, messageId }), { headers: { 'Content-Type': 'application/json' } });
+      } catch (err) {
+        console.error('chatlog store failed', err);
+        return new Response(JSON.stringify({ error: 'Could not store message. Retry.' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+      }
+      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, expiresAt: this.expiresAt() });
+      return new Response(JSON.stringify({ ok: true, messageId, timestamp }), { headers: { 'Content-Type': 'application/json' } });
     }
 
     // Phase 3 polls: create / vote / list. Stored in DO, results live.
     if (url.pathname === '/polls') {
+      if (!this.userAllowed(request.headers.get('X-Username'))) {
+        return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      }
       const polls = (await this.state.storage.get<Record<string, unknown>>('polls')) || {};
       return new Response(JSON.stringify({ polls: Object.values(polls) }), { headers: { 'Content-Type': 'application/json' } });
     }
     if (url.pathname === '/poll' && request.method === 'POST') {
-      const b = (await request.json().catch(() => ({}))) as { question?: unknown; options?: unknown; senderName?: unknown; senderId?: unknown };
+      const senderName = (request.headers.get('X-Username') || '').slice(0, 60);
+      if (!senderName) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      if (!this.userAllowed(senderName)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      const b = (await request.json().catch(() => ({}))) as { question?: unknown; options?: unknown };
       const question = typeof b.question === 'string' ? b.question.trim().slice(0, 200) : '';
       const options = Array.isArray(b.options) ? b.options.filter((o): o is string => typeof o === 'string' && !!o.trim()).map((o) => o.trim().slice(0, 80)).slice(0, 10) : [];
-      const senderName = typeof b.senderName === 'string' && b.senderName.trim() ? b.senderName.trim().slice(0, 60) : 'Unknown';
       if (!question || options.length < 2) return new Response(JSON.stringify({ error: 'Poll needs question + 2 options' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       if (!this.isInitialized() || this.isExpired()) {
-        // Auto-open as group so polls work in group/channel rooms.
-        this.roomCode = this.roomCode || 'POLLROOM'; this.mode = 'group';
-        this.createdAt = Date.now(); this.lastActiveAt = Date.now();
-        await this.state.storage.put('meta', { roomCode: this.roomCode, mode: this.mode, createdAt: this.createdAt, lastActiveAt: this.lastActiveAt });
+        return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
       }
       const pollId = `poll-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const poll = { id: pollId, question, options, votes: options.map(() => 0), voters: {} as Record<string, number>, createdBy: senderName, createdAt: Date.now() };
-      const polls = (await this.state.storage.get<Record<string, typeof poll>>('polls')) || {};
-      polls[pollId] = poll;
-      await this.state.storage.put('polls', polls);
+      await this.enqueueWrite(async () => {
+        const polls = (await this.state.storage.get<Record<string, typeof poll>>('polls')) || {};
+        polls[pollId] = poll;
+        const ids = Object.keys(polls);
+        if (ids.length > 100) for (const id of ids.slice(0, ids.length - 100)) delete polls[id];
+        await this.state.storage.put('polls', polls);
+      });
       await this.touchActivity();
       const messageId = `msg-${pollId}`;
       const text = `[[POLL:${pollId}]] ${question}`;
       try {
-        const log = (await this.state.storage.get<Record<string, unknown>[]>('chatlog')) || [];
-        if (!log.some((e) => e.messageId === messageId)) log.push({ messageId, senderId: typeof b.senderId === 'string' ? b.senderId : senderName, senderName, recipientId: null, iv: null, ciphertext: null, plainText: text, timestamp: Date.now(), storedAt: Date.now() });
-        await this.state.storage.put('chatlog', log.slice(-1000));
-      } catch { /* ignore */ }
-      this.broadcast({ type: 'stored-message', messageId, senderId: typeof b.senderId === 'string' ? b.senderId : senderName, senderName, text, timestamp: Date.now(), expiresAt: this.expiresAt() });
+        await this.appendChatlog({ messageId, senderId: senderName, senderName, recipientId: null, iv: null, ciphertext: null, plainText: text, timestamp: Date.now(), storedAt: Date.now() });
+      } catch (err) { console.error('poll chatlog store failed', err); }
+      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp: Date.now(), expiresAt: this.expiresAt() });
       return new Response(JSON.stringify({ poll }), { status: 201, headers: { 'Content-Type': 'application/json' } });
     }
     if (url.pathname === '/poll-vote' && request.method === 'POST') {
-      const b = (await request.json().catch(() => ({}))) as { pollId?: unknown; option?: unknown; username?: unknown };
-      const pollId = typeof b.pollId === 'string' ? b.pollId : '';
-      const option = typeof b.option === 'number' ? b.option : -1;
-      const username = typeof b.username === 'string' && b.username.trim() ? b.username.trim().slice(0, 60) : '';
-      const polls = (await this.state.storage.get<Record<string, { id: string; options: string[]; votes: number[]; voters: Record<string, number> }>>('polls')) || {};
-      const poll = polls[pollId];
-      if (!poll || !username || option < 0 || option >= poll.options.length) return new Response(JSON.stringify({ error: 'Invalid vote' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
-      const prev = poll.voters[username];
-      if (prev !== undefined && prev !== option) poll.votes[prev] = Math.max(0, poll.votes[prev] - 1);
-      if (prev !== option) poll.votes[option] += 1;
-      poll.voters[username] = option;
-      polls[pollId] = poll;
-      await this.state.storage.put('polls', polls);
+      const username = (request.headers.get('X-Username') || '').slice(0, 60);
+      if (!username) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      if (!this.userAllowed(username)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      const b = (await request.json().catch(() => ({}))) as { pollId?: unknown; option?: unknown };
+      const pollId = typeof b.pollId === 'string' ? b.pollId.slice(0, 80) : '';
+      const option = typeof b.option === 'number' && Number.isInteger(b.option) ? b.option : -1;
+      const result = await this.enqueueWrite(async () => {
+        const polls = (await this.state.storage.get<Record<string, { id: string; options: string[]; votes: number[]; voters: Record<string, number> }>>('polls')) || {};
+        const poll = polls[pollId];
+        if (!poll || option < 0 || option >= poll.options.length) return null;
+        const prev = poll.voters[username];
+        if (prev !== undefined && prev !== option) poll.votes[prev] = Math.max(0, poll.votes[prev] - 1);
+        if (prev !== option) poll.votes[option] += 1;
+        poll.voters[username] = option;
+        polls[pollId] = poll;
+        await this.state.storage.put('polls', polls);
+        return poll;
+      });
+      const poll = result;
+      if (!poll) return new Response(JSON.stringify({ error: 'Invalid vote' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       const totalVotes = poll.votes.reduce((a, v) => a + v, 0);
       this.broadcast({ type: 'poll-update', pollId, votes: poll.votes, totalVotes });
       return new Response(JSON.stringify({ poll, totalVotes }), { headers: { 'Content-Type': 'application/json' } });
@@ -280,7 +376,7 @@ export class RoomDurableObject {
           // ignore
         }
       } else {
-        this.handleWebSocket(server);
+        this.handleWebSocket(server, /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '');
       }
 
       return new Response(null, {
@@ -322,8 +418,9 @@ export class RoomDurableObject {
       this.createdAt = 0;
       this.lastActiveAt = 0;
       this.lastPersistedAt = 0;
-      // Keep the encrypted chat log for documentation; drop room meta only.
-      await this.state.storage.delete('meta');
+      this.allowedUsers = null;
+      // Ephemeral means ephemeral: chatlog and polls die with the room.
+      await this.state.storage.deleteAll();
     } else {
       await this.state.storage.setAlarm(this.lastActiveAt + this.inactivityTimeoutMs);
     }
@@ -349,6 +446,7 @@ export class RoomDurableObject {
       mode: this.mode,
       createdAt: this.createdAt,
       lastActiveAt: this.lastActiveAt,
+      allowedUsers: this.allowedUsers || undefined,
     });
   }
 
@@ -388,7 +486,7 @@ export class RoomDurableObject {
     }
   }
 
-  private handleWebSocket(ws: CFWebSocket | WebSocket): void {
+  private handleWebSocket(ws: CFWebSocket | WebSocket, cookieToken = ''): void {
     if ('accept' in ws && typeof (ws as CFWebSocket).accept === 'function') {
       (ws as CFWebSocket).accept();
     }
@@ -438,7 +536,7 @@ export class RoomDurableObject {
         // Activity/deadline handling lives in processMessage so frames that
         // carry expiresAt report the new deadline, not the previous one.
         const msg: ClientMessage = validation.sanitized;
-        await this.processMessage(ws, msg);
+        await this.processMessage(ws, msg, cookieToken);
       } catch (err) {
         this.sendTo(ws, {
           type: 'error',
@@ -466,7 +564,7 @@ export class RoomDurableObject {
     ws.addEventListener('error', handleCloseOrError);
   }
 
-  private async processMessage(ws: WebSocket, msg: ClientMessage): Promise<boolean> {
+  private async processMessage(ws: WebSocket, msg: ClientMessage, cookieToken = ''): Promise<boolean> {
     if (!this.isInitialized() || this.isExpired()) {
       this.sendTo(ws, {
         type: 'error',
@@ -536,6 +634,45 @@ export class RoomDurableObject {
           }
         }
 
+        // Identity + membership: verify the session token if presented.
+        // Personal/Saved rooms (allowedUsers) and known group/channel
+        // rooms require a verified member; ad-hoc typed-code rooms keep
+        // the code-as-credential model.
+        let verifiedUsername = '';
+        let canPost = true;
+        {
+          const accounts = (this.env as { ACCOUNTS?: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } } }).ACCOUNTS;
+          const presentedToken = msg.authToken || decodeURIComponent(cookieToken);
+          if (accounts && presentedToken) {
+            try {
+              const stub = accounts.get(accounts.idFromName('accounts'));
+              const res = await stub.fetch(new Request('https://do/verify', { headers: { Authorization: `Bearer ${presentedToken}` } }));
+              if (res.ok) verifiedUsername = ((await res.json()) as { username?: string }).username || '';
+            } catch (err) { console.error('token verify failed', err); }
+          }
+          if (this.allowedUsers && !this.userAllowed(verifiedUsername)) {
+            this.sendTo(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'This is a private chat. Login with the right account to join.' });
+            ws.close(4003, 'Unauthorized');
+            return false;
+          }
+          if (accounts && !this.allowedUsers) {
+            try {
+              const stub = accounts.get(accounts.idFromName('accounts'));
+              const res = await stub.fetch(new Request(
+                `https://do/room-access?roomCode=${encodeURIComponent(this.roomCode)}&u=${encodeURIComponent(verifiedUsername)}`));
+              if (res.ok) {
+                const access = (await res.json()) as { allowed?: boolean; canPost?: boolean; known?: boolean };
+                if (access.known && !access.allowed) {
+                  this.sendTo(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'Join this group/channel first.' });
+                  ws.close(4003, 'Unauthorized');
+                  return false;
+                }
+                if (access.known) canPost = Boolean(access.canPost);
+              }
+            } catch (err) { console.error('room-access check failed', err); }
+          }
+        }
+
         // Enforce this room's participant limit (2 private / 10 group)
         const maxParticipants = maxParticipantsForMode(this.mode);
         if (this.sessions.size >= maxParticipants && !this.sessions.has(ws)) {
@@ -556,6 +693,8 @@ export class RoomDurableObject {
 
         const session: ParticipantSession = {
           participant,
+          verifiedUsername: verifiedUsername || undefined,
+          canPost,
           ws,
           rateLimiter: new SlidingWindowRateLimiter({
             windowMs: 10 * 1000,
@@ -655,6 +794,14 @@ export class RoomDurableObject {
           });
           return false;
         }
+        if (!session.canPost) {
+          this.sendTo(ws, {
+            type: 'error', code: 'UNAUTHORIZED',
+            message: 'Only admins/the channel owner can post here.',
+            messageId: msg.messageId,
+          });
+          return false;
+        }
         if (this.mode === 'group' && !msg.recipientId) {
           this.sendTo(ws, {
             type: 'error',
@@ -700,6 +847,7 @@ export class RoomDurableObject {
           iv: msg.iv,
           ciphertext: msg.ciphertext,
           timestamp: msg.timestamp,
+          ...(msg.seq !== undefined ? { seq: msg.seq } : {}),
           expiresAt: this.expiresAt(),
         };
         if (msg.recipientId) {
@@ -729,13 +877,14 @@ export class RoomDurableObject {
           }
           this.broadcastExcept(ws, envelope);
         }
-        // Store encrypted envelope server-side for documentation record.
+        // Store envelope server-side for the history record (auth-gated).
+        // Stored senderName is the verified username when known, never a
+        // spoofable display name, for group/channel/personal history.
         try {
-          const log = (await this.state.storage.get<Record<string, unknown>[]>('chatlog')) || [];
-          if (!log.some((e) => e.messageId === msg.messageId)) log.push({
+          await this.appendChatlog({
             messageId: msg.messageId,
             senderId: session.participant.id,
-            senderName: session.participant.displayName,
+            senderName: session.verifiedUsername || session.participant.displayName,
             recipientId: msg.recipientId || null,
             iv: msg.iv,
             ciphertext: msg.ciphertext,
@@ -743,8 +892,7 @@ export class RoomDurableObject {
             timestamp: msg.timestamp,
             storedAt: Date.now(),
           });
-          await this.state.storage.put('chatlog', log.slice(-1000));
-        } catch { /* storage failure must not break chat */ }
+        } catch (err) { console.error('chatlog store failed', err); }
         return true;
       }
 

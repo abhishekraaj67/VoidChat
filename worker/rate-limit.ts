@@ -1,5 +1,5 @@
 /**
- * NEXUS Rate Limiter
+ * VoidChat Rate Limiter
  *
  * Provides in-memory sliding window rate limiting.
  * Protects against:
@@ -58,6 +58,11 @@ export class SlidingWindowRateLimiter {
       };
     }
 
+    // Hard cap on tracked keys: evict oldest-inserted beyond 10000.
+    if (!this.timestamps.has(key) && this.timestamps.size >= 10000) {
+      const oldestKey = this.timestamps.keys().next().value;
+      if (oldestKey !== undefined) this.timestamps.delete(oldestKey);
+    }
     // Record request
     list.push(now);
     this.timestamps.set(key, list);
@@ -91,8 +96,9 @@ export class SlidingWindowRateLimiter {
    * Periodic pruning of inactive keys to prevent memory leaks.
    */
   private cleanup(now: number): void {
-    // Prune regularly, not only after thousands of keys accumulate.
-    if (this.timestamps.size <= 2000 && now - this.lastCleanupAt < this.windowMs) return;
+    // Time-gated: at most one O(n) sweep per minute, whatever the map
+    // size (previously a large map made every request pay O(n)).
+    if (now - this.lastCleanupAt < 60_000) return;
     this.lastCleanupAt = now;
     const windowStart = now - this.windowMs;
     for (const [k, list] of this.timestamps.entries()) {
@@ -125,7 +131,7 @@ export const roomInfoLimiter = new SlidingWindowRateLimiter({
   maxRequests: 90,
 });
 
-export const messageLimiter = new SlidingWindowRateLimiter({
-  windowMs: 10 * 1000, // 10 seconds
-  maxRequests: 30,     // 30 messages per 10s per participant
+export const authLimiter = new SlidingWindowRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  maxRequests: 20, // login/signup attempts per 5 min per IP (fallback; native binding preferred)
 });

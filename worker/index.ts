@@ -1,5 +1,5 @@
 /**
- * NEXUS Cloudflare Worker
+ * VoidChat Cloudflare Worker
  *
  * Edge router routing HTTP and WebSocket connections to isolated Room Durable Objects.
  */
@@ -8,15 +8,14 @@ import { Env } from './types.ts';
 import { RoomDurableObject } from './room-do.ts';
 import { AuthDurableObject } from './auth-do.ts';
 import { generateRoomCode, normalizeRoomCode, isValidRoomCode } from '../src/utils/room-code.ts';
-import { roomCreationLimiter, joinAttemptLimiter, roomInfoLimiter } from './rate-limit.ts';
+import { roomCreationLimiter, joinAttemptLimiter, roomInfoLimiter, authLimiter } from './rate-limit.ts';
 import { isRoomMode, maxParticipantsForMode, RoomMode } from '../src/types/protocol.ts';
 
 export { RoomDurableObject, AuthDurableObject };
 
 function getClientIp(request: Request): string {
-  return request.headers.get('cf-connecting-ip') ||
-    request.headers.get('x-forwarded-for')?.split(',')[0].trim() ||
-    '127.0.0.1';
+  // Only Cloudflare's header is trustworthy; x-forwarded-for is spoofable.
+  return request.headers.get('cf-connecting-ip') || '127.0.0.1';
 }
 
 function applySecurityHeaders(headers: Headers, allowedOrigin?: string | null): void {
@@ -29,7 +28,7 @@ function applySecurityHeaders(headers: Headers, allowedOrigin?: string | null): 
   headers.set('Cross-Origin-Resource-Policy', 'same-origin');
   headers.set(
     'Content-Security-Policy',
-    "default-src 'self'; connect-src 'self' https: http: ws: wss: blob:; font-src 'self' https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';"
+    "default-src 'self'; connect-src 'self' wss://voidchat.bholu12.workers.dev https://voidchat.bholu12.workers.dev; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';"
   );
   if (allowedOrigin) {
     headers.set('Access-Control-Allow-Origin', allowedOrigin);
@@ -43,7 +42,9 @@ function isOriginAllowed(origin: string | null, url: URL): boolean {
   try {
     const parsed = new URL(origin);
     if (parsed.protocol === 'capacitor:' && parsed.hostname === 'localhost') return true;
+    // Localhost origins only when the worker itself runs locally (dev).
     if (
+      (url.hostname === 'localhost' || url.hostname === '127.0.0.1') &&
       (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
       (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
     ) {
@@ -55,8 +56,63 @@ function isOriginAllowed(origin: string | null, url: URL): boolean {
   return false;
 }
 
+type AuthInfo = { username: string; blocked: string[] };
+async function verifyAuth(request: Request, env: Env): Promise<AuthInfo | null> {
+  const stub = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
+  const res = await stub.fetch(new Request('https://do/verify', {
+    headers: {
+      Authorization: request.headers.get('Authorization') || '',
+      Cookie: request.headers.get('Cookie') || '',
+    },
+  }));
+  if (!res.ok) return null;
+  return (await res.json()) as AuthInfo;
+}
+async function rateAllowed(
+  binding: { limit(o: { key: string }): Promise<{ success: boolean }> } | undefined,
+  key: string,
+  fallback: { check(k: string): { allowed: boolean } },
+): Promise<boolean> {
+  if (binding) {
+    try { return (await binding.limit({ key })).success; } catch { /* fall back */ }
+  }
+  return fallback.check(key).allowed;
+}
+/** Read a request body with a hard cap; null = too large. */
+async function readBodyCapped(request: Request, maxBytes: number): Promise<string | null> {
+  const declared = Number(request.headers.get('Content-Length') || 0);
+  if (declared > maxBytes) return null;
+  const text = await request.text();
+  return text.length > maxBytes ? null : text;
+}
+function tooLarge(headers: Headers): Response {
+  return new Response(JSON.stringify({ error: 'Request body too large' }), { status: 413, headers });
+}
+type RoomAccess = { allowed?: boolean; canPost?: boolean; known?: boolean };
+async function roomAccess(env: Env, roomCode: string, username: string): Promise<RoomAccess> {
+  const accounts = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
+  const res = await accounts.fetch(new Request(
+    `https://do/room-access?roomCode=${encodeURIComponent(roomCode)}&u=${encodeURIComponent(username)}`));
+  return (await res.json().catch(() => ({}))) as RoomAccess;
+}
+function unauthorized(headers: Headers): Response {
+  return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      return await handleFetch(request, env);
+    } catch (err) {
+      console.error('worker fetch failed', err);
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      applySecurityHeaders(headers);
+      return new Response(JSON.stringify({ error: 'Internal server error' }), { status: 500, headers });
+    }
+  },
+};
+
+async function handleFetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const clientIp = getClientIp(request);
     const origin = request.headers.get('Origin');
@@ -89,11 +145,33 @@ export default {
     }
 
     // Auth: POST /api/auth/signup | /api/auth/login
+    if (url.pathname === '/api/auth/logout' && request.method === 'POST') {
+      const stub = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
+      const res = await stub.fetch(new Request('https://do/logout', {
+        method: 'POST',
+        headers: { Authorization: request.headers.get('Authorization') || '', Cookie: request.headers.get('Cookie') || '' },
+      }));
+      const headers = new Headers(res.headers);
+      applySecurityHeaders(headers, effectiveCorsOrigin);
+      return new Response(res.body, { status: res.status, headers });
+    }
     if ((url.pathname === '/api/auth/signup' || url.pathname === '/api/auth/login') && request.method === 'POST') {
+      const authAllowed = await rateAllowed(env.AUTH_LIMITER, `auth:${clientIp}`, authLimiter);
+      if (!authAllowed) {
+        const headers = new Headers({ 'Content-Type': 'application/json', 'Retry-After': '60' });
+        applySecurityHeaders(headers, effectiveCorsOrigin);
+        return new Response(JSON.stringify({ error: 'Too many attempts. Please wait and try again.' }), { status: 429, headers });
+      }
       const stub = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
       const action = url.pathname.endsWith('signup') ? '/signup' : '/login';
+      const authBody = await readBodyCapped(request, 16 * 1024);
+      if (authBody === null) {
+        const headers = new Headers({ 'Content-Type': 'application/json' });
+        applySecurityHeaders(headers, effectiveCorsOrigin);
+        return tooLarge(headers);
+      }
       const res = await stub.fetch(new Request(`https://do${action}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: await request.text(),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: authBody,
       }));
       const headers = new Headers(res.headers);
       applySecurityHeaders(headers, effectiveCorsOrigin);
@@ -104,44 +182,66 @@ export default {
     if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/stories' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe') {
       const stub = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
       const path = url.pathname.replace('/api', '') + url.search;
+      const accountBody = request.method === 'POST' ? await readBodyCapped(request, 600 * 1024) : undefined;
+      if (accountBody === null) {
+        const headers = new Headers({ 'Content-Type': 'application/json' });
+        applySecurityHeaders(headers, effectiveCorsOrigin);
+        return tooLarge(headers);
+      }
       const res = await stub.fetch(new Request(`https://do${path}`, {
         method: request.method,
-        headers: { 'Content-Type': 'application/json', Authorization: request.headers.get('Authorization') || '' },
-        body: request.method === 'POST' ? await request.text() : undefined,
+        headers: { 'Content-Type': 'application/json', Authorization: request.headers.get('Authorization') || '', Cookie: request.headers.get('Cookie') || '' },
+        body: accountBody,
       }));
       const headers = new Headers(res.headers);
       applySecurityHeaders(headers, effectiveCorsOrigin);
       return new Response(res.body, { status: res.status, headers });
     }
     if (url.pathname === '/api/personal' && request.method === 'POST') {
-      const b = (await request.json().catch(() => ({}))) as { me?: unknown; other?: unknown };
-      const me = typeof b.me === 'string' ? b.me.trim().toLowerCase() : '';
-      const other = typeof b.other === 'string' ? b.other.trim().toLowerCase() : '';
       const headers = new Headers({ 'Content-Type': 'application/json' });
       applySecurityHeaders(headers, effectiveCorsOrigin);
-      if (!me || !other || me === other) {
+      const auth = await verifyAuth(request, env);
+      if (!auth) return unauthorized(headers);
+      const b = (await request.json().catch(() => ({}))) as { other?: unknown };
+      const me = auth.username.toLowerCase();
+      const other = typeof b.other === 'string' ? b.other.trim().toLowerCase() : '';
+      if (!other || me === other) {
         return new Response(JSON.stringify({ error: 'Pick another user' }), { status: 400, headers });
+      }
+      const accounts = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
+      const existsRes = await accounts.fetch(new Request(`https://do/exists?u=${encodeURIComponent(other)}`));
+      const exists = (await existsRes.json().catch(() => ({}))) as { exists?: boolean; blocked?: string[] };
+      if (!exists.exists) return new Response(JSON.stringify({ error: 'User not found' }), { status: 404, headers });
+      if ((auth.blocked || []).map((u) => u.toLowerCase()).includes(other) ||
+          (exists.blocked || []).map((u) => u.toLowerCase()).includes(me)) {
+        return new Response(JSON.stringify({ error: 'Chat unavailable' }), { status: 403, headers });
       }
       const pair = [me, other].sort().join(':');
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`personal:${pair}`));
       const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
       const roomCode = `P${hex.slice(0, 11)}`;
       const stub = env.ROOMS.get(env.ROOMS.idFromName(roomCode));
-      const info = await stub.fetch(new Request(`https://do/info?code=${roomCode}`));
-      if (!info.ok) {
-        await stub.fetch(new Request('https://do/init', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ roomCode, mode: 'private' }),
-        }));
-      }
+      // Init binds allowedUsers; on an existing room it binds if missing.
+      await stub.fetch(new Request('https://do/init', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomCode, mode: 'private', allowedUsers: [me, other] }),
+      }));
       return new Response(JSON.stringify({ roomCode, mode: 'private' }), { headers });
     }
     if ((url.pathname === '/api/group-open' || url.pathname === '/api/channel-open') && request.method === 'POST') {
-      const b = (await request.json().catch(() => ({}))) as { roomCode?: unknown };
-      const roomCode = normalizeRoomCode(typeof b.roomCode === 'string' ? b.roomCode : '');
       const headers = new Headers({ 'Content-Type': 'application/json' });
       applySecurityHeaders(headers, effectiveCorsOrigin);
+      const auth = await verifyAuth(request, env);
+      if (!auth) return unauthorized(headers);
+      const b = (await request.json().catch(() => ({}))) as { roomCode?: unknown };
+      const roomCode = normalizeRoomCode(typeof b.roomCode === 'string' ? b.roomCode : '');
       if (!isValidRoomCode(roomCode)) return new Response(JSON.stringify({ error: 'Invalid group' }), { status: 400, headers });
+      const accounts = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
+      const accessRes = await accounts.fetch(new Request(`https://do/room-access?roomCode=${encodeURIComponent(roomCode)}`, {
+        headers: { Authorization: request.headers.get('Authorization') || '', Cookie: request.headers.get('Cookie') || '' },
+      }));
+      const access = (await accessRes.json().catch(() => ({}))) as { allowed?: boolean };
+      if (!access.allowed) return new Response(JSON.stringify({ error: 'Join the group/channel first' }), { status: 403, headers });
       const stub = env.ROOMS.get(env.ROOMS.idFromName(roomCode));
       const info = await stub.fetch(new Request(`https://do/info?code=${roomCode}`));
       if (!info.ok) {
@@ -153,34 +253,31 @@ export default {
       return new Response(JSON.stringify({ roomCode, mode: 'group' }), { headers });
     }
 
-    // Saved Messages (Phase 2): personal self-chat, deterministic room.
+    // Saved Messages: personal self-chat, deterministic room, owner-bound.
     if (url.pathname === '/api/saved' && request.method === 'POST') {
-      const b = (await request.json().catch(() => ({}))) as { me?: unknown };
-      const me = typeof b.me === 'string' ? b.me.trim().toLowerCase() : '';
       const headers = new Headers({ 'Content-Type': 'application/json' });
       applySecurityHeaders(headers, effectiveCorsOrigin);
-      if (!me) return new Response(JSON.stringify({ error: 'Login required' }), { status: 400, headers });
+      const auth = await verifyAuth(request, env);
+      if (!auth) return unauthorized(headers);
+      const me = auth.username.toLowerCase();
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`saved:${me}`));
       const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
       const roomCode = `S${hex.slice(0, 11)}`;
       const stub = env.ROOMS.get(env.ROOMS.idFromName(roomCode));
-      const info = await stub.fetch(new Request(`https://do/info?code=${roomCode}`));
-      if (!info.ok) {
-        await stub.fetch(new Request('https://do/init', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ roomCode, mode: 'group' }),
-        }));
-      }
+      await stub.fetch(new Request('https://do/init', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomCode, mode: 'group', allowedUsers: [me] }),
+      }));
       return new Response(JSON.stringify({ roomCode, mode: 'group' }), { headers });
     }
 
     // 1. POST /api/rooms - Create a new ephemeral room
     if (url.pathname === '/api/rooms' && request.method === 'POST') {
-      const rateCheck = roomCreationLimiter.check(clientIp);
-      if (!rateCheck.allowed) {
+      const createAllowed = await rateAllowed(env.ROOM_LIMITER, `create:${clientIp}`, roomCreationLimiter);
+      if (!createAllowed) {
         const rateLimitHeaders = new Headers({
           'Content-Type': 'application/json',
-          'Retry-After': Math.ceil(rateCheck.retryAfterMs / 1000).toString(),
+          'Retry-After': '60',
         });
         applySecurityHeaders(rateLimitHeaders, effectiveCorsOrigin);
         return new Response(
@@ -309,10 +406,11 @@ export default {
 
       // Info polling and WebSocket joins have separate budgets so waiting-
       // room presence checks cannot starve a peer trying to join.
-      const rateCheck = action === 'info'
-        ? roomInfoLimiter.check(clientIp)
-        : joinAttemptLimiter.check(clientIp);
-      if (!rateCheck.allowed) {
+      const joinAllowed = await rateAllowed(
+        env.ROOM_LIMITER, `${action}:${clientIp}`,
+        action === 'info' ? roomInfoLimiter : joinAttemptLimiter,
+      );
+      if (!joinAllowed) {
         const errResp = new Response(
           JSON.stringify({ error: 'Too many attempts. Please wait a moment.' }),
           { status: 429, headers: { 'Content-Type': 'application/json' } }
@@ -325,6 +423,12 @@ export default {
       const roomStub = env.ROOMS.get(doId);
 
       if (action === 'ensure' && request.method === 'POST') {
+        const auth = await verifyAuth(request, env);
+        if (!auth) {
+          const headers = new Headers({ 'Content-Type': 'application/json' });
+          applySecurityHeaders(headers, effectiveCorsOrigin);
+          return unauthorized(headers);
+        }
         // Code-as-room (Abhishek, 2026-12-14): any typed code joins —
         // if the room does not exist yet, create it as a group room.
         const infoRes = await roomStub.fetch(new Request(`https://do/info?code=${roomCode}`));
@@ -349,33 +453,37 @@ export default {
         return new Response(JSON.stringify({ error: 'Could not create room. Please retry.' }), { status: 503, headers });
       }
 
-      if (action === 'history') {
-        const doResponse = await roomStub.fetch(new Request('https://do/history'));
-        const headers = new Headers(doResponse.headers);
-        applySecurityHeaders(headers, effectiveCorsOrigin);
-        return new Response(doResponse.body, { status: doResponse.status, headers });
-      }
-
-      if (action === 'post' && request.method === 'POST') {
-        // Stored post (channels / Saved Messages): no peer needed.
-        const doResponse = await roomStub.fetch(new Request('https://do/post', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: await request.text(),
-        }));
-        const headers = new Headers(doResponse.headers);
-        applySecurityHeaders(headers, effectiveCorsOrigin);
-        return new Response(doResponse.body, { status: doResponse.status, headers });
-      }
-
-      if (action === 'poll' || action === 'poll-vote' || action === 'polls') {
+      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls') {
+        const auth = await verifyAuth(request, env);
+        if (!auth) {
+          const headers = new Headers({ 'Content-Type': 'application/json' });
+          applySecurityHeaders(headers, effectiveCorsOrigin);
+          return unauthorized(headers);
+        }
+        // Known group/channel rooms: membership required for history,
+        // polls and posting; onlyAdminsPost/channel-owner enforced via
+        // canPost. Unknown codes are ad-hoc/personal rooms, gated by
+        // allowedUsers inside the room DO.
+        const access = await roomAccess(env, roomCode, auth.username);
+        const gateHeaders = new Headers({ 'Content-Type': 'application/json' });
+        applySecurityHeaders(gateHeaders, effectiveCorsOrigin);
+        if (access.known && !access.allowed) {
+          return new Response(JSON.stringify({ error: 'Join this group/channel first' }), { status: 403, headers: gateHeaders });
+        }
+        if (access.known && (action === 'post' || action === 'poll') && !access.canPost) {
+          return new Response(JSON.stringify({ error: 'Only admins/the channel owner can post here' }), { status: 403, headers: gateHeaders });
+        }
+        const roomBody = request.method === 'POST' ? await readBodyCapped(request, 64 * 1024) : undefined;
+        if (roomBody === null) return tooLarge(gateHeaders);
         const doResponse = await roomStub.fetch(new Request(`https://do/${action}`, {
-          method: request.method, headers: { 'Content-Type': 'application/json' },
-          body: request.method === 'POST' ? await request.text() : undefined,
+          method: request.method,
+          headers: { 'Content-Type': 'application/json', 'X-Username': auth.username },
+          body: roomBody,
         }));
         const headers = new Headers(doResponse.headers);
         applySecurityHeaders(headers, effectiveCorsOrigin);
         return new Response(doResponse.body, { status: doResponse.status, headers });
       }
-
       if (action === 'info') {
         const doResponse = await roomStub.fetch(new Request(`https://do/info?code=${roomCode}`));
         const headers = new Headers(doResponse.headers);
@@ -438,6 +546,5 @@ export default {
 
     const gatewayHeaders = new Headers();
     applySecurityHeaders(gatewayHeaders, effectiveCorsOrigin);
-    return new Response('NEXUS API Gateway', { status: 200, headers: gatewayHeaders });
-  },
-};
+    return new Response('VoidChat API Gateway', { status: 200, headers: gatewayHeaders });
+}

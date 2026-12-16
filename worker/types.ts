@@ -2,8 +2,6 @@
  * Cloudflare Worker & Durable Object Environment Types
  */
 
-import { Participant } from '../src/types/protocol.ts';
-
 export interface DurableObjectStorage {
   get<T = unknown>(key: string): Promise<T | undefined>;
   put<T = unknown>(key: string, value: T): Promise<void>;
@@ -34,19 +32,17 @@ export interface DurableObjectNamespace {
   get(id: DurableObjectId): DurableObjectStub;
 }
 
+export interface RateLimitBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
 export interface Env {
+  AUTH_LIMITER?: RateLimitBinding;
+  ROOM_LIMITER?: RateLimitBinding;
   ROOMS: DurableObjectNamespace;
   ACCOUNTS: DurableObjectNamespace;
-  TEAM_BUS?: DurableObjectNamespace;
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
   ENVIRONMENT?: string;
   INACTIVITY_TIMEOUT_MS?: string;
-  CORS_ALLOW_ORIGIN?: string;
 }
 
-export interface StoredRoomState {
-  roomCode: string;
-  createdAt: number;
-  lastActiveAt: number;
-  participants: Participant[];
-}
