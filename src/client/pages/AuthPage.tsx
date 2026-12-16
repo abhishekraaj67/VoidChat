@@ -9,6 +9,7 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState('');
   const [need2fa, setNeed2fa] = useState(false);
+  const [useRecovery, setUseRecovery] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setError('');
@@ -45,8 +46,15 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
           className="w-full bg-[#242F3D] rounded-xl px-4 py-3.5 outline-none ring-1 ring-transparent focus:ring-[#3390EC] transition-shadow placeholder:text-[#8B9BAB]" />
         <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={mode === 'signup' ? 'Password (min 10 characters)' : 'Password'} aria-label="Password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required
           className="w-full bg-[#242F3D] rounded-xl px-4 py-3.5 outline-none ring-1 ring-transparent focus:ring-[#3390EC] transition-shadow placeholder:text-[#8B9BAB]" />
-        {need2fa && <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="2FA code (6 digits)" inputMode="numeric" autoComplete="one-time-code" aria-label="Two-factor code"
+        {need2fa && <input value={code} onChange={(e) => setCode(e.target.value)}
+          placeholder={useRecovery ? 'Recovery code (XXXX-XXXX-XXXX)' : '2FA code (6 digits)'}
+          inputMode={useRecovery ? 'text' : 'numeric'} autoComplete={useRecovery ? 'off' : 'one-time-code'}
+          autoCapitalize="characters" spellCheck={false} aria-label={useRecovery ? 'Recovery code' : 'Two-factor code'}
           className="w-full bg-[#242F3D] rounded-xl px-4 py-3 outline-none placeholder:text-[#8B9BAB]" />}
+        {need2fa && <button type="button" onClick={() => { setUseRecovery((v) => !v); setCode(''); }}
+          className="w-full text-sm text-[#3390EC] cursor-pointer">
+          {useRecovery ? 'Use authenticator code instead' : 'Lost your authenticator? Use a recovery code'}
+        </button>}
         {error && <p role="alert" className="rounded-xl bg-rose-950/50 border border-rose-800/60 px-4 py-2.5 text-sm text-rose-200">{error}</p>}
         <button type="submit" disabled={busy} aria-busy={busy} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] active:scale-[0.99] font-medium rounded-xl py-3.5 cursor-pointer disabled:opacity-60 transition">
           {busy ? 'Please wait…' : mode === 'login' ? 'Log In' : 'Sign Up'}
