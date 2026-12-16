@@ -1,15 +1,14 @@
 /**
- * Standalone Production Server for NEXUS
- *
- * Runs on Port 3000, serving static assets from dist/ and
- * mounting the zero-knowledge WebSocket relay.
+ * DEV-ONLY standalone server for VoidChat (local testing).
+ * Production is the Cloudflare Worker (worker/index.ts) — this Express
+ * relay has no accounts/auth and must never be deployed publicly.
  */
 
 import http from 'http';
 import path from 'path';
 import express from 'express';
 import { fileURLToPath } from 'url';
-import { NexusRelayServer } from './server/relay.ts';
+import { VoidChatRelayServer } from './server/relay.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,7 +16,7 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 const server = http.createServer(app);
-const relay = new NexusRelayServer();
+const relay = new VoidChatRelayServer();
 
 // Security headers
 app.use((req, res, next) => {
@@ -27,7 +26,7 @@ app.use((req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; connect-src 'self' ws: wss: blob:; font-src 'self' https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';"
+    "default-src 'self'; connect-src 'self' ws://localhost:* wss://voidchat.bholu12.workers.dev https://voidchat.bholu12.workers.dev; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';"
   );
   next();
 });
@@ -83,5 +82,5 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`NEXUS server running on http://0.0.0.0:${PORT}`);
+  console.log(`VoidChat DEV server (no auth, local only) on http://0.0.0.0:${PORT}`);
 });
