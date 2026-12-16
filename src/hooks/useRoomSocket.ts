@@ -1675,10 +1675,10 @@ export function useRoomSocket({
         showError('That attachment type or size is not supported.');
         return false;
       }
-      if (storedChat) {
-        // Channel post/comment or Saved Messages note: stored server-side,
-        // works with nobody else online. Text only in Phase 2.
-        if (!trimmed.trim()) { showError('Only text posts in channels for now.'); return false; }
+      if (storedChat && !file) {
+        // Telegram cloud model: stored server-side, works with nobody
+        // else online; the other person reads it when they open the chat.
+        if (!trimmed.trim()) return false;
         const messageId = randomId('msg');
         const timestamp = Date.now();
         updateTimeline((prev) => [...prev, {
