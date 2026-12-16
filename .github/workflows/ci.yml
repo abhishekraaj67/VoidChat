@@ -1,0 +1,38 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      # Coverage is reported, not gated yet. Ratchet plan: once the
+      # baseline is stable for a few runs, add coverage thresholds
+      # just below the observed numbers and raise them over time.
+      - run: npm run test:coverage
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: coverage/
+          if-no-files-found: ignore
+      - run: npm run build
+      # Validate the Worker bundle/config without deploying.
+      - run: npx wrangler deploy --dry-run
+      # Dependency CVEs: visible but non-blocking until triaged.
+      - run: npm audit --audit-level=high
+        continue-on-error: true
