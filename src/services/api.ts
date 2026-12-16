@@ -438,7 +438,7 @@ export async function listPolls(roomCode: string): Promise<ChatPoll[]> {
 }
 
 /** Phase 4: profile / privacy / blocked / sessions / 2FA. */
-export interface Profile { username: string; displayName: string; bio: string; photo: string; privacy: { lastSeen: string; photo: string }; blocked: string[]; totpEnabled: boolean }
+export interface Profile { username: string; displayName: string; bio: string; photo: string; privacy: { lastSeen: string; photo: string }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number }
 export async function getProfile(): Promise<Profile> {
   const data = await apiJson('/api/profile');
   const p = isRecord(data) ? data.profile : undefined;
@@ -458,6 +458,7 @@ export async function getProfile(): Promise<Profile> {
       : { lastSeen: 'everyone', photo: 'everyone' },
     blocked: stringArray(p.blocked),
     totpEnabled: Boolean(p.totpEnabled),
+    recoveryCodesRemaining: isFiniteNumber(p.recoveryCodesRemaining) ? p.recoveryCodesRemaining : 0,
   };
 }
 export async function updateProfile(body: Record<string, unknown>): Promise<void> { await apiJson('/api/profile', { method: 'POST', body: JSON.stringify(body) }); }
@@ -481,7 +482,14 @@ export async function setup2fa(password: string, code?: string): Promise<{secret
   }
   return { secret: data.secret, otpauth: data.otpauth };
 }
-export async function enable2fa(code: string, password: string): Promise<void> { await apiJson('/api/2fa/enable', { method: 'POST', body: JSON.stringify({ code, password }) }); }
+export async function enable2fa(code: string, password: string): Promise<{ recoveryCodes: string[] }> {
+  const data = await apiJson('/api/2fa/enable', { method: 'POST', body: JSON.stringify({ code, password }) });
+  return { recoveryCodes: isRecord(data) ? stringArray(data.recoveryCodes) : [] };
+}
+export async function regenerateRecoveryCodes(code: string, password: string): Promise<{ recoveryCodes: string[] }> {
+  const data = await apiJson('/api/2fa/recovery/regenerate', { method: 'POST', body: JSON.stringify({ code, password }) });
+  return { recoveryCodes: isRecord(data) ? stringArray(data.recoveryCodes) : [] };
+}
 export async function disable2fa(code: string, password: string): Promise<void> { await apiJson('/api/2fa/disable', { method: 'POST', body: JSON.stringify({ code, password }) }); }
 export async function logout(): Promise<void> {
   await apiJson('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => undefined);
