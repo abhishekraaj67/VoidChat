@@ -56,6 +56,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [groups, setGroups] = useState<ChatGroup[]>([]);
   const [channels, setChannels] = useState<ChatChannel[]>([]);
   const [creating, setCreating] = useState<'group' | 'channel' | null>(null);
+  const [newPrivate, setNewPrivate] = useState(false);
+  const [createBusy, setCreateBusy] = useState(false);
+  // Stable per submit-intent: a retry after a timeout reuses the id, so
+  // the server returns the same group/channel instead of a duplicate.
+  const createRequestRef = useRef('');
   const [newName, setNewName] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -127,7 +132,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       })),
       ...groups.map((g): Entry => ({
         key: `group:${g.id}`, kind: 'group', name: g.name,
-        preview: (g.memberCount ?? g.members.length) ? `${g.memberCount ?? g.members.length} members` : 'Tap to open', roomCode: g.roomCode,
+        preview: `${g.visibility === 'private' ? '🔒 ' : ''}${(g.memberCount ?? g.members.length) ? `${g.memberCount ?? g.members.length} members` : 'Tap to open'}`, roomCode: g.roomCode,
         time: (g as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenGroup(g),
       })),
       ...users.filter((u) => !u.endsWith('_bot')).map((u): Entry => ({
@@ -156,11 +161,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const make = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim() || !creating) return;
+    if (!newName.trim() || !creating || createBusy) return; // double-submit guard
+    if (!createRequestRef.current) {
+      createRequestRef.current = (globalThis.crypto?.randomUUID?.() || `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+    }
+    setCreateBusy(true);
     try {
-      if (creating === 'group') { const g = await createGroup(newName.trim(), username); setNewName(''); setCreating(null); onOpenGroup(g); }
-      else { const c = await createChannel(newName.trim(), username); setNewName(''); setCreating(null); onOpenChannel(c); }
+      if (creating === 'group') { const g = await createGroup(newName.trim(), username, { visibility: newPrivate ? 'private' : 'public', requestId: createRequestRef.current }); setNewName(''); setNewPrivate(false); setCreating(null); createRequestRef.current = ''; onOpenGroup(g); }
+      else { const c = await createChannel(newName.trim(), username, { requestId: createRequestRef.current }); setNewName(''); setCreating(null); createRequestRef.current = ''; onOpenChannel(c); }
     } catch (err) { setError(err instanceof Error ? err.message : 'Failed'); }
+    finally { setCreateBusy(false); }
   };
   const addStory = () => {
     const text = window.prompt('Story text (24h, max 280 characters)');
@@ -356,12 +366,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </nav>
         {error && <p className="px-4 text-sm text-red-400">{error}</p>}
         {creating && (
-          <form onSubmit={make} className="p-3 flex gap-2 border-t border-black/40">
-            <input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)}
-              placeholder={creating === 'group' ? 'Group name' : 'Channel name'}
-              className="flex-1 bg-[#242F3D] rounded-full px-4 py-2.5 outline-none text-sm placeholder:text-[#8B9BAB]" />
-            <button className="bg-[#3390EC] hover:bg-[#2B7CD3] text-white font-medium text-sm rounded-full px-4 cursor-pointer">Create</button>
-            <button type="button" onClick={() => setCreating(null)} className="text-[#8B9BAB] text-sm px-2 cursor-pointer">Cancel</button>
+          <form onSubmit={make} className="p-3 border-t border-black/40">
+            <div className="flex gap-2">
+              <input autoFocus value={newName} onChange={(e) => { setNewName(e.target.value); createRequestRef.current = ''; }}
+                placeholder={creating === 'group' ? 'Group name' : 'Channel name'}
+                className="flex-1 bg-[#242F3D] rounded-full px-4 py-2.5 outline-none text-sm placeholder:text-[#8B9BAB]" />
+              <button disabled={createBusy} className="bg-[#3390EC] hover:bg-[#2B7CD3] disabled:opacity-50 text-white font-medium text-sm rounded-full px-4 cursor-pointer">Create</button>
+              <button type="button" onClick={() => { setCreating(null); createRequestRef.current = ''; }} className="text-[#8B9BAB] text-sm px-2 cursor-pointer">Cancel</button>
+            </div>
+            {creating === 'group' && (
+              <label className="flex items-center gap-2 text-sm text-[#8B9BAB] mt-2 px-1 cursor-pointer">
+                <input type="checkbox" checked={newPrivate} onChange={(e) => setNewPrivate(e.target.checked)} />
+                Private group — invite link only, hidden from others
+              </label>
+            )}
           </form>
         )}
       </aside>

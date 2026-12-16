@@ -276,8 +276,17 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       setForwardNote('Forward failed — you may not be a member of that chat.');
     } finally { setForwardBusy(false); }
   }, [forwardMsg, forwardBusy, displayName, participantId]);
+  // Stable request id per poll intent: retrying the same poll within a
+  // minute reuses it, so the server dedupes instead of double-posting.
+  const pollIntentRef = useRef<{ key: string; requestId: string; at: number }>({ key: '', requestId: '', at: 0 });
   const handleCreatePoll = useCallback((question: string, options: string[]) => {
-    createPoll(roomCode, question, options, displayName, participantId).catch(() => setForwardNote('Poll could not be created — try again.'));
+    const key = `${question}\n${options.join('\n')}`;
+    const prev = pollIntentRef.current;
+    if (prev.key !== key || Date.now() - prev.at > 60_000) {
+      pollIntentRef.current = { key, at: Date.now(), requestId: globalThis.crypto?.randomUUID?.() || `poll-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` };
+    }
+    createPoll(roomCode, question, options, displayName, participantId, pollIntentRef.current.requestId)
+      .catch(() => setForwardNote('Poll could not be created — try again.'));
   }, [roomCode, displayName, participantId]);
 
   const handleOpenViewOnce = (imageUrl: string, senderName: string, messageId: string) => {
