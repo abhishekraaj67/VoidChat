@@ -1,0 +1,53 @@
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, Loader2 } from 'lucide-react';
+import { normalizeRoomCode, isValidRoomCode } from '../../utils/room-code.ts';
+import { ensureRoom, getRoomInfo } from '../../services/api.ts';
+
+interface Props {
+  onBack: () => void;
+  onJoinRoom: (code: string, displayName: string) => void;
+  initialRoomCode?: string;
+}
+
+export const JoinRoomPage: React.FC<Props> = ({ onBack, onJoinRoom, initialRoomCode }) => {
+  const [error, setError] = useState<string | null>(null);
+  const code = normalizeRoomCode(initialRoomCode || '');
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!isValidRoomCode(code)) { setError('This invite link is not valid.'); return; }
+      try {
+        await ensureRoom(code);
+        const info = await getRoomInfo(code);
+        if (cancelled) return;
+        const max = info.maxParticipants ?? 10;
+        if (info.isFull || info.participantCount >= max) { setError('This group is full.'); return; }
+        onJoinRoom(code, localStorage.getItem('teamchat-user') || 'Guest');
+      } catch {
+        if (!cancelled) setError('Could not open this chat. Please check your connection.');
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code]);
+  return (
+    <div className="min-h-screen flex flex-col bg-[#0E1621] text-white px-4 py-6">
+      <button onClick={onBack} className="flex items-center gap-1.5 text-sm text-[#8B9BAB] hover:text-white cursor-pointer self-start">
+        <ArrowLeft className="w-4 h-4" /> Back
+      </button>
+      <main className="m-auto text-center space-y-3">
+        {error ? (
+          <>
+            <p className="text-[16px] font-medium">{error}</p>
+            <button onClick={onBack} className="bg-[#3390EC] rounded-full px-5 py-2.5 text-sm font-medium cursor-pointer">Go to chats</button>
+          </>
+        ) : (
+          <>
+            <Loader2 className="w-8 h-8 animate-spin text-[#3390EC] mx-auto" />
+            <p className="text-sm text-[#8B9BAB]">Opening chat…</p>
+          </>
+        )}
+      </main>
+    </div>
+  );
+};

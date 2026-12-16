@@ -18,7 +18,7 @@ android/app/build/
 android/.gradle/
 android/build/
 *.apk
-release/*.apk
+!release/*.apk
 *.zip
 
 # IDE & Assistant

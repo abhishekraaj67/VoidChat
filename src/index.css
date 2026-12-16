@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+/* ── Team Chat design tokens (one system, Telegram Web-A inspired) ──
+   primary #3390EC · chat bg #0E1621 · panel #17212B · hover #202B36
+   input/border #242F3D · bubble-in #182533 · bubble-out #2B5278
+   text #FFFFFF · secondary #8B9BAB */
+:root {
+  --accent: #3390EC;
+  --tc-bg: #0E1621;
+  --tc-panel: #17212B;
+  --tc-hover: #202B36;
+  --tc-border: #242F3D;
+  --tc-bubble-in: #182533;
+  --tc-bubble-out: #2B5278;
+  --tc-text: #FFFFFF;
+  --tc-secondary: #8B9BAB;
+}
+html, body, #root { height: 100%; }
+body {
+  background: var(--tc-bg);
+  color: var(--tc-text);
+  font-family: Roboto, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+  text-rendering: optimizeLegibility;
+}
+* { scrollbar-width: thin; scrollbar-color: #2B3A4D transparent; }
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: #2B3A4D; border-radius: 8px; }
+*::-webkit-scrollbar-thumb:hover { background: #3A4D63; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+.message-bubble-target { font-size: 16px; line-height: 21px; }
+@media (max-width: 640px) {
+  input, textarea, select { font-size: 16px !important; }
+  button { min-height: 40px; }
+  .message-bubble-target { font-size: 15px; line-height: 20px; }
+}
+@keyframes tc-shimmer { 0% { opacity: .45; } 50% { opacity: .9; } 100% { opacity: .45; } }
+.tc-skeleton { animation: tc-shimmer 1.3s ease-in-out infinite; background: var(--tc-hover); border-radius: 8px; }
+@keyframes tc-typing { 0%, 60%, 100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-3px); opacity: 1; } }
+.tc-typing-dot { animation: tc-typing 1.2s ease-in-out infinite; }
+@keyframes tc-fade-up { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.tc-fade-up { animation: tc-fade-up .18s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .tc-skeleton, .tc-typing-dot, .tc-fade-up { animation: none; }
+}
+html[data-accent] [class*="3390EC"] { background-color: var(--accent) !important; }
+html[data-theme="light"] [class*="0E1621"] { background-color: #DCE6EF !important; }
+html[data-theme="light"] [class*="17212B"] { background-color: #FFFFFF !important; color: #17212B !important; }
+html[data-theme="light"] [class*="182533"] { background-color: #FFFFFF !important; color: #17212B !important; }
+html[data-theme="light"] [class*="242F3D"] { background-color: #EEF2F5 !important; color: #17212B !important; }
+html[data-theme="light"] [class*="202B36"]:hover { background-color: #F0F4F8 !important; }

@@ -1,0 +1,117 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Bell, BellOff, Info, LogOut, MessageSquare, MoreVertical, Phone, Search } from 'lucide-react';
+
+interface HeaderProps {
+  roomCode: string;
+  chatTitle?: string;
+  chatSubtitle?: string;
+  chatKind?: 'chat' | 'channel' | 'saved';
+  isGroup?: boolean;
+  participantCount: number;
+  onToggleSearch: () => void;
+  onStartCall?: () => void;
+  canCall?: boolean;
+  onLeave: () => void;
+  onBack?: () => void;
+  onOpenInfo?: () => void;
+  // Legacy props accepted so callers do not break; never rendered.
+  [key: string]: unknown;
+}
+
+export const Header: React.FC<HeaderProps> = ({
+  roomCode, chatTitle, chatSubtitle, chatKind = 'chat', isGroup,
+  participantCount, onToggleSearch, onStartCall, canCall = false,
+  onLeave, onBack, onOpenInfo,
+}) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [muted, setMuted] = useState<boolean>(() => {
+    try { return localStorage.getItem(`teamchat-muted-${roomCode}`) === '1'; } catch { return false; }
+  });
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const title = chatTitle || 'Team Chat';
+  const subtitle = chatSubtitle || (participantCount > 1 ? `${participantCount} online` : 'online');
+  const leaveLabel = chatKind === 'channel' ? 'Leave channel' : isGroup ? 'Leave group' : 'Close chat';
+  const infoLabel = chatKind === 'channel' ? 'Channel info' : isGroup ? 'Group info' : 'Chat info';
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false); };
+    document.addEventListener('mousedown', onClick);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onClick); document.removeEventListener('keydown', onKey); };
+  }, [menuOpen]);
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    try { localStorage.setItem(`teamchat-muted-${roomCode}`, next ? '1' : '0'); } catch { /* ignore */ }
+    setMenuOpen(false);
+  };
+
+  return (
+    <header className="bg-[#17212B] px-2 sm:px-4 z-30 shrink-0 select-none relative" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
+      <div className="h-14 flex items-center gap-1">
+        <button type="button" onClick={onBack || onLeave} aria-label="Back"
+          className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white transition-colors cursor-pointer shrink-0">
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <button type="button" onClick={onOpenInfo} className="flex items-center gap-3 min-w-0 flex-1 text-left rounded-lg px-1 py-1 cursor-pointer">
+          <span className="w-10 h-10 rounded-full bg-[#3390EC] text-white flex items-center justify-center text-sm font-semibold shrink-0">
+            {title.replace(/[^A-Za-z0-9 ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || 'T'}
+          </span>
+          <span className="min-w-0 leading-tight">
+            <span className="flex items-center gap-1.5">
+              <span className="block truncate text-[16px] font-semibold text-white">{title}</span>
+              {muted && <BellOff className="w-3.5 h-3.5 text-[#8B9BAB] shrink-0" aria-label="Muted" />}
+            </span>
+            <span className="block truncate text-[13px] text-[#8B9BAB]">{subtitle}</span>
+          </span>
+        </button>
+        {onStartCall && canCall && (
+          <button type="button" onClick={onStartCall} aria-label="Voice call"
+            className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white transition-colors cursor-pointer shrink-0">
+            <Phone className="w-5 h-5" />
+          </button>
+        )}
+        {(chatKind === 'channel' || isGroup) && (
+          <button type="button" onClick={onToggleSearch} aria-label="Comments" title="Comments"
+            className="w-10 h-10 rounded-full hidden sm:flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white transition-colors cursor-pointer shrink-0">
+            <MessageSquare className="w-5 h-5" />
+          </button>
+        )}
+        <button type="button" onClick={onToggleSearch} aria-label="Search"
+          className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white transition-colors cursor-pointer shrink-0">
+          <Search className="w-5 h-5" />
+        </button>
+        <div className="relative shrink-0" ref={menuRef}>
+          <button type="button" onClick={() => setMenuOpen((v) => !v)} aria-label="More options" aria-expanded={menuOpen}
+            className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white transition-colors cursor-pointer">
+            <MoreVertical className="w-5 h-5" />
+          </button>
+          {menuOpen && (
+            <div className="absolute right-0 top-full mt-1 w-56 bg-[#17212B] border border-[#242F3D] rounded-xl shadow-2xl overflow-hidden z-50 py-1.5" role="menu">
+              {onOpenInfo && (
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onOpenInfo(); }}
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-[15px] text-white hover:bg-[#202B36] cursor-pointer text-left">
+                  <Info className="w-5 h-5 text-[#8B9BAB]" /> {infoLabel}
+                </button>
+              )}
+              <button type="button" role="menuitem" onClick={toggleMute}
+                className="w-full flex items-center gap-3 px-4 py-2.5 text-[15px] text-white hover:bg-[#202B36] cursor-pointer text-left">
+                {muted ? <Bell className="w-5 h-5 text-[#8B9BAB]" /> : <BellOff className="w-5 h-5 text-[#8B9BAB]" />}
+                {muted ? 'Unmute' : 'Mute'}
+              </button>
+              <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onLeave(); }}
+                className="w-full flex items-center gap-3 px-4 py-2.5 text-[15px] text-rose-400 hover:bg-[#202B36] cursor-pointer text-left">
+                <LogOut className="w-5 h-5" /> {leaveLabel}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+};

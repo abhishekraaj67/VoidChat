@@ -1,0 +1,721 @@
+
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  Send,
+  Lock,
+  Paperclip,
+  X,
+  AlertCircle,
+  Reply,
+  Edit2,
+  Eye,
+  Check,
+  Mic,
+  Flame,
+  Trash2,
+  Smile,
+  BarChart3,
+  BellOff,
+  Clock3,
+} from 'lucide-react';
+import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea.ts';
+import { EncryptedFileAttachment, ReplyReference } from '../../types/protocol.ts';
+import { formatFileSize, formatCallDuration } from '../../utils/format.ts';
+
+const MAX_CHAR_COUNT = 2000;
+const MAX_FILE_SIZE_BYTES = 3 * 1024 * 1024; // 3 MB encrypted peer payload limit
+
+const ALLOWED_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+  'text/plain',
+  'audio/webm',
+  'audio/ogg',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/wav',
+  'audio/aac',
+  'audio/x-m4a',
+  'audio/m4a',
+]);
+const ALLOWED_FILE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'pdf', 'txt', 'mp3', 'wav', 'ogg', 'm4a', 'webm']);
+
+interface MessageInputProps {
+  onSendMessage: (
+    text: string,
+    file?: EncryptedFileAttachment,
+    replyTo?: ReplyReference,
+    isViewOnce?: boolean,
+    isVoiceNote?: boolean,
+    voiceDurationSec?: number
+  ) => void;
+  onTyping: (isTyping: boolean) => void;
+  disabled: boolean;
+  disabledReason?: string;
+  replyingTo?: ReplyReference | null;
+  onCancelReply?: () => void;
+  editingMessage?: { id: string; text: string } | null;
+  onCancelEdit?: () => void;
+  onSaveEdit?: (messageId: string, newText: string) => void;
+  onCreatePoll?: (question: string, options: string[]) => void;
+  roomCode?: string;
+  chatKind?: 'chat' | 'channel' | 'saved';
+}
+
+export const MessageInput: React.FC<MessageInputProps> = ({
+  onSendMessage,
+  onTyping,
+  disabled,
+  disabledReason,
+  replyingTo,
+  onCancelReply,
+  editingMessage,
+  onCancelEdit,
+  onSaveEdit,
+  onCreatePoll,
+  roomCode = '',
+  chatKind = 'chat',
+}) => {
+  const [text, setText] = useState('');
+  const [stagedFile, setStagedFile] = useState<EncryptedFileAttachment | null>(null);
+  const [isViewOnce, setIsViewOnce] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  // Phase 3 composer extras
+  const [panel, setPanel] = useState<null | 'emoji' | 'sticker' | 'gif' | 'poll'>(null);
+  const [silent, setSilent] = useState(false);
+  const [scheduleMin, setScheduleMin] = useState(0);
+  const [pollQ, setPollQ] = useState('');
+  const [pollOpts, setPollOpts] = useState('');
+  const [scheduledNote, setScheduledNote] = useState('');
+  const sendRef = useRef(onSendMessage); sendRef.current = onSendMessage;
+  // Restore scheduled messages for this room (basic, client-side timer).
+  useEffect(() => {
+    if (!roomCode) return;
+    const key = `teamchat-scheduled:${roomCode}`;
+    const queue: Array<{ text: string; at: number }> = JSON.parse(localStorage.getItem(key) || '[]');
+    if (!queue.length) return;
+    const timers = queue.map((item) => setTimeout(() => {
+      sendRef.current(item.text);
+      const rest = (JSON.parse(localStorage.getItem(key) || '[]') as typeof queue).filter((q) => q.at !== item.at);
+      localStorage.setItem(key, JSON.stringify(rest));
+    }, Math.max(0, item.at - Date.now())));
+    setScheduledNote(`${queue.length} scheduled message(s) pending`);
+    return () => timers.forEach(clearTimeout);
+  }, [roomCode]);
+
+  // Voice note recording state
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordDuration, setRecordDuration] = useState(0);
+  const [isVoiceViewOnce, setIsVoiceViewOnce] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const recordStartRef = useRef(0);
+  const recordingGenerationRef = useRef(0);
+  const fileGenerationRef = useRef(0);
+  const draftBeforeEditRef = useRef<string | null>(null);
+  const textRef = useRef('');
+  textRef.current = text;
+
+  const textareaRef = useAutoResizeTextarea(text, 160);
+  const typingTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Draft preserved per chat (localStorage), restored on reopen.
+  useEffect(() => {
+    if (!roomCode || editingMessage) return;
+    try { setText(localStorage.getItem(`teamchat-draft:${roomCode}`) || ''); } catch { /* private mode */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomCode]);
+  useEffect(() => {
+    if (!roomCode || editingMessage) return;
+    try {
+      if (text) localStorage.setItem(`teamchat-draft:${roomCode}`, text);
+      else localStorage.removeItem(`teamchat-draft:${roomCode}`);
+    } catch { /* private mode */ }
+  }, [text, roomCode, editingMessage]);
+
+  // Sync editing message to text state
+  useEffect(() => {
+    if (editingMessage) {
+      if (draftBeforeEditRef.current === null) draftBeforeEditRef.current = textRef.current;
+      setText(editingMessage.text);
+      textareaRef.current?.focus();
+    }
+  }, [editingMessage, textareaRef]);
+
+  const restoreDraft = () => {
+    setText(draftBeforeEditRef.current ?? '');
+    draftBeforeEditRef.current = null;
+  };
+
+  // Focus textarea when replying
+  useEffect(() => {
+    if (replyingTo) {
+      textareaRef.current?.focus();
+    }
+  }, [replyingTo, textareaRef]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+      e.preventDefault();
+      handleSend();
+    } else if (e.key === 'Escape') {
+      if (editingMessage && onCancelEdit) {
+        onCancelEdit();
+        restoreDraft();
+      } else if (replyingTo && onCancelReply) {
+        onCancelReply();
+      }
+    }
+  };
+
+  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    // Truncate over-long pastes instead of rejecting the whole input.
+    const val = e.target.value.slice(0, MAX_CHAR_COUNT);
+    setText(val);
+    onTyping(true);
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = setTimeout(() => {
+      onTyping(false);
+    }, 2000);
+  };
+
+  const processFile = (file: File) => {
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      setFileError(`File exceeds 3 MB limit (${formatFileSize(file.size)}). Select a smaller file.`);
+      return;
+    }
+
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    if ((file.type && !ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) || !ALLOWED_FILE_EXTENSIONS.has(ext)) {
+      setFileError('Unsupported file type. Allowed formats: JPG, PNG, WEBP, GIF, PDF, TXT.');
+      return;
+    }
+
+    setFileError(null);
+    const generation = ++fileGenerationRef.current;
+    const mimeByExt: Record<string, string> = {
+      jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
+      gif: 'image/gif', pdf: 'application/pdf', txt: 'text/plain', mp3: 'audio/mpeg',
+      wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', webm: 'audio/webm',
+    };
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (fileGenerationRef.current !== generation) return;
+      if (typeof reader.result === 'string') {
+        setStagedFile({
+          name: file.name,
+          size: file.size,
+          type: (file.type || mimeByExt[ext] || 'application/octet-stream').toLowerCase(),
+          dataUrl: reader.result,
+        });
+        setIsViewOnce(false);
+      }
+    };
+    reader.onerror = () => {
+      if (fileGenerationRef.current === generation) setFileError('Failed to read file locally.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      processFile(file);
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (!disabled) setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (disabled) return;
+
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      processFile(file);
+    }
+  };
+
+  const handleSend = () => {
+    const trimmed = text.trim();
+    if (disabled) return;
+
+    // Handle Edit saving
+    if (editingMessage && onSaveEdit) {
+      if (!trimmed) return;
+      onSaveEdit(editingMessage.id, trimmed);
+      restoreDraft();
+      if (onCancelEdit) onCancelEdit();
+      return;
+    }
+
+    // Normal message send
+    if (!trimmed && !stagedFile) return;
+
+    const outgoing = silent ? `[[SILENT]]${trimmed}` : trimmed;
+    if (scheduleMin > 0 && !stagedFile) {
+      const at = Date.now() + scheduleMin * 60_000;
+      const key = `teamchat-scheduled:${roomCode}`;
+      const queue = JSON.parse(localStorage.getItem(key) || '[]');
+      queue.push({ text: outgoing, at });
+      localStorage.setItem(key, JSON.stringify(queue));
+      setTimeout(() => sendRef.current(outgoing), scheduleMin * 60_000);
+      setScheduledNote(`Scheduled in ${scheduleMin} min`);
+      setScheduleMin(0);
+    } else {
+      onSendMessage(outgoing, stagedFile || undefined, replyingTo || undefined, isViewOnce);
+    }
+    setSilent(false);
+
+    setText('');
+    setStagedFile(null);
+    setIsViewOnce(false);
+    setFileError(null);
+    if (onCancelReply) onCancelReply();
+    onTyping(false);
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+  };
+
+  const startRecording = async () => {
+    if (disabled || isRecording) return;
+    const generation = ++recordingGenerationRef.current;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (recordingGenerationRef.current !== generation) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      audioChunksRef.current = [];
+      const mimeType = (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm;codecs=opus'))
+        ? 'audio/webm;codecs=opus'
+        : ((typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/mp4')) ? 'audio/mp4' : 'audio/webm');
+
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          audioChunksRef.current.push(e.data);
+        }
+      };
+
+      recorder.start(100);
+      setIsRecording(true);
+      setRecordDuration(0);
+      recordStartRef.current = Date.now();
+
+      recordTimerRef.current = setInterval(() => {
+        const elapsed = Math.floor((Date.now() - recordStartRef.current) / 1000);
+        setRecordDuration(elapsed);
+        if (elapsed >= 120) {
+          stopAndSendRecording();
+        }
+      }, 500);
+    } catch (err) {
+      console.warn('Microphone error', err);
+      setFileError('Microphone permission denied or microphone unavailable.');
+    }
+  };
+
+  const cancelRecording = () => {
+    recordingGenerationRef.current += 1;
+    if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+    const recorder = mediaRecorderRef.current;
+    if (recorder) {
+      recorder.onstop = null;
+      recorder.ondataavailable = null;
+      if (recorder.state !== 'inactive') {
+        try { recorder.stop(); } catch {}
+      }
+      if (recorder.stream) {
+        recorder.stream.getTracks().forEach((t) => t.stop());
+      }
+    }
+    mediaRecorderRef.current = null;
+    audioChunksRef.current = [];
+    setIsRecording(false);
+    setRecordDuration(0);
+    setIsVoiceViewOnce(false);
+  };
+
+  const stopAndSendRecording = () => {
+    if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === 'inactive') return;
+
+    const generation = recordingGenerationRef.current;
+    const finalDuration = Math.min(
+      120,
+      Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000))
+    );
+    recorder.onstop = () => {
+      if (recordingGenerationRef.current !== generation) return;
+      const rawType = (recorder.mimeType || 'audio/webm').split(';')[0].toLowerCase();
+      const blob = new Blob(audioChunksRef.current, { type: rawType });
+      if (recorder.stream) {
+        recorder.stream.getTracks().forEach((t) => t.stop());
+      }
+
+      if (blob.size > MAX_FILE_SIZE_BYTES) {
+        setFileError(`Voice note exceeds 3 MB limit (${formatFileSize(blob.size)}). Record a shorter note.`);
+      } else if (blob.size > 0) {
+        const ext = rawType.includes('mp4') || rawType.includes('m4a')
+          ? 'm4a'
+          : rawType.includes('ogg')
+            ? 'ogg'
+            : rawType.includes('mpeg')
+              ? 'mp3'
+              : 'webm';
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (typeof reader.result !== 'string') return;
+          onSendMessage(
+            '',
+            {
+              name: `voice-note-${Date.now()}.${ext}`,
+              size: blob.size,
+              type: rawType,
+              dataUrl: reader.result,
+            },
+            replyingTo || undefined,
+            isVoiceViewOnce,
+            true,
+            finalDuration
+          );
+          if (onCancelReply) onCancelReply();
+        };
+        reader.readAsDataURL(blob);
+      }
+
+      mediaRecorderRef.current = null;
+      audioChunksRef.current = [];
+      setIsRecording(false);
+      setRecordDuration(0);
+      setIsVoiceViewOnce(false);
+    };
+
+    recorder.stop();
+  };
+
+  useEffect(() => {
+    return () => {
+      recordingGenerationRef.current += 1;
+      fileGenerationRef.current += 1;
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+      const recorder = mediaRecorderRef.current;
+      if (recorder) {
+        recorder.onstop = null;
+        recorder.ondataavailable = null;
+        if (recorder.state !== 'inactive') {
+          try { recorder.stop(); } catch { /* ignore */ }
+        }
+        recorder.stream?.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
+
+  const canSend = Boolean(text.trim() || stagedFile) && !disabled;
+  const isStagedFileImage = stagedFile?.type.startsWith('image/');
+
+  return (
+    <div
+      id="message-input-container"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className={`px-2 pt-2 sm:px-4 sm:pt-3 bg-[#0E1621] backdrop-blur-md shrink-0 transition-colors ${
+        isDragging ? 'bg-[#3390EC]/5 border-[#3390EC]/60' : ''
+      }`}
+      style={{ paddingBottom: 'max(8px, env(safe-area-inset-bottom, 8px))' }}
+    >
+      <div className="max-w-3xl mx-auto">
+        {/* Hidden File Input */}
+        <input
+          id="chat-file-input"
+          ref={fileInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,.mp3,.m4a"
+          onChange={handleFileChange}
+          disabled={disabled}
+          className="hidden"
+          aria-label="Select file attachment"
+        />
+
+        {disabled && disabledReason && (
+          <div className="mb-2 flex items-center justify-center gap-1.5 text-xs text-amber-400/90">
+            <Lock className="w-3.5 h-3.5" />
+            <span>{disabledReason}</span>
+          </div>
+        )}
+
+        {/* Editing Message Banner */}
+        {editingMessage && (
+          <div
+            id="editing-message-banner"
+            className="mb-2 p-2 px-3 rounded-lg bg-[#17212B] border border-[#3390EC]/50 flex items-center justify-between text-xs text-[#FFFFFF] shadow-sm animate-in fade-in slide-in-from-bottom-1 duration-150"
+          >
+            <div className="flex items-center gap-2 truncate min-w-0 pr-2">
+              <Edit2 className="w-3.5 h-3.5 text-[#3390EC] shrink-0" />
+              <span className="text-[#3390EC] font-semibold shrink-0">Editing message:</span>
+              <span className="text-[#8B9BAB] truncate">{editingMessage.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (onCancelEdit) onCancelEdit();
+                restoreDraft();
+              }}
+              className="p-1 text-[#8B9BAB] hover:text-[#FFFFFF] transition-colors cursor-pointer shrink-0"
+              title="Cancel edit (Esc)"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Replying Context Chip */}
+        {replyingTo && !editingMessage && (
+          <div
+            id="reply-preview-banner"
+            className="mb-2 p-2 px-3 rounded-lg bg-[#182533] border-l-2 border-l-[#3390EC] border border-[#242F3D] flex items-center justify-between text-xs text-[#FFFFFF] shadow-sm animate-in fade-in slide-in-from-bottom-1 duration-150"
+          >
+            <div className="flex items-center gap-2 truncate min-w-0 pr-2">
+              <Reply className="w-3.5 h-3.5 text-[#3390EC] shrink-0" />
+              <div className="flex flex-col min-w-0">
+                <span className="text-[#3390EC] font-semibold text-[11px]">
+                  Replying to {replyingTo.senderName}
+                </span>
+                <span className="text-[#8B9BAB] truncate text-[11px]">
+                  {replyingTo.snippet || (replyingTo.fileName ? `[File] ${replyingTo.fileName}` : '[Message]')}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onCancelReply}
+              className="p-1 text-[#8B9BAB] hover:text-[#FFFFFF] transition-colors cursor-pointer shrink-0"
+              title="Cancel reply (Esc)"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* File Error Notification */}
+        {fileError && (
+          <div className="mb-2 p-2 rounded-lg bg-rose-950/40 border border-rose-800/50 flex items-center justify-between text-xs text-rose-300">
+            <div className="flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <span>{fileError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFileError(null)}
+              className="p-1 hover:text-rose-100 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Staged File Preview Chip with 1× Toggle */}
+        {stagedFile && (
+          <div
+            id="staged-file-preview"
+            className="mb-2.5 p-2 px-3 rounded-lg bg-[#182533] border border-[#3390EC]/40 flex items-center justify-between text-xs text-[#FFFFFF] shadow-sm"
+          >
+            <div className="flex items-center gap-2 truncate min-w-0 pr-2">
+              <Paperclip className="w-3.5 h-3.5 text-[#3390EC] shrink-0" />
+              <span className="font-medium truncate">{stagedFile.name}</span>
+              <span className="text-[#8B9BAB] shrink-0">({formatFileSize(stagedFile.size)})</span>
+
+              {/* 1× View-Once Toggle for Images */}
+            </div>
+
+            <button
+              id="remove-staged-file-btn"
+              type="button"
+              onClick={() => {
+                fileGenerationRef.current += 1;
+                setStagedFile(null);
+                setIsViewOnce(false);
+              }}
+              className="p-1 text-[#8B9BAB] hover:text-rose-400 transition-colors cursor-pointer shrink-0"
+              title="Remove attachment"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {scheduledNote && <div className="mb-1 text-[11px] text-[#8B9BAB]">🕐 {scheduledNote}</div>}
+        {panel && (
+          <div className="mb-2 bg-[#17212B] rounded-2xl p-3 text-white">
+            <div className="flex gap-2 mb-2 text-xs">
+              {(['emoji','sticker','gif','poll'] as const).map((t) => (
+                <button key={t} type="button" onClick={() => setPanel(t)}
+                  className={`px-2 py-1 rounded-full capitalize cursor-pointer ${panel === t ? 'bg-[#3390EC]' : 'bg-white/10'}`}>{t}</button>
+              ))}
+              {/* File Attachment Trigger Button */}
+            <button
+              id="attach-file-btn"
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={disabled || Boolean(editingMessage)}
+              className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+              title="Attach" aria-label="Attach file"
+            >
+              <Paperclip className="w-[22px] h-[22px]" />
+            </button>
+            </div>
+            {panel === 'emoji' && <div className="grid grid-cols-8 gap-1 text-2xl">
+              {['😀','😂','❤️','👍','🔥','🎉','😮','😢','🙏','👏','💯','🚀','⭐','🍕','⚽','🎵','😎','🤔','👀','✅','❌','🙌','💪','🌙'].map((e) => (
+                <button key={e} type="button" className="cursor-pointer hover:scale-125 transition-transform" onClick={() => setText((t) => (t + e).slice(0, MAX_CHAR_COUNT))}>{e}</button>))}
+            </div>}
+            {panel === 'sticker' && <div className="grid grid-cols-6 gap-2 text-5xl">
+              {['😀','😂','❤️','🔥','🎉','👍','😎','🙏','💯','🚀','⭐','👏'].map((e) => (
+                <button key={e} type="button" className="cursor-pointer hover:scale-110 transition-transform" title="Send sticker"
+                  onClick={() => { onSendMessage(`[[STICKER]]${e}`); setPanel(null); }}>{e}</button>))}
+            </div>}
+            {panel === 'gif' && <div>
+              <div className="grid grid-cols-6 gap-2 text-5xl">
+              {['🎉','🔥','👏','😂','🚀','❤️','⭐','🎵','⚽','🌈','💃','🕺'].map((e) => (
+                <button key={e} type="button" className="cursor-pointer animate-bounce" title="Send GIF"
+                  onClick={() => { onSendMessage(`[[GIF]]${e}`); setPanel(null); }}>{e}</button>))}
+              </div>
+              <div className="text-[11px] text-[#8B9BAB] mt-1">Built-in animated GIF set (free, no external pack)</div>
+            </div>}
+            {panel === 'poll' && <div className="space-y-2">
+              <input value={pollQ} onChange={(e) => setPollQ(e.target.value)} placeholder="Poll question" className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
+              <textarea value={pollOpts} onChange={(e) => setPollOpts(e.target.value)} placeholder={'Options, one per line'} rows={3} className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
+              <button type="button" className="bg-[#3390EC] rounded-full px-4 py-1.5 text-sm cursor-pointer"
+                onClick={() => { const opts = pollOpts.split('\n').map((o) => o.trim()).filter(Boolean); if (pollQ.trim() && opts.length >= 2 && onCreatePoll) { onCreatePoll(pollQ.trim(), opts); setPollQ(''); setPollOpts(''); setPanel(null); } }}>Create poll</button>
+            </div>}
+          </div>
+        )}
+        {isRecording ? (
+          <div className="flex items-center justify-between gap-3 bg-[#0E1621] border border-rose-500/50 rounded-xl p-2.5 shadow-lg">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping shrink-0" />
+              <span className="text-xs font-semibold text-rose-300">
+                Recording: {formatCallDuration(recordDuration)} / 2:00
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+
+              {/* Cancel / Trash */}
+              <button
+                type="button"
+                onClick={cancelRecording}
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-950/60 text-slate-400 hover:text-rose-400 border border-slate-700 transition-colors cursor-pointer"
+                title="Cancel voice note"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+
+              {/* Send Voice Note */}
+              <button
+                type="button"
+                onClick={stopAndSendRecording}
+                className="p-1.5 px-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black font-semibold text-xs transition-colors flex items-center gap-1 cursor-pointer"
+                title="Send voice note"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Send</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="relative flex items-end gap-1 bg-[#17212B] rounded-[26px] pl-1.5 pr-1.5 py-1.5 shadow-lg ring-1 ring-black/30 focus-within:ring-[#3390EC]/70 transition-shadow">
+            <button type="button" onClick={() => setPanel(panel ? null : 'emoji')} disabled={disabled} aria-label="Emoji, sticker, GIF and poll panel" aria-expanded={Boolean(panel)}
+              className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] cursor-pointer shrink-0" title="Emoji / sticker / GIF / poll"><Smile className="w-6 h-6" /></button>
+
+            {/* Textarea */}
+            <textarea
+              id="chat-message-textarea"
+              ref={textareaRef}
+              rows={1}
+              value={text}
+              onChange={handleChange}
+              onKeyDown={handleKeyDown}
+              disabled={disabled}
+              placeholder={
+                disabled
+                  ? 'Message'
+                  : editingMessage
+                  ? 'Edit message... (Esc to cancel)'
+                  : stagedFile
+                  ? isViewOnce
+                    ? 'Add a caption...'
+                    : 'Add file caption...'
+                  : chatKind === 'channel' ? 'Silent broadcast...' : 'Message'
+              }
+              className="flex-1 min-w-0 bg-transparent text-white text-base leading-[21px] placeholder-[#8B9BAB] focus:outline-none resize-none px-1.5 py-2 min-h-[40px] max-h-[160px] self-center disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Message"
+            />
+
+            <button type="button" onClick={() => setSilent((v) => !v)} disabled={disabled} aria-label={silent ? 'Silent on' : 'Send silently'} aria-pressed={silent} title={silent ? 'Silent on' : 'Send silently'}
+              className={`w-10 h-10 hidden sm:flex items-center justify-center rounded-full hover:bg-[#202B36] cursor-pointer shrink-0 ${silent ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`}><BellOff className="w-[22px] h-[22px]" /></button>
+            <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="ml-auto cursor-pointer px-2">✕</button>
+            <div className="flex items-center gap-1.5 pb-0.5">
+              {text.length > 500 && (
+                <span className="text-[10px] text-[#8B9BAB] pr-1">
+                  {text.length}/{MAX_CHAR_COUNT}
+                </span>
+              )}
+
+              {/* Mic / Voice Note Button (when not editing and input is empty) */}
+              {!editingMessage && !text.trim() && !stagedFile && (
+                <button
+                  id="record-voice-btn"
+                  type="button"
+                  onClick={startRecording}
+                  disabled={disabled}
+                  className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                  title="Voice message"
+                  aria-label="Record voice note"
+                >
+                  <Mic className="w-[22px] h-[22px]" />
+                </button>
+              )}
+
+              {/* Send / Save Button (when there is text or staged file or editing) */}
+              {(canSend || editingMessage) && (
+                <button
+                  id="send-message-btn"
+                  type="button"
+                  onClick={handleSend}
+                  disabled={!canSend}
+                  aria-label={editingMessage ? 'Save edit' : 'Send message'}
+                  className="w-10 h-10 flex items-center justify-center rounded-full bg-[#3390EC] hover:bg-[#2B7CD3] text-white transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-md shrink-0 tc-fade-up"
+                  title={editingMessage ? 'Save edit' : 'Send message (Enter)'}
+                >
+                  {editingMessage ? <Check className="w-5 h-5" /> : <Send className="w-5 h-5 -ml-0.5" />}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

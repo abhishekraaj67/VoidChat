@@ -1,0 +1,88 @@
+
+import React, { useState } from 'react';
+import { Pin, X, ChevronRight, ChevronLeft } from 'lucide-react';
+import { ChatMessage } from '../../types/protocol.ts';
+
+interface PinnedBarProps {
+  pinnedMessages: ChatMessage[];
+  onJumpToMessage: (messageId: string) => void;
+  onUnpin: (messageId: string) => void;
+}
+
+export const PinnedBar: React.FC<PinnedBarProps> = ({
+  pinnedMessages,
+  onJumpToMessage,
+  onUnpin,
+}) => {
+  const [currentIndex, setCurrentIndex] = useState(0);
+
+  if (pinnedMessages.length === 0) return null;
+
+  const validIndex = Math.min(currentIndex, pinnedMessages.length - 1);
+  const currentMsg = pinnedMessages[validIndex];
+  if (!currentMsg) return null;
+
+  const handleNext = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setCurrentIndex((prev) => (prev + 1) % pinnedMessages.length);
+  };
+
+  const handlePrev = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setCurrentIndex((prev) => (prev - 1 + pinnedMessages.length) % pinnedMessages.length);
+  };
+
+  return (
+    <div
+      id="pinned-bar"
+      onClick={() => onJumpToMessage(currentMsg.id)}
+className="bg-[#17212B] border-b border-black/40 px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 sm:gap-3 text-[13px] cursor-pointer hover:bg-[#1B2836] transition-colors select-none z-20 overflow-hidden w-full"
+      title="Click to jump to pinned message"
+    >
+      <div className="flex items-center gap-2 min-w-0 flex-1">
+        <span className="w-[3px] self-stretch rounded bg-[#3390EC] shrink-0" />
+        <span className="min-w-0">
+          <span className="block text-[#6AB3F3] font-medium leading-4">Pinned Message{pinnedMessages.length > 1 ? ` ${validIndex + 1}/${pinnedMessages.length}` : ''}</span>
+          <span className="block text-white/90 truncate leading-4">
+          {currentMsg.text || (currentMsg.attachment ? currentMsg.attachment.name : 'Message')}
+          </span>
+        </span>
+      </div>
+
+      <div className="flex items-center gap-1 shrink-0">
+        {pinnedMessages.length > 1 && (
+          <div className="flex items-center gap-0.5 mr-1">
+            <button
+              type="button"
+              onClick={handlePrev}
+              className="p-1 rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF]"
+              title="Previous pinned message"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleNext}
+              className="p-1 rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF]"
+              title="Next pinned message"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onUnpin(currentMsg.id);
+          }}
+          className="p-1 rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-rose-400 transition-colors"
+          title="Unpin message"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+};

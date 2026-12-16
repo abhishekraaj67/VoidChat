@@ -1,0 +1,835 @@
+/**
+ * NEXUS Room Durable Object
+ *
+ * Implements an isolated, temporary, zero-knowledge real-time relay for a single room.
+ *
+ * Key Guarantees:
+ * - Dual mode: Private rooms allow exactly 2 participants; Group rooms allow up to 10
+ * - Zero-knowledge relay: receives and forwards ciphertext only; never decrypts
+ * - Automated inactivity expiration (default 15 minutes) via Durable Object Alarms
+ * - Server-side validation of every frame
+ * - Per-participant rate limiting against message flooding
+ */
+
+import {
+  ClientMessage,
+  Participant,
+  ServerMessage,
+  RoomInfoResponse,
+  RoomMode,
+  isRoomMode,
+  maxParticipantsForMode,
+} from '../src/types/protocol.ts';
+import { validateClientMessage } from './validation.ts';
+import { SlidingWindowRateLimiter } from './rate-limit.ts';
+import { DurableObjectState } from './types.ts';
+
+// Cloudflare Workers WebSocket extensions
+interface CFWebSocket extends WebSocket {
+  accept(): void;
+}
+
+declare class WebSocketPair {
+  0: CFWebSocket;
+  1: CFWebSocket;
+  [key: number]: CFWebSocket;
+}
+
+const DEFAULT_INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
+
+interface ParticipantSession {
+  participant: Participant;
+  ws: CFWebSocket | WebSocket;
+  rateLimiter: SlidingWindowRateLimiter;
+  lastTypingBroadcast: number;
+  lastSeenAt: number;
+}
+
+export class RoomDurableObject {
+  private state: DurableObjectState;
+  private env: Record<string, unknown>;
+  private roomCode: string = '';
+  private mode: RoomMode = 'private';
+  private createdAt: number = 0;
+  private lastActiveAt: number = 0;
+  private sessions: Map<CFWebSocket | WebSocket, ParticipantSession> = new Map();
+  private inactivityTimeoutMs: number = DEFAULT_INACTIVITY_TIMEOUT_MS;
+  private lastPersistedAt: number = 0;
+
+  constructor(state: DurableObjectState, env: Record<string, unknown>) {
+    this.state = state;
+    this.env = env;
+
+    const timeoutEnv = Number(env.INACTIVITY_TIMEOUT_MS);
+    if (!isNaN(timeoutEnv) && timeoutEnv > 0) {
+      this.inactivityTimeoutMs = timeoutEnv;
+    }
+
+    // Restore persistent metadata if available
+    this.state.blockConcurrencyWhile(async () => {
+      const stored = await this.state.storage.get<{
+        roomCode: string;
+        mode?: RoomMode;
+        createdAt: number;
+        lastActiveAt: number;
+      }>('meta');
+
+      if (stored) {
+        this.roomCode = stored.roomCode;
+        // Rooms created before dual-mode have no stored mode: they are private.
+        this.mode = isRoomMode(stored.mode) ? stored.mode : 'private';
+        this.createdAt = stored.createdAt;
+        this.lastActiveAt = stored.lastActiveAt;
+        this.lastPersistedAt = stored.lastActiveAt;
+
+        // Activity updates are persisted throttled, but every activity moves
+        // the alarm. Recover the true last-activity time from the alarm so a
+        // restarted DO does not expire an active room early.
+        const alarmAt = await this.state.storage.getAlarm().catch(() => null);
+        if (alarmAt && alarmAt - this.inactivityTimeoutMs > this.lastActiveAt) {
+          this.lastActiveAt = alarmAt - this.inactivityTimeoutMs;
+        }
+      }
+    });
+  }
+
+  /**
+   * HTTP Entry point for the Durable Object:
+   * Handles:
+   * - GET /ws (WebSocket upgrade)
+   * - GET /info (Room metadata for join check)
+   * - POST /init (Room initialization on creation)
+   */
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (url.pathname === '/init' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { roomCode?: string; mode?: unknown };
+      const requestedCode = body.roomCode || url.searchParams.get('code') || '';
+
+      // A generated code can collide with a live room. Never overwrite that
+      // room's mode/metadata or orphan its participants; the Worker retries
+      // with a fresh code on 409.
+      this.pruneStaleSessions();
+      if (this.isInitialized() && !this.isExpired()) {
+        return new Response(JSON.stringify({ error: 'Room code already in use' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (this.sessions.size > 0) {
+        return new Response(JSON.stringify({ error: 'Room code already in use' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      this.roomCode = requestedCode;
+      this.mode = isRoomMode(body.mode) ? body.mode : 'private';
+      this.createdAt = Date.now();
+      this.lastActiveAt = this.createdAt;
+      this.lastPersistedAt = this.createdAt;
+
+      await this.persistMeta();
+      await this.state.storage.setAlarm(this.lastActiveAt + this.inactivityTimeoutMs);
+      return new Response(JSON.stringify({ success: true }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.pathname === '/info') {
+      if (!this.isInitialized() || this.isExpired()) {
+        return new Response(
+          JSON.stringify({ error: 'Room not found or expired' }),
+          { status: 404, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      this.pruneStaleSessions();
+      const maxParticipants = maxParticipantsForMode(this.mode);
+      const info: RoomInfoResponse = {
+        roomCode: this.roomCode,
+        mode: this.mode,
+        participantCount: this.sessions.size,
+        maxParticipants,
+        isFull: this.sessions.size >= maxParticipants,
+        isExpired: false,
+        createdAt: this.createdAt,
+        expiresAt: this.expiresAt(),
+      };
+      return new Response(JSON.stringify(info), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.pathname === '/history') {
+      // Server-side chat storage (Abhishek, 2026-12-15): encrypted
+      // envelopes only — server never holds keys or plaintext.
+      const log = (await this.state.storage.get<unknown[]>('chatlog')) || [];
+      return new Response(JSON.stringify({ roomCode: this.roomCode, count: log.length, messages: log }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.pathname === '/post' && request.method === 'POST') {
+      // Stored post for channels / Saved Messages (Phase 2): owner posts and
+      // subscriber comments work with nobody else online. Text is stored
+      // word-to-word in chatlog (same as group plainText) and broadcast live.
+      if (!this.isInitialized() || this.isExpired()) {
+        return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+      }
+      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; senderId?: unknown; senderName?: unknown; text?: unknown; timestamp?: unknown };
+      const text = typeof b.text === 'string' ? b.text.trim().slice(0, 2000) : '';
+      const senderName = typeof b.senderName === 'string' ? b.senderName.trim().slice(0, 60) : '';
+      if (!text || !senderName) {
+        return new Response(JSON.stringify({ error: 'Text required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      const messageId = typeof b.messageId === 'string' && b.messageId ? b.messageId.slice(0, 80) : `post-${Date.now()}`;
+      const timestamp = typeof b.timestamp === 'number' && Number.isFinite(b.timestamp) ? b.timestamp : Date.now();
+      await this.touchActivity();
+      try {
+        const log = (await this.state.storage.get<Record<string, unknown>[]>('chatlog')) || [];
+        if (!log.some((e) => e.messageId === messageId)) log.push({
+          messageId, senderId: typeof b.senderId === 'string' ? b.senderId : senderName,
+          senderName, recipientId: null, iv: null, ciphertext: null,
+          plainText: text, timestamp, storedAt: Date.now(),
+        });
+        await this.state.storage.put('chatlog', log.slice(-1000));
+      } catch { /* storage failure must not break posting */ }
+      this.broadcast({ type: 'stored-message', messageId, senderId: typeof b.senderId === 'string' ? b.senderId : senderName, senderName, text, timestamp, expiresAt: this.expiresAt() });
+      return new Response(JSON.stringify({ ok: true, messageId }), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    // Phase 3 polls: create / vote / list. Stored in DO, results live.
+    if (url.pathname === '/polls') {
+      const polls = (await this.state.storage.get<Record<string, unknown>>('polls')) || {};
+      return new Response(JSON.stringify({ polls: Object.values(polls) }), { headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.pathname === '/poll' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as { question?: unknown; options?: unknown; senderName?: unknown; senderId?: unknown };
+      const question = typeof b.question === 'string' ? b.question.trim().slice(0, 200) : '';
+      const options = Array.isArray(b.options) ? b.options.filter((o): o is string => typeof o === 'string' && !!o.trim()).map((o) => o.trim().slice(0, 80)).slice(0, 10) : [];
+      const senderName = typeof b.senderName === 'string' && b.senderName.trim() ? b.senderName.trim().slice(0, 60) : 'Unknown';
+      if (!question || options.length < 2) return new Response(JSON.stringify({ error: 'Poll needs question + 2 options' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      if (!this.isInitialized() || this.isExpired()) {
+        // Auto-open as group so polls work in group/channel rooms.
+        this.roomCode = this.roomCode || 'POLLROOM'; this.mode = 'group';
+        this.createdAt = Date.now(); this.lastActiveAt = Date.now();
+        await this.state.storage.put('meta', { roomCode: this.roomCode, mode: this.mode, createdAt: this.createdAt, lastActiveAt: this.lastActiveAt });
+      }
+      const pollId = `poll-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const poll = { id: pollId, question, options, votes: options.map(() => 0), voters: {} as Record<string, number>, createdBy: senderName, createdAt: Date.now() };
+      const polls = (await this.state.storage.get<Record<string, typeof poll>>('polls')) || {};
+      polls[pollId] = poll;
+      await this.state.storage.put('polls', polls);
+      await this.touchActivity();
+      const messageId = `msg-${pollId}`;
+      const text = `[[POLL:${pollId}]] ${question}`;
+      try {
+        const log = (await this.state.storage.get<Record<string, unknown>[]>('chatlog')) || [];
+        if (!log.some((e) => e.messageId === messageId)) log.push({ messageId, senderId: typeof b.senderId === 'string' ? b.senderId : senderName, senderName, recipientId: null, iv: null, ciphertext: null, plainText: text, timestamp: Date.now(), storedAt: Date.now() });
+        await this.state.storage.put('chatlog', log.slice(-1000));
+      } catch { /* ignore */ }
+      this.broadcast({ type: 'stored-message', messageId, senderId: typeof b.senderId === 'string' ? b.senderId : senderName, senderName, text, timestamp: Date.now(), expiresAt: this.expiresAt() });
+      return new Response(JSON.stringify({ poll }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.pathname === '/poll-vote' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as { pollId?: unknown; option?: unknown; username?: unknown };
+      const pollId = typeof b.pollId === 'string' ? b.pollId : '';
+      const option = typeof b.option === 'number' ? b.option : -1;
+      const username = typeof b.username === 'string' && b.username.trim() ? b.username.trim().slice(0, 60) : '';
+      const polls = (await this.state.storage.get<Record<string, { id: string; options: string[]; votes: number[]; voters: Record<string, number> }>>('polls')) || {};
+      const poll = polls[pollId];
+      if (!poll || !username || option < 0 || option >= poll.options.length) return new Response(JSON.stringify({ error: 'Invalid vote' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      const prev = poll.voters[username];
+      if (prev !== undefined && prev !== option) poll.votes[prev] = Math.max(0, poll.votes[prev] - 1);
+      if (prev !== option) poll.votes[option] += 1;
+      poll.voters[username] = option;
+      polls[pollId] = poll;
+      await this.state.storage.put('polls', polls);
+      const totalVotes = poll.votes.reduce((a, v) => a + v, 0);
+      this.broadcast({ type: 'poll-update', pollId, votes: poll.votes, totalVotes });
+      return new Response(JSON.stringify({ poll, totalVotes }), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if (url.pathname === '/ws' || url.pathname.endsWith('/ws')) {
+      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+        return new Response('Expected WebSocket upgrade', { status: 426 });
+      }
+
+      // Create WebSocket pair
+      const pair = new WebSocketPair();
+      const [client, server] = [pair[0], pair[1]];
+
+      if (!this.isInitialized() || this.isExpired()) {
+        // Accept briefly so the browser receives a readable error frame;
+        // a bare HTTP 404/410 is invisible to the WebSocket API and used to
+        // look like a generic connection failure (then reconnect-loop).
+        if ('accept' in server && typeof (server as CFWebSocket).accept === 'function') {
+          (server as CFWebSocket).accept();
+        }
+        this.sendTo(server, {
+          type: 'error',
+          code: this.isInitialized() ? 'ROOM_EXPIRED' : 'ROOM_NOT_FOUND',
+          message: this.isInitialized()
+            ? 'This room has expired due to inactivity.'
+            : 'This room does not exist or has expired.',
+        });
+        try {
+          server.close(4004, 'Room not found or expired');
+        } catch {
+          // ignore
+        }
+      } else {
+        this.handleWebSocket(server);
+      }
+
+      return new Response(null, {
+        status: 101,
+        // @ts-expect-error Cloudflare Workers ResponseInit supports webSocket
+        webSocket: client,
+      });
+    }
+
+    return new Response('Not Found', { status: 404 });
+  }
+
+  /**
+   * Durable Object Alarm triggered when room inactivity timeout elapses.
+   */
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    if (!this.isInitialized()) {
+      await this.state.storage.deleteAll();
+      return;
+    }
+    if (now - this.lastActiveAt >= this.inactivityTimeoutMs) {
+      this.broadcast({
+        type: 'room-expired',
+        message: 'This room has expired due to inactivity.',
+      });
+
+      for (const [ws] of this.sessions.entries()) {
+        try {
+          ws.close(4000, 'Room expired');
+        } catch {
+          // ignore close error
+        }
+      }
+
+      this.sessions.clear();
+      this.roomCode = '';
+      this.mode = 'private';
+      this.createdAt = 0;
+      this.lastActiveAt = 0;
+      this.lastPersistedAt = 0;
+      // Keep the encrypted chat log for documentation; drop room meta only.
+      await this.state.storage.delete('meta');
+    } else {
+      await this.state.storage.setAlarm(this.lastActiveAt + this.inactivityTimeoutMs);
+    }
+  }
+
+  private isInitialized(): boolean {
+    return Boolean(this.roomCode && this.createdAt);
+  }
+
+  private isExpired(): boolean {
+    if (!this.isInitialized()) return true;
+    return Date.now() - this.lastActiveAt >= this.inactivityTimeoutMs;
+  }
+
+  private expiresAt(): number {
+    return this.lastActiveAt + this.inactivityTimeoutMs;
+  }
+
+  private async persistMeta(): Promise<void> {
+    this.lastPersistedAt = Date.now();
+    await this.state.storage.put('meta', {
+      roomCode: this.roomCode,
+      mode: this.mode,
+      createdAt: this.createdAt,
+      lastActiveAt: this.lastActiveAt,
+    });
+  }
+
+  /** Records real room activity and moves the inactivity deadline. */
+  private async touchActivity(): Promise<void> {
+    this.lastActiveAt = Date.now();
+    await this.state.storage.setAlarm(this.expiresAt());
+    // Persist at most once a minute; the alarm itself is the recovery source
+    // for the exact deadline after a restart (see constructor).
+    if (this.lastActiveAt - this.lastPersistedAt >= 60_000) {
+      await this.persistMeta();
+    }
+  }
+
+  /**
+   * Drops sessions that have not sent any frame (including the client's
+   * 25s ping) for 90s. Without this, a half-open mobile socket can hold a
+   * private room "full" long after the participant disappeared.
+   */
+  private pruneStaleSessions(exceptWs?: WebSocket): void {
+    const cutoff = Date.now() - 90_000;
+    for (const [ws, session] of Array.from(this.sessions.entries())) {
+      if (ws === exceptWs || session.lastSeenAt > cutoff) continue;
+      this.sessions.delete(ws);
+      try {
+        ws.close(4001, 'Session timed out');
+      } catch {
+        // ignore
+      }
+      this.broadcast({
+        type: 'peer-left',
+        participantId: session.participant.id,
+        displayName: session.participant.displayName,
+        participantCount: this.sessions.size,
+        expiresAt: this.expiresAt(),
+      });
+    }
+  }
+
+  private handleWebSocket(ws: CFWebSocket | WebSocket): void {
+    if ('accept' in ws && typeof (ws as CFWebSocket).accept === 'function') {
+      (ws as CFWebSocket).accept();
+    }
+
+    ws.addEventListener('message', async (event: MessageEvent) => {
+      try {
+        const rawData = typeof event.data === 'string' ? event.data : '';
+        // 1. Max frame size limit check (8 MB)
+        if (rawData.length > 8 * 1024 * 1024) {
+          this.sendTo(ws, {
+            type: 'error',
+            code: 'INVALID_PAYLOAD',
+            message: 'Message frame exceeds maximum size limit (8MB)',
+          });
+          return;
+        }
+
+        // 2. Strict JSON parsing
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(rawData);
+        } catch {
+          this.sendTo(ws, {
+            type: 'error',
+            code: 'INVALID_PAYLOAD',
+            message: 'Malformed JSON frame',
+          });
+          return;
+        }
+
+        // 3. Schema and payload validation
+        const validation = validateClientMessage(parsed);
+        if (!validation.valid || !validation.sanitized) {
+          const rawMessageId =
+            parsed && typeof parsed === 'object' && 'messageId' in parsed
+              ? (parsed as { messageId?: unknown }).messageId
+              : undefined;
+          this.sendTo(ws, {
+            type: 'error',
+            code: 'INVALID_PAYLOAD',
+            message: validation.error || 'Invalid message structure',
+            ...(typeof rawMessageId === 'string' ? { messageId: rawMessageId } : {}),
+          });
+          return;
+        }
+
+        // Activity/deadline handling lives in processMessage so frames that
+        // carry expiresAt report the new deadline, not the previous one.
+        const msg: ClientMessage = validation.sanitized;
+        await this.processMessage(ws, msg);
+      } catch (err) {
+        this.sendTo(ws, {
+          type: 'error',
+          code: 'SERVER_ERROR',
+          message: 'Failed to process message',
+        });
+      }
+    });
+
+    const handleCloseOrError = () => {
+      const session = this.sessions.get(ws);
+      if (session) {
+        this.sessions.delete(ws);
+        this.broadcast({
+          type: 'peer-left',
+          participantId: session.participant.id,
+          displayName: session.participant.displayName,
+          participantCount: this.sessions.size,
+          expiresAt: this.expiresAt(),
+        });
+      }
+    };
+
+    ws.addEventListener('close', handleCloseOrError);
+    ws.addEventListener('error', handleCloseOrError);
+  }
+
+  private async processMessage(ws: WebSocket, msg: ClientMessage): Promise<boolean> {
+    if (!this.isInitialized() || this.isExpired()) {
+      this.sendTo(ws, {
+        type: 'error',
+        code: this.isInitialized() ? 'ROOM_EXPIRED' : 'ROOM_NOT_FOUND',
+        message: 'This room does not exist or has expired.',
+        ...(msg.type === 'message' ? { messageId: msg.messageId } : {}),
+      });
+      try { ws.close(4004, 'Room not found or expired'); } catch { /* ignore */ }
+      return false;
+    }
+
+    // Every non-ping frame names its room; it must be this room.
+    if (msg.type !== 'ping' && msg.roomCode !== this.roomCode) {
+      this.sendTo(ws, {
+        type: 'error',
+        code: 'INVALID_PAYLOAD',
+        message: 'Room code does not match this room.',
+        ...(msg.type === 'message' ? { messageId: msg.messageId } : {}),
+      });
+      return false;
+    }
+
+    const existingSession = this.sessions.get(ws);
+    if (existingSession) existingSession.lastSeenAt = Date.now();
+    this.pruneStaleSessions(ws);
+
+    switch (msg.type) {
+      case 'ping':
+        this.sendTo(ws, { type: 'pong', expiresAt: this.expiresAt() });
+        return false; // Keepalive pongs do not reset room inactivity expiration
+
+      case 'join': {
+        const alreadyJoined = this.sessions.get(ws);
+        if (alreadyJoined) {
+          if (alreadyJoined.participant.id !== msg.participantId) {
+            this.sendTo(ws, {
+              type: 'error',
+              code: 'UNAUTHORIZED',
+              message: 'This connection has already joined as another participant.',
+            });
+            return false;
+          }
+          // Duplicate join on the same socket: resend state only. Do not
+          // rebroadcast peer-joined or reset the rate limiter.
+          this.sendTo(ws, {
+            type: 'room-state',
+            roomCode: this.roomCode,
+            mode: this.mode,
+            maxParticipants: maxParticipantsForMode(this.mode),
+            participantCount: this.sessions.size,
+            participants: Array.from(this.sessions.values()).map((entry) => entry.participant),
+            createdAt: this.createdAt,
+            expiresAt: this.expiresAt(),
+          });
+          return false;
+        }
+
+        // If reconnecting before old zombie socket timed out, gracefully close & prune old socket
+        for (const [oldWs, s] of this.sessions.entries()) {
+          if (s.participant.id === msg.participantId && oldWs !== ws) {
+            try {
+              oldWs.close(1000, 'Reconnected from new socket');
+            } catch {
+              // ignore
+            }
+            this.sessions.delete(oldWs);
+          }
+        }
+
+        // Enforce this room's participant limit (2 private / 10 group)
+        const maxParticipants = maxParticipantsForMode(this.mode);
+        if (this.sessions.size >= maxParticipants && !this.sessions.has(ws)) {
+          this.sendTo(ws, {
+            type: 'error',
+            code: 'ROOM_FULL',
+            message: `This ${this.mode} room already has ${maxParticipants} participants.`,
+          });
+          ws.close(4003, 'Room full');
+          return false;
+        }
+
+        const participant: Participant = {
+          id: msg.participantId,
+          displayName: msg.displayName,
+          joinedAt: Date.now(),
+        };
+
+        const session: ParticipantSession = {
+          participant,
+          ws,
+          rateLimiter: new SlidingWindowRateLimiter({
+            windowMs: 10 * 1000,
+            // 30 messages/10s budget. Group fan-out sends one envelope per
+            // peer (up to 9), so scale the frame budget by room size cap.
+            maxRequests: 30 * (maxParticipantsForMode(this.mode) - 1),
+          }),
+          lastTypingBroadcast: 0,
+          lastSeenAt: Date.now(),
+        };
+
+        this.sessions.set(ws, session);
+        await this.touchActivity();
+
+        // Send current room state to newly joined participant
+        const participants = Array.from(this.sessions.values()).map((s) => s.participant);
+        this.sendTo(ws, {
+          type: 'room-state',
+          roomCode: this.roomCode,
+          mode: this.mode,
+          maxParticipants: maxParticipantsForMode(this.mode),
+          participantCount: this.sessions.size,
+          participants,
+          createdAt: this.createdAt,
+          expiresAt: this.expiresAt(),
+        });
+
+        // Notify peer about the new participant
+        this.broadcastExcept(ws, {
+          type: 'peer-joined',
+          participant,
+          participantCount: this.sessions.size,
+          expiresAt: this.expiresAt(),
+        });
+        return true;
+      }
+
+      case 'key-exchange': {
+        const session = this.sessions.get(ws);
+        if (!session) {
+          this.sendTo(ws, {
+            type: 'error',
+            code: 'UNAUTHORIZED',
+            message: 'You must join before exchanging keys',
+          });
+          return false;
+        }
+
+        if (msg.senderId !== session.participant.id) {
+          this.sendTo(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'senderId does not match this connection.' });
+          return false;
+        }
+
+        const keyFrame: ServerMessage = {
+          type: 'key-exchange',
+          senderId: session.participant.id,
+          publicKey: msg.publicKey,
+        };
+        if (msg.recipientId) {
+          const target = Array.from(this.sessions.entries()).find(
+            ([peerWs, peerSession]) => peerWs !== ws && peerSession.participant.id === msg.recipientId
+          );
+          if (!target) {
+            this.sendTo(ws, {
+              type: 'error',
+              code: 'ROOM_NOT_FOUND',
+              message: 'Key-exchange recipient is not in this room.',
+              recipientId: msg.recipientId,
+            });
+            return false;
+          }
+          this.sendTo(target[0], keyFrame);
+        } else {
+          this.broadcastExcept(ws, keyFrame);
+        }
+        await this.touchActivity();
+        return true;
+      }
+
+      case 'message': {
+        const session = this.sessions.get(ws);
+        if (!session) {
+          this.sendTo(ws, {
+            type: 'error',
+            code: 'UNAUTHORIZED',
+            message: 'You must join before sending messages',
+          });
+          return false;
+        }
+
+        if (msg.senderId !== session.participant.id) {
+          this.sendTo(ws, {
+            type: 'error',
+            code: 'UNAUTHORIZED',
+            message: 'senderId does not match this connection.',
+            messageId: msg.messageId,
+          });
+          return false;
+        }
+        if (this.mode === 'group' && !msg.recipientId) {
+          this.sendTo(ws, {
+            type: 'error',
+            code: 'INVALID_PAYLOAD',
+            message: 'Group messages must name a recipientId.',
+            messageId: msg.messageId,
+          });
+          return false;
+        }
+        if (this.mode === 'private' && msg.recipientId) {
+          this.sendTo(ws, {
+            type: 'error',
+            code: 'INVALID_PAYLOAD',
+            message: 'Private-room messages must not name a recipientId.',
+            messageId: msg.messageId,
+            recipientId: msg.recipientId,
+          });
+          return false;
+        }
+
+        // Rate limit check
+        const rateCheck = session.rateLimiter.check(session.participant.id);
+        if (!rateCheck.allowed) {
+          this.sendTo(ws, {
+            type: 'error',
+            code: 'RATE_LIMITED',
+            message: 'Message rate limit exceeded. Please wait a moment.',
+            messageId: msg.messageId,
+            ...(msg.recipientId ? { recipientId: msg.recipientId } : {}),
+          });
+          return false;
+        }
+
+        // Relay encrypted ciphertext verbatim. Group-mode fan-out envelopes
+        // carry recipientId and go only to that participant; envelopes
+        // without recipientId broadcast to all other participants
+        // (private-mode behavior, unchanged).
+        await this.touchActivity();
+        const envelope: ServerMessage = {
+          type: 'message',
+          senderId: session.participant.id,
+          messageId: msg.messageId,
+          iv: msg.iv,
+          ciphertext: msg.ciphertext,
+          timestamp: msg.timestamp,
+          expiresAt: this.expiresAt(),
+        };
+        if (msg.recipientId) {
+          const target = Array.from(this.sessions.entries()).find(
+            ([peerWs, peerSession]) => peerWs !== ws && peerSession.participant.id === msg.recipientId
+          );
+          if (!target) {
+            this.sendTo(ws, {
+              type: 'error',
+              code: 'ROOM_NOT_FOUND',
+              message: 'Message recipient is not in this room.',
+              messageId: msg.messageId,
+              recipientId: msg.recipientId,
+            });
+            return false;
+          }
+          this.sendTo(target[0], envelope);
+        } else {
+          if (this.sessions.size < 2) {
+            this.sendTo(ws, {
+              type: 'error',
+              code: 'ROOM_NOT_FOUND',
+              message: 'No peer is connected to receive this message.',
+              messageId: msg.messageId,
+            });
+            return false;
+          }
+          this.broadcastExcept(ws, envelope);
+        }
+        // Store encrypted envelope server-side for documentation record.
+        try {
+          const log = (await this.state.storage.get<Record<string, unknown>[]>('chatlog')) || [];
+          if (!log.some((e) => e.messageId === msg.messageId)) log.push({
+            messageId: msg.messageId,
+            senderId: session.participant.id,
+            senderName: session.participant.displayName,
+            recipientId: msg.recipientId || null,
+            iv: msg.iv,
+            ciphertext: msg.ciphertext,
+            plainText: msg.plainText || null,
+            timestamp: msg.timestamp,
+            storedAt: Date.now(),
+          });
+          await this.state.storage.put('chatlog', log.slice(-1000));
+        } catch { /* storage failure must not break chat */ }
+        return true;
+      }
+
+      case 'typing': {
+        const session = this.sessions.get(ws);
+        if (!session || msg.senderId !== session.participant.id) return false;
+
+        const now = Date.now();
+        // Throttle "typing" broadcasts to once per second, but never drop
+        // the stop signal or peers keep seeing a stale typing indicator.
+        if (msg.isTyping && now - session.lastTypingBroadcast < 1000) {
+          return false;
+        }
+        if (msg.isTyping) session.lastTypingBroadcast = now;
+
+        this.broadcastExcept(ws, {
+          type: 'typing',
+          senderId: session.participant.id,
+          isTyping: msg.isTyping,
+          expiresAt: this.expiresAt(),
+        });
+        // Typing alone does not keep an otherwise inactive room alive.
+        return false;
+      }
+
+      case 'leave': {
+        const session = this.sessions.get(ws);
+        if (session && msg.senderId === session.participant.id) {
+          this.sessions.delete(ws);
+          this.broadcast({
+            type: 'peer-left',
+            participantId: session.participant.id,
+            displayName: session.participant.displayName,
+            participantCount: this.sessions.size,
+            expiresAt: this.expiresAt(),
+          });
+          try {
+            ws.close(1000, 'User left');
+          } catch {
+            // ignore
+          }
+        }
+        // Leaving does not extend the room's inactivity deadline.
+        return false;
+      }
+
+      default:
+        return false;
+    }
+  }
+
+
+  private sendTo(ws: WebSocket, message: ServerMessage): boolean {
+    try {
+      ws.send(JSON.stringify(message));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private broadcast(message: ServerMessage): void {
+    this.broadcastExcept(null, message);
+  }
+
+  private broadcastExcept(excludedWs: WebSocket | null, message: ServerMessage): void {
+    const payload = JSON.stringify(message);
+    const dead: Array<[WebSocket, ParticipantSession]> = [];
+    for (const [ws, session] of Array.from(this.sessions.entries())) {
+      if (ws === excludedWs) continue;
+      try {
+        ws.send(payload);
+      } catch {
+        dead.push([ws, session]);
+      }
+    }
+    for (const [ws, session] of dead) {
+      if (!this.sessions.delete(ws)) continue;
+      this.broadcastExcept(null, {
+        type: 'peer-left',
+        participantId: session.participant.id,
+        displayName: session.participant.displayName,
+        participantCount: this.sessions.size,
+        expiresAt: this.expiresAt(),
+      });
+    }
+  }
+}
