@@ -144,6 +144,9 @@ export type ServerMessage =
       text: string;
       timestamp: number;
       expiresAt?: number;
+      attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null;
+      isVoiceNote?: boolean;
+      voiceDurationSec?: number;
     }
   | {
       /** Phase 3: live poll results. */
