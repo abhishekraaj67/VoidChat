@@ -1,8 +1,8 @@
 ﻿import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.nexus.messenger',
-  appName: 'TEAM CHAT',
+  appId: 'com.voidchat.messenger',
+  appName: 'VoidChat',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

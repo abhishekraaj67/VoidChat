@@ -17,7 +17,12 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     if (accent) { document.documentElement.dataset.accent = accent; document.documentElement.style.setProperty('--accent', accent); localStorage.setItem('teamchat-accent', accent); }
   };
   const load = () => { getProfile().then(setProfile).catch(() => setNote('Login required')); listSessions().then(setSessions).catch(() => undefined); };
-  useEffect(load, []);
+  useEffect(() => {
+    let alive = true;
+    getProfile().then((p) => { if (alive) setProfile(p); }).catch(() => { if (alive) setNote('Login required'); });
+    listSessions().then((s) => { if (alive) setSessions(s); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
   const save = async () => { if (!profile) return; await updateProfile({ displayName: profile.displayName, bio: profile.bio, photo: profile.photo, privacy: profile.privacy }).catch(() => undefined); setNote('Saved ✓'); };
   const onPhoto = (f: File) => { const r = new FileReader(); r.onload = () => setProfile((p) => (p ? { ...p, photo: String(r.result) } : p)); r.readAsDataURL(f); };
   return (

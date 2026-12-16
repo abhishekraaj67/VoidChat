@@ -1,5 +1,5 @@
 /**
- * NEXUS Server Relay (Zero-Knowledge Room Relay Engine)
+ * VoidChat Server Relay (Zero-Knowledge Room Relay Engine)
  *
  * Implements the server-side room management and WebSocket relay for
  * Node/Vite environments. Behaves identically to the Cloudflare RoomDurableObject:
@@ -44,7 +44,7 @@ interface RoomRecord {
   timer: NodeJS.Timeout | null;
 }
 
-export class NexusRelayServer {
+export class VoidChatRelayServer {
   private rooms: Map<string, RoomRecord> = new Map();
   public wss: WebSocketServer;
   private sweepTimer: NodeJS.Timeout | null = null;

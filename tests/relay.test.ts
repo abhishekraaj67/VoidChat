@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
 import { WebSocket } from 'ws';
-import { NexusRelayServer } from '../server/relay.ts';
+import { VoidChatRelayServer } from '../server/relay.ts';
 import {
   generateKeyPair,
   exportPublicKey,
@@ -13,11 +13,11 @@ import {
 
 describe('End-to-End WebSocket Relay & Cryptographic Session', () => {
   let server: http.Server;
-  let relay: NexusRelayServer;
+  let relay: VoidChatRelayServer;
   let port: number;
 
   beforeAll(async () => {
-    relay = new NexusRelayServer();
+    relay = new VoidChatRelayServer();
     server = http.createServer((req, res) => {
       const handled = relay.handleHttpRequest(req, '127.0.0.1', (code, headers, body) => {
         res.writeHead(code, headers);

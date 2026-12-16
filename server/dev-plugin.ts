@@ -1,17 +1,17 @@
 /**
- * Vite Dev & Preview Server Plugin for NEXUS
+ * Vite Dev & Preview Server Plugin for VoidChat
  *
  * Mounts the zero-knowledge WebSocket relay and REST API directly to Vite's HTTP server.
  */
 
 import { Plugin } from 'vite';
-import { NexusRelayServer } from './relay.ts';
+import { VoidChatRelayServer } from './relay.ts';
 
-export function nexusRelayPlugin(): Plugin {
-  const relay = new NexusRelayServer();
+export function voidchatRelayPlugin(): Plugin {
+  const relay = new VoidChatRelayServer();
 
   return {
-    name: 'vite-plugin-nexus-relay',
+    name: 'vite-plugin-voidchat-relay',
     configureServer(server) {
       // Handle API REST requests
       server.middlewares.use((req, res, next) => {

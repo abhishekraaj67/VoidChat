@@ -29,7 +29,13 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   const [note, setNote] = useState('');
 
   const load = () => listGroups().then((gs) => setGroup(gs.find((g) => g.roomCode === roomCode) || null)).catch(() => undefined);
-  useEffect(() => { void load(); }, [roomCode]);
+  useEffect(() => {
+    let alive = true;
+    listGroups()
+      .then((gs) => { if (alive) setGroup(gs.find((g) => g.roomCode === roomCode) || null); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [roomCode]);
 
   const act = (action: string, target?: string, value?: boolean) => {
     if (!group) return;
@@ -53,6 +59,9 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   }, [messages]);
 
   const isAdmin = Boolean(group && (group.createdBy === username || (group.admins || []).includes(username)));
+  // The viewer is in this chat, so the member list can never legitimately be
+  // empty for them even if a legacy record has no members stored.
+  const members = group ? (group.members.length ? group.members : [username]) : [];
   const invite = group?.inviteCode ? `${window.location.origin}/?invite=${group.inviteCode}` : '';
   const heading = group ? group.name : chatTitle || (chatKind === 'channel' ? 'Channel info' : chatKind === 'saved' ? 'Saved Messages' : 'Chat info');
 
@@ -97,8 +106,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
             ) : (
               <>
                 <div>
-                  <h3 className="font-medium mb-1">Members ({group.members.length})</h3>
-                  {group.members.map((m) => (
+                  <h3 className="font-medium mb-1">Members ({members.length})</h3>
+                  {members.map((m) => (
                     <div key={m} className="flex items-center gap-2 py-1 text-sm">
                       <span className="w-8 h-8 rounded-full bg-[#3390EC] flex items-center justify-center text-xs font-bold">{m.slice(0, 2).toUpperCase()}</span>
                       <span>{m}</span>

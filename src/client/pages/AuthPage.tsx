@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 
-export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => void }> = ({ onAuth }) => {
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
+export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => void; initialMode?: 'login' | 'signup' }> = ({ onAuth, initialMode = 'login' }) => {
+  const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -44,7 +44,7 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
         <button disabled={busy} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] active:scale-[0.99] font-medium rounded-xl py-3.5 cursor-pointer disabled:opacity-60 transition">
           {busy ? 'Please wait…' : mode === 'login' ? 'Log In' : 'Sign Up'}
         </button>
-        <button type="button" onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}
+        <button type="button" onClick={() => { const next = mode === 'login' ? 'signup' : 'login'; setMode(next); window.history.replaceState(null, '', `/${next}`); }}
           className="w-full text-sm text-[#3390EC] cursor-pointer">
           {mode === 'login' ? 'No account? Sign up' : 'Already have an account? Log in'}
         </button>

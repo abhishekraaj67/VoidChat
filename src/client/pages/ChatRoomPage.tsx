@@ -346,7 +346,15 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           }
           participantCount={participants.length}
           onToggleSearch={() => { setIsSearchOpen((v) => !v); if (isSearchOpen) setSearchQuery(''); }}
-          onStartCall={chatKind === 'chat' && roomMode === 'private' ? startCall : undefined}
+          onStartCall={chatKind === 'chat' && roomMode === 'private' ? () => {
+            try {
+              const key = `voidchat-call-history-${displayName.toLowerCase()}`;
+              const raw = JSON.parse(localStorage.getItem(key) || '[]') as unknown[];
+              const entry = { name: chatTitle || participants.find((p) => p.id !== participantId)?.displayName || 'Peer', at: Date.now(), direction: 'outgoing' };
+              localStorage.setItem(key, JSON.stringify([entry, ...(Array.isArray(raw) ? raw : [])].slice(0, 50)));
+            } catch { /* ignore */ }
+            startCall();
+          } : undefined}
           canCall={roomMode === 'private' && participants.length === 2 && status === 'connected'}
           onLeave={handleLeave}
           onBack={() => { leaveRoom(); onLeave(); }}
@@ -519,7 +527,15 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           isMuted={isMuted}
           callDuration={callDuration}
           peerName={participants.find((p) => p.id !== participantId)?.displayName || 'Peer'}
-          onAccept={acceptCall}
+          onAccept={() => {
+            try {
+              const key = `voidchat-call-history-${displayName.toLowerCase()}`;
+              const raw = JSON.parse(localStorage.getItem(key) || '[]') as unknown[];
+              const entry = { name: participants.find((p) => p.id !== participantId)?.displayName || chatTitle || 'Peer', at: Date.now(), direction: 'incoming' };
+              localStorage.setItem(key, JSON.stringify([entry, ...(Array.isArray(raw) ? raw : [])].slice(0, 50)));
+            } catch { /* ignore */ }
+            acceptCall();
+          }}
           onReject={rejectCall}
           onEndCall={endCall}
           onToggleMute={toggleMute}

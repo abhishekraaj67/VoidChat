@@ -1,5 +1,5 @@
 /**
- * Standalone Production Server for NEXUS
+ * Standalone Production Server for VoidChat
  *
  * Runs on Port 3000, serving static assets from dist/ and
  * mounting the zero-knowledge WebSocket relay.
@@ -9,7 +9,7 @@ import http from 'http';
 import path from 'path';
 import express from 'express';
 import { fileURLToPath } from 'url';
-import { NexusRelayServer } from './server/relay.ts';
+import { VoidChatRelayServer } from './server/relay.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,7 +17,7 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 const server = http.createServer(app);
-const relay = new NexusRelayServer();
+const relay = new VoidChatRelayServer();
 
 // Security headers
 app.use((req, res, next) => {
@@ -83,5 +83,5 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`NEXUS server running on http://0.0.0.0:${PORT}`);
+  console.log(`VoidChat server running on http://0.0.0.0:${PORT}`);
 });

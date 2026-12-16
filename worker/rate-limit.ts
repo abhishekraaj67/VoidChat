@@ -1,5 +1,5 @@
 /**
- * NEXUS Rate Limiter
+ * VoidChat Rate Limiter
  *
  * Provides in-memory sliding window rate limiting.
  * Protects against:

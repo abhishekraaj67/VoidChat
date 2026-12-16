@@ -3,6 +3,7 @@ import {
   Search, Users, Megaphone, Bookmark, Archive, Pin, PinOff, Volume2, VolumeX,
   Menu, ChevronDown, MessageSquare, Bot, CircleDot, User, Radio, Contact,
   Pencil, Settings, Moon, Phone, CircleUserRound, Check, CheckCheck, X,
+  ArrowLeft, PhoneIncoming, PhoneOutgoing,
 } from 'lucide-react';
 import {
   listUsers, listGroups, createGroup, ChatGroup,
@@ -52,6 +53,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [groups, setGroups] = useState<ChatGroup[]>([]);
   const [channels, setChannels] = useState<ChatChannel[]>([]);
   const [creating, setCreating] = useState<'group' | 'channel' | null>(null);
+  const [sidebarView, setSidebarView] = useState<'chats' | 'calls'>('chats');
+  const [callHistory, setCallHistory] = useState<Array<{ name: string; at: number; direction: 'incoming' | 'outgoing' }>>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(`voidchat-call-history-${username.toLowerCase()}`) || '[]') as unknown;
+      return Array.isArray(raw) ? raw.filter((c): c is { name: string; at: number; direction: 'incoming' | 'outgoing' } =>
+        !!c && typeof c === 'object' && typeof (c as { name?: unknown }).name === 'string' && typeof (c as { at?: unknown }).at === 'number') : [];
+    } catch { return []; }
+  });
   const [newName, setNewName] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -77,7 +86,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     setRowMenu(null);
   };
 
-  useEffect(() => { listStories().then(setStories).catch(() => undefined); }, []);
+  useEffect(() => {
+    let alive = true;
+    listStories().then((s) => { if (alive) setStories(s); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
   useEffect(() => {
     let alive = true;
     setLoading(true); setLoadError(false);
@@ -90,17 +103,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); }
-      else if (e.key === 'Escape') { setQuery(''); setRowMenu(null); setDrawerOpen(false); }
+      else if (e.key === 'Escape') { setQuery(''); setRowMenu(null); setDrawerOpen(false); setCreating(null); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   useEffect(() => {
+    let alive = true;
     const t = setTimeout(() => {
-      listUsers(query.trim()).then((u) => setUsers(u.filter((x) => x.toLowerCase() !== username.toLowerCase()))).catch(() => undefined);
+      listUsers(query.trim())
+        .then((u) => { if (alive) setUsers(u.filter((x) => x.toLowerCase() !== username.toLowerCase())); })
+        .catch(() => undefined);
     }, 200);
-    return () => clearTimeout(t);
+    return () => { alive = false; clearTimeout(t); };
   }, [query, username]);
+  // Refresh call history each time the Calls view opens (calls are logged
+  // from the chat pane into localStorage).
+  useEffect(() => {
+    if (sidebarView !== 'calls') return;
+    try {
+      const raw = JSON.parse(localStorage.getItem(`voidchat-call-history-${username.toLowerCase()}`) || '[]') as unknown;
+      if (Array.isArray(raw)) setCallHistory(raw as Array<{ name: string; at: number; direction: 'incoming' | 'outgoing' }>);
+    } catch { /* ignore */ }
+  }, [sidebarView, username]);
 
   const q = query.trim().toLowerCase();
   const searching = q.length > 0;
@@ -259,6 +284,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       {/* Chat list */}
       <aside className={`${embedded ? 'flex-1 min-w-0' : 'w-full sm:w-[340px] lg:w-[380px] shrink-0 sm:border-r border-black/50'} flex flex-col bg-[#17212B] relative`}>
         <header className="flex items-center gap-2 px-3 pt-2.5 pb-2">
+          {sidebarView === 'calls' ? (<>
+            <button type="button" aria-label="Back to chats" onClick={() => setSidebarView('chats')}
+              className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer shrink-0">
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <h2 className="text-[17px] font-semibold">Calls</h2>
+          </>) : (<>
           <button id="landing-menu-btn" type="button" aria-label="Menu" onClick={() => setDrawerOpen(true)}
             className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer shrink-0">
             <Menu className="w-5 h-5" />
@@ -270,10 +302,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               className="bg-transparent outline-none text-[15px] w-full placeholder:text-[#8B9BAB]" />
             {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="text-[#8B9BAB] hover:text-white cursor-pointer shrink-0"><X className="w-4 h-4" /></button>}
           </label>
+          </>)}
         </header>
 
         {/* Mobile folder chips */}
-        <div className="flex md:hidden gap-1 px-3 pb-2 overflow-x-auto" role="tablist" aria-label="Chat folders">
+        <div className={`${sidebarView === 'calls' ? 'hidden' : 'flex'} md:hidden gap-1 px-3 pb-2 overflow-x-auto`} role="tablist" aria-label="Chat folders">
           {FOLDERS.map((f) => (
             <button key={f.id} type="button" role="tab" aria-selected={folder === f.id}
               onClick={() => setFolder(f.id)}
@@ -283,7 +316,47 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           ))}
         </div>
 
-        <nav className="flex-1 overflow-y-auto" aria-label="Chats">
+        <nav className="flex-1 overflow-y-auto" aria-label={sidebarView === 'calls' ? 'Calls' : 'Chats'}>
+          {sidebarView === 'calls' && (
+            <div>
+              {callHistory.length === 0 && (
+                <div className="px-6 py-10 text-center">
+                  <Phone className="w-10 h-10 mx-auto text-[#5D7285]" />
+                  <p className="mt-3 text-[15px] font-medium">No calls yet</p>
+                  <p className="mt-1 text-sm text-[#8B9BAB]">Your call history will appear here. Open a chat below to start a voice call.</p>
+                </div>
+              )}
+              {callHistory.map((c, i) => (
+                <button key={`${c.at}-${i}`} type="button" onClick={() => onOpenPersonal(c.name)}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-[7px] text-left hover:bg-[#202B36] cursor-pointer">
+                  <span className="w-[46px] h-[46px] rounded-full shrink-0 flex items-center justify-center font-semibold text-[15px] text-white"
+                    style={{ background: `linear-gradient(180deg, ${colorFor(c.name)}, ${colorFor(c.name)}bb)` }}>{initials(c.name)}</span>
+                  <span className="flex-1 min-w-0">
+                    <b className="block truncate text-[15px] font-semibold leading-5">{c.name}</b>
+                    <span className="flex items-center gap-1 text-sm leading-5 text-[#8B9BAB]">
+                      {c.direction === 'incoming' ? <PhoneIncoming className="w-3.5 h-3.5 text-[#7BC862]" /> : <PhoneOutgoing className="w-3.5 h-3.5 text-[#6AB3F3]" />}
+                      {c.direction === 'incoming' ? 'Incoming' : 'Outgoing'} · {fmtTime(c.at)}
+                    </span>
+                  </span>
+                  <Phone className="w-5 h-5 text-[#8B9BAB] shrink-0" />
+                </button>
+              ))}
+              {users.length > 0 && <p className="px-4 pt-4 pb-1 text-[13px] font-medium text-[#6AB3F3]">Contacts</p>}
+              {users.filter((u) => !u.endsWith('_bot')).map((u) => (
+                <button key={u} type="button" onClick={() => onOpenPersonal(u)}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-[7px] text-left hover:bg-[#202B36] cursor-pointer">
+                  <span className="w-[46px] h-[46px] rounded-full shrink-0 flex items-center justify-center font-semibold text-[15px] text-white"
+                    style={{ background: `linear-gradient(180deg, ${colorFor(u)}, ${colorFor(u)}bb)` }}>{initials(u)}</span>
+                  <span className="flex-1 min-w-0">
+                    <b className="block truncate text-[15px] font-semibold leading-5">{u}</b>
+                    <span className="block truncate text-sm leading-5 text-[#8B9BAB]">last seen recently</span>
+                  </span>
+                  <Phone className="w-5 h-5 text-[#8B9BAB] shrink-0" />
+                </button>
+              ))}
+            </div>
+          )}
+          {sidebarView === 'chats' && (<>
           {!searching && folder === 'all' && (
             <>
               <button type="button" onClick={() => setShowArchived((v) => !v)}
@@ -326,16 +399,44 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {!searching && <button type="button" onClick={() => setCreating('group')} className="mt-4 rounded-full bg-[#3390EC] hover:bg-[#2B7CD3] px-5 py-2.5 text-sm font-medium text-white cursor-pointer">New group</button>}
             </div>
           )}
+          </>)}
         </nav>
         {error && <p className="px-4 text-sm text-red-400">{error}</p>}
         {creating && (
-          <form onSubmit={make} className="p-3 flex gap-2 border-t border-black/40">
-            <input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)}
-              placeholder={creating === 'group' ? 'Group name' : 'Channel name'}
-              className="flex-1 bg-[#242F3D] rounded-full px-4 py-2.5 outline-none text-sm placeholder:text-[#8B9BAB]" />
-            <button className="bg-[#3390EC] hover:bg-[#2B7CD3] text-white font-medium text-sm rounded-full px-4 cursor-pointer">Create</button>
-            <button type="button" onClick={() => setCreating(null)} className="text-[#8B9BAB] text-sm px-2 cursor-pointer">Cancel</button>
-          </form>
+          <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" role="dialog" aria-modal="true"
+            aria-label={creating === 'group' ? 'New Group' : 'New Channel'} onClick={() => setCreating(null)}>
+            <form onSubmit={make} className="w-full max-w-sm bg-[#17212B] rounded-2xl p-6 shadow-2xl border border-black/40 tc-fade-up"
+              onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center gap-3">
+                <span className="w-11 h-11 rounded-full bg-[#3390EC] flex items-center justify-center text-white shrink-0">
+                  {creating === 'group' ? <Users className="w-5 h-5" /> : <Megaphone className="w-5 h-5" />}
+                </span>
+                <div>
+                  <h2 className="text-[17px] font-semibold leading-5">{creating === 'group' ? 'New Group' : 'New Channel'}</h2>
+                  <p className="text-sm text-[#8B9BAB]">{creating === 'group' ? 'Create a group chat with your contacts' : 'Broadcast messages to subscribers'}</p>
+                </div>
+                <button type="button" aria-label="Close" onClick={() => setCreating(null)}
+                  className="ml-auto w-9 h-9 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer shrink-0">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <label className="block mt-5 text-[13px] font-medium text-[#6AB3F3]">
+                {creating === 'group' ? 'Group name' : 'Channel name'}
+                <input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)}
+                  placeholder={creating === 'group' ? 'e.g. Weekend Plans' : 'e.g. Daily Updates'}
+                  className="mt-1.5 w-full bg-[#242F3D] rounded-xl px-4 py-3 outline-none text-[15px] text-white ring-1 ring-transparent focus:ring-[#3390EC] transition-shadow placeholder:text-[#8B9BAB]" />
+              </label>
+              {error && <p role="alert" className="mt-3 rounded-xl bg-rose-950/50 border border-rose-800/60 px-4 py-2.5 text-sm text-rose-200">{error}</p>}
+              <div className="mt-6 flex justify-end gap-2">
+                <button type="button" onClick={() => setCreating(null)}
+                  className="rounded-full px-5 py-2.5 text-sm font-medium text-[#6AB3F3] hover:bg-[#202B36] cursor-pointer">Cancel</button>
+                <button disabled={!newName.trim()}
+                  className="bg-[#3390EC] hover:bg-[#2B7CD3] disabled:opacity-50 text-white font-medium text-sm rounded-full px-6 py-2.5 cursor-pointer">
+                  Create {creating === 'group' ? 'Group' : 'Channel'}
+                </button>
+              </div>
+            </form>
+          </div>
         )}
         <div className="hidden">
           <button id="landing-create-group-btn" onClick={() => setCreating('group')}>New group</button>
@@ -381,8 +482,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {drawerItem(<CircleUserRound className="w-[22px] h-[22px]" />, 'My Profile', () => { setSettingsOpen(true); setDrawerOpen(false); })}
               {drawerItem(<Users className="w-[22px] h-[22px]" />, 'New Group', () => { setCreating('group'); setDrawerOpen(false); })}
               {drawerItem(<Megaphone className="w-[22px] h-[22px]" />, 'New Channel', () => { setCreating('channel'); setDrawerOpen(false); })}
-              {drawerItem(<Contact className="w-[22px] h-[22px]" />, 'Contacts', () => { setFolder('contacts'); setDrawerOpen(false); })}
-              {drawerItem(<Phone className="w-[22px] h-[22px]" />, 'Calls', () => { setFolder('personal'); setDrawerOpen(false); })}
+              {drawerItem(<Contact className="w-[22px] h-[22px]" />, 'Contacts', () => { setSidebarView('chats'); setFolder('contacts'); setDrawerOpen(false); })}
+              {drawerItem(<Phone className="w-[22px] h-[22px]" />, 'Calls', () => { setSidebarView('calls'); setDrawerOpen(false); })}
               {drawerItem(<Bookmark className="w-[22px] h-[22px]" />, 'Saved Messages', () => { setDrawerOpen(false); onOpenSaved(); })}
               {drawerItem(<Settings className="w-[22px] h-[22px]" />, 'Settings', () => { setSettingsOpen(true); setDrawerOpen(false); })}
               {drawerItem(<Moon className="w-[22px] h-[22px]" />, 'Night Mode', toggleNight,

@@ -1,5 +1,5 @@
 /**
- * NEXUS Room Durable Object
+ * VoidChat Room Durable Object
  *
  * Implements an isolated, temporary, zero-knowledge real-time relay for a single room.
  *

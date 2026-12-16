@@ -13,6 +13,13 @@ import { openPersonal, openGroup, ChatGroup, openChannel, ChatChannel, openSaved
 
 type AppView = 'landing' | 'join' | 'chat';
 
+// Reserved path slugs that are app routes, never chat room codes.
+const RESERVED_ROUTES = new Set(['login', 'signup']);
+const routeFromPath = (): 'login' | 'signup' | null => {
+  const slug = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+  return slug === 'login' || slug === 'signup' ? slug : null;
+};
+
 export default function App() {
   const [view, setView] = useState<AppView>('landing');
   const [roomCode, setRoomCode] = useState<string>('');
@@ -22,6 +29,7 @@ export default function App() {
   const [chatKind, setChatKind] = useState<'chat' | 'channel' | 'saved'>('chat');
   const [chatTitle, setChatTitle] = useState<string>('');
   const [chatSubtitle, setChatSubtitle] = useState<string>('');
+  const [authRoute, setAuthRoute] = useState<'login' | 'signup' | null>(() => routeFromPath());
 
   useEffect(() => {
     document.documentElement.dataset.theme = localStorage.getItem('teamchat-theme') || 'dark';
@@ -56,7 +64,7 @@ export default function App() {
         urlRoom = hash;
       }
     }
-    if (!urlRoom && pathCandidate) {
+    if (!urlRoom && pathCandidate && !RESERVED_ROUTES.has(pathCandidate.toLowerCase())) {
       urlRoom = pathCandidate;
     }
 
@@ -95,8 +103,20 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    // /login and /signup are auth routes, not room slugs. Signed-in users
+    // landing on them go straight to the chat list.
+    if (authRoute && authed) {
+      window.history.replaceState(null, '', '/');
+      setAuthRoute(null);
+    }
+  }, [authRoute, authed]);
+
   if (!authed) {
-    return <AuthPage onAuth={(name) => { setDisplayName(name); setAuthed(true); }} />;
+    return <AuthPage initialMode={authRoute || 'login'} onAuth={(name) => {
+      setDisplayName(name); setAuthed(true); setAuthRoute(null);
+      window.history.replaceState(null, '', '/');
+    }} />;
   }
 
   return (

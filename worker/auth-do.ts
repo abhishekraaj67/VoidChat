@@ -131,7 +131,8 @@ export class AuthDurableObject {
     }
     // Group registry: name, createdBy, members, internal roomCode.
     if (url.pathname === '/groups' && request.method === 'GET') {
-      return json({ groups: await this.listGroups() });
+      const me = await authUser();
+      return json({ groups: await this.listGroups(me?.username) });
     }
     if (url.pathname === '/groups' && request.method === 'POST') {
       const creator = await authUser();
@@ -150,7 +151,7 @@ export class AuthDurableObject {
       const b = (await request.json().catch(() => ({}))) as { id?: unknown; username?: unknown };
       const id = typeof b.id === 'string' ? b.id : '';
       const username = typeof b.username === 'string' ? b.username.trim() : '';
-      if (id === 'TEAM12') return json({ group: { id: 'TEAM12', name: 'TEAM12', createdBy: 'Manager 12', members: username ? [username] : [], roomCode: 'TEAM12' } });
+      if (id === 'TEAM12') return json({ group: await this.ensureTeam12(username || undefined) });
       const group = await this.state.storage.get<{ id: string; name: string; createdBy: string; members: string[]; roomCode: string }>(`group:${id}`);
       if (!group) return json({ error: 'Group not found' }, 404);
       if (username && !group.members.includes(username)) {
@@ -167,6 +168,7 @@ export class AuthDurableObject {
       const id = typeof b.id === 'string' ? b.id : '';
       const action = typeof b.action === 'string' ? b.action : '';
       const target = typeof b.target === 'string' ? b.target.trim() : '';
+      if (id === 'TEAM12') await this.ensureTeam12(me.username);
       const group = await this.state.storage.get<Record<string, unknown> & { members: string[]; admins?: string[]; topics?: string[]; createdBy: string }>(`group:${id}`);
       if (!group) return json({ error: 'Group not found' }, 404);
       group.admins = group.admins || [group.createdBy];
@@ -291,14 +293,38 @@ export class AuthDurableObject {
     return json({ error: 'Not found' }, 404);
   }
 
-  private async listGroups() {
+  // TEAM12 is a real persisted group, not a synthetic empty shell: joins are
+  // stored, so /api/groups member lists match the chat header count.
+  private async ensureTeam12(username?: string) {
+    type Group = { id: string; name: string; createdBy: string; members: string[]; admins: string[]; onlyAdminsPost: boolean; topics: string[]; roomCode: string; createdAt: number };
+    let group = await this.state.storage.get<Group>('group:TEAM12');
+    let dirty = false;
+    if (!group) {
+      group = { id: 'TEAM12', name: 'TEAM12', createdBy: 'Manager 12', members: [], admins: [], onlyAdminsPost: false, topics: [], roomCode: 'TEAM12', createdAt: Date.now() };
+      dirty = true;
+    }
+    group.members = [...new Set(group.members || [])];
+    if (username && !group.members.some((m) => m.toLowerCase() === username.toLowerCase())) {
+      group.members.push(username);
+      dirty = true;
+    }
+    if (dirty) await this.state.storage.put('group:TEAM12', group);
+    return group;
+  }
+
+  private async listGroups(requester?: string) {
+    // Listing groups is how the signed-in user sees TEAM12, so record them as
+    // a member; otherwise Group Info showed Members (0) for a joined group.
+    await this.ensureTeam12(requester);
     const all = await this.state.storage.list<{ id: string; name: string; createdBy: string; members: string[]; roomCode: string; createdAt?: number }>({ prefix: 'group:' });
     const groups = [...all.values()].filter((g) => g.id === 'TEAM12' || (!isTestName(g.name) && !isTestName(g.createdBy)))
-      .map((g) => ({ ...g, members: (g.members || []).filter((m) => !isTestName(m)) }))
+      .map((g) => {
+        // Creator is always a member, even on legacy records with no list.
+        const members = [...new Set([g.createdBy, ...(g.members || [])].filter(Boolean))]
+          .filter((m) => g.id === 'TEAM12' ? m !== 'Manager 12' || (g.members || []).includes(m) : !isTestName(m));
+        return { ...g, members };
+      })
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    if (!groups.some((g) => g.id === 'TEAM12')) {
-      groups.unshift({ id: 'TEAM12', name: 'TEAM12', createdBy: 'Manager 12', members: [], roomCode: 'TEAM12' });
-    }
     return groups;
   }
 

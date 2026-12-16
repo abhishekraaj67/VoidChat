@@ -1,5 +1,5 @@
 /**
- * NEXUS Cloudflare Worker
+ * VoidChat Cloudflare Worker
  *
  * Edge router routing HTTP and WebSocket connections to isolated Room Durable Objects.
  */
@@ -438,6 +438,6 @@ export default {
 
     const gatewayHeaders = new Headers();
     applySecurityHeaders(gatewayHeaders, effectiveCorsOrigin);
-    return new Response('NEXUS API Gateway', { status: 200, headers: gatewayHeaders });
+    return new Response('VoidChat API Gateway', { status: 200, headers: gatewayHeaders });
   },
 };

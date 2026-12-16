@@ -1,5 +1,5 @@
 /**
- * NEXUS Server-Side Validation Module
+ * VoidChat Server-Side Validation Module
  *
  * Enforces zero-trust validation for all client inputs:
  * - Room codes
@@ -243,7 +243,7 @@ export function validateMessagePayload(payload: unknown): ValidationResult<{
 }
 
 /**
- * Validates any incoming raw client message against the NEXUS WebSocket protocol.
+ * Validates any incoming raw client message against the VoidChat WebSocket protocol.
  */
 export function validateClientMessage(raw: unknown): ValidationResult<ClientMessage> {
   if (!isSafeObject(raw)) {
