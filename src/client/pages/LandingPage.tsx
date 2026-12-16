@@ -100,7 +100,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       // Ctrl+K has one owner: with a chat open (desktop split view mounts
       // both panes) it toggles in-chat search; the list stands down.
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { if (activeRoomCode) return; e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); }
-      else if (e.key === 'Escape') { setQuery(''); setRowMenu(null); setDrawerOpen(false); setStoryView(null); setProfileOpen(false); }
+      else if (e.key === 'Escape' && !activeRoomCode) { setQuery(''); setRowMenu(null); setDrawerOpen(false); setStoryView(null); setProfileOpen(false); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

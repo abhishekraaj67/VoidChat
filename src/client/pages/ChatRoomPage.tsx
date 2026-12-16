@@ -375,7 +375,10 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             // real member count arrives via chatSubtitle ("N members").
             : roomMode === 'group' ? `${chatSubtitle || `${participants.length} online`}${chatSubtitle && participants.length > 1 ? `, ${participants.length} online` : ''}`
             : participants.length >= 2 ? 'online'
-            : 'last seen recently'
+            // Honest presence: real last-seen from the socket, or nothing —
+            // never an invented 'last seen recently'.
+            : peerLastSeen ? `last seen ${new Date(peerLastSeen).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+            : ''
           }
           participantCount={participants.length}
           onToggleSearch={() => { setIsSearchOpen((v) => !v); if (isSearchOpen) setSearchQuery(''); }}
