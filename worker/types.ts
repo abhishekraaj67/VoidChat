@@ -39,8 +39,15 @@ export interface RateLimitBinding {
 export interface Env {
   AUTH_LIMITER?: RateLimitBinding;
   ROOM_LIMITER?: RateLimitBinding;
-  ROOMS: DurableObjectNamespace;
-  ACCOUNTS: DurableObjectNamespace;
+  ROOMS?: DurableObjectNamespace;
+  ACCOUNTS?: DurableObjectNamespace;
+  // Legacy dashboard binding names (pre-wrangler config). The live
+  // Worker was created in the dashboard with these names and the
+  // existing account/room data lives behind them, so the router
+  // accepts either name.
+  ROOM_DO?: DurableObjectNamespace;
+  AUTH_DO?: DurableObjectNamespace;
+  RATE_LIMIT?: RateLimitBinding;
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
   ENVIRONMENT?: string;
   INACTIVITY_TIMEOUT_MS?: string;

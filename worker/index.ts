@@ -13,6 +13,19 @@ import { isRoomMode, maxParticipantsForMode, RoomMode } from '../src/types/proto
 
 export { RoomDurableObject, AuthDurableObject };
 
+// Binding-name tolerance: dashboard-created Workers may expose the
+// Durable Objects as AUTH_DO/ROOM_DO instead of ACCOUNTS/ROOMS.
+function accountsNs(env: Env) {
+  const ns = env.ACCOUNTS ?? env.AUTH_DO;
+  if (!ns) throw new Error('Auth Durable Object binding missing');
+  return ns;
+}
+function roomsNs(env: Env) {
+  const ns = env.ROOMS ?? env.ROOM_DO;
+  if (!ns) throw new Error('Room Durable Object binding missing');
+  return ns;
+}
+
 function getClientIp(request: Request): string {
   // Only Cloudflare's header is trustworthy; x-forwarded-for is spoofable.
   return request.headers.get('cf-connecting-ip') || '127.0.0.1';
@@ -58,7 +71,7 @@ function isOriginAllowed(origin: string | null, url: URL): boolean {
 
 type AuthInfo = { username: string; blocked: string[] };
 async function verifyAuth(request: Request, env: Env): Promise<AuthInfo | null> {
-  const stub = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
+  const stub = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
   const res = await stub.fetch(new Request('https://do/verify', {
     headers: {
       Authorization: request.headers.get('Authorization') || '',
@@ -90,7 +103,7 @@ function tooLarge(headers: Headers): Response {
 }
 type RoomAccess = { allowed?: boolean; canPost?: boolean; known?: boolean };
 async function roomAccess(env: Env, roomCode: string, username: string): Promise<RoomAccess> {
-  const accounts = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
+  const accounts = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
   const res = await accounts.fetch(new Request(
     `https://do/room-access?roomCode=${encodeURIComponent(roomCode)}&u=${encodeURIComponent(username)}`));
   return (await res.json().catch(() => ({}))) as RoomAccess;
@@ -146,7 +159,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
 
     // Auth: POST /api/auth/signup | /api/auth/login
     if (url.pathname === '/api/auth/logout' && request.method === 'POST') {
-      const stub = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
+      const stub = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
       const res = await stub.fetch(new Request('https://do/logout', {
         method: 'POST',
         headers: { Authorization: request.headers.get('Authorization') || '', Cookie: request.headers.get('Cookie') || '' },
@@ -156,13 +169,13 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       return new Response(res.body, { status: res.status, headers });
     }
     if ((url.pathname === '/api/auth/signup' || url.pathname === '/api/auth/login') && request.method === 'POST') {
-      const authAllowed = await rateAllowed(env.AUTH_LIMITER, `auth:${clientIp}`, authLimiter);
+      const authAllowed = await rateAllowed(env.AUTH_LIMITER ?? env.RATE_LIMIT, `auth:${clientIp}`, authLimiter);
       if (!authAllowed) {
         const headers = new Headers({ 'Content-Type': 'application/json', 'Retry-After': '60' });
         applySecurityHeaders(headers, effectiveCorsOrigin);
         return new Response(JSON.stringify({ error: 'Too many attempts. Please wait and try again.' }), { status: 429, headers });
       }
-      const stub = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
+      const stub = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
       const action = url.pathname.endsWith('signup') ? '/signup' : '/login';
       const authBody = await readBodyCapped(request, 16 * 1024);
       if (authBody === null) {
@@ -180,7 +193,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
 
     // Code-free chats (Abhishek): users, groups, personal open by username.
     if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/stories' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe') {
-      const stub = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
+      const stub = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
       const path = url.pathname.replace('/api', '') + url.search;
       const accountBody = request.method === 'POST' ? await readBodyCapped(request, 600 * 1024) : undefined;
       if (accountBody === null) {
@@ -208,7 +221,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       if (!other || me === other) {
         return new Response(JSON.stringify({ error: 'Pick another user' }), { status: 400, headers });
       }
-      const accounts = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
+      const accounts = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
       const existsRes = await accounts.fetch(new Request(`https://do/exists?u=${encodeURIComponent(other)}`));
       const exists = (await existsRes.json().catch(() => ({}))) as { exists?: boolean; blocked?: string[] };
       if (!exists.exists) return new Response(JSON.stringify({ error: 'User not found' }), { status: 404, headers });
@@ -220,7 +233,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`personal:${pair}`));
       const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
       const roomCode = `P${hex.slice(0, 11)}`;
-      const stub = env.ROOMS.get(env.ROOMS.idFromName(roomCode));
+      const stub = roomsNs(env).get(roomsNs(env).idFromName(roomCode));
       // Init binds allowedUsers; on an existing room it binds if missing.
       await stub.fetch(new Request('https://do/init', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -236,13 +249,13 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const b = (await request.json().catch(() => ({}))) as { roomCode?: unknown };
       const roomCode = normalizeRoomCode(typeof b.roomCode === 'string' ? b.roomCode : '');
       if (!isValidRoomCode(roomCode)) return new Response(JSON.stringify({ error: 'Invalid group' }), { status: 400, headers });
-      const accounts = env.ACCOUNTS.get(env.ACCOUNTS.idFromName('accounts'));
+      const accounts = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
       const accessRes = await accounts.fetch(new Request(`https://do/room-access?roomCode=${encodeURIComponent(roomCode)}`, {
         headers: { Authorization: request.headers.get('Authorization') || '', Cookie: request.headers.get('Cookie') || '' },
       }));
       const access = (await accessRes.json().catch(() => ({}))) as { allowed?: boolean };
       if (!access.allowed) return new Response(JSON.stringify({ error: 'Join the group/channel first' }), { status: 403, headers });
-      const stub = env.ROOMS.get(env.ROOMS.idFromName(roomCode));
+      const stub = roomsNs(env).get(roomsNs(env).idFromName(roomCode));
       const info = await stub.fetch(new Request(`https://do/info?code=${roomCode}`));
       if (!info.ok) {
         await stub.fetch(new Request('https://do/init', {
@@ -263,7 +276,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`saved:${me}`));
       const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
       const roomCode = `S${hex.slice(0, 11)}`;
-      const stub = env.ROOMS.get(env.ROOMS.idFromName(roomCode));
+      const stub = roomsNs(env).get(roomsNs(env).idFromName(roomCode));
       await stub.fetch(new Request('https://do/init', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ roomCode, mode: 'group', allowedUsers: [me] }),
@@ -273,7 +286,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
 
     // 1. POST /api/rooms - Create a new ephemeral room
     if (url.pathname === '/api/rooms' && request.method === 'POST') {
-      const createAllowed = await rateAllowed(env.ROOM_LIMITER, `create:${clientIp}`, roomCreationLimiter);
+      const createAllowed = await rateAllowed(env.ROOM_LIMITER ?? env.RATE_LIMIT, `create:${clientIp}`, roomCreationLimiter);
       if (!createAllowed) {
         const rateLimitHeaders = new Headers({
           'Content-Type': 'application/json',
@@ -343,8 +356,8 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       let initialized = false;
       for (let attempt = 0; attempt < 5 && !initialized; attempt += 1) {
         roomCode = generateRoomCode();
-        const doId = env.ROOMS.idFromName(roomCode);
-        const roomStub = env.ROOMS.get(doId);
+        const doId = roomsNs(env).idFromName(roomCode);
+        const roomStub = roomsNs(env).get(doId);
         const initResponse = await roomStub.fetch(new Request('https://do/init', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -407,7 +420,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       // Info polling and WebSocket joins have separate budgets so waiting-
       // room presence checks cannot starve a peer trying to join.
       const joinAllowed = await rateAllowed(
-        env.ROOM_LIMITER, `${action}:${clientIp}`,
+        env.ROOM_LIMITER ?? env.RATE_LIMIT, `${action}:${clientIp}`,
         action === 'info' ? roomInfoLimiter : joinAttemptLimiter,
       );
       if (!joinAllowed) {
@@ -419,8 +432,8 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         return errResp;
       }
 
-      const doId = env.ROOMS.idFromName(roomCode);
-      const roomStub = env.ROOMS.get(doId);
+      const doId = roomsNs(env).idFromName(roomCode);
+      const roomStub = roomsNs(env).get(doId);
 
       if (action === 'ensure' && request.method === 'POST') {
         const auth = await verifyAuth(request, env);
