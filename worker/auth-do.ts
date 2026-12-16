@@ -65,10 +65,23 @@ export function randomCode(prefix: string, length: number): string {
   }
   return out;
 }
-interface GroupRecord { id: string; name: string; createdBy: string; members: string[]; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string; roomCode: string; createdAt?: number }
-interface ChannelRecord { id: string; name: string; owner: string; subscribers: string[]; roomCode: string; createdAt?: number }
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+interface GroupRecord { id: string; name: string; createdBy: string; members: string[]; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string; roomCode: string; createdAt?: number; memberCount?: number }
+interface ChannelRecord { id: string; name: string; owner: string; subscribers: string[]; roomCode: string; createdAt?: number; subscriberCount?: number }
+function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...extraHeaders } });
+}
+
+// Per-account login backoff: 4 free typos, then lock 30s doubling to a
+// 15-minute cap. Counter lives under its own storage key (never on the
+// account record, which whole-object profile puts could clobber), and
+// unknown usernames get a shadow counter with identical responses so
+// lock state never reveals whether an account exists. Attempts during
+// a lock neither count nor extend it (no permanent victim lockout).
+interface LoginFail { fails: number; lockedUntil: number; lastFailAt: number }
+const LOGIN_FAIL_FREE = 4;
+const LOGIN_FAIL_DECAY_MS = 3600_000;
+function loginLockSeconds(fails: number): number {
+  return fails <= LOGIN_FAIL_FREE ? 0 : Math.min(30 * 2 ** (fails - LOGIN_FAIL_FREE - 1), 900);
 }
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -218,8 +231,12 @@ export class AuthDurableObject {
           const pv = b.privacy as Record<string, unknown>;
           me.privacy = { lastSeen: typeof pv.lastSeen === 'string' ? pv.lastSeen : 'everyone', photo: typeof pv.photo === 'string' ? pv.photo : 'everyone' };
         }
-        if (typeof b.block === 'string' && b.block.trim()) { me.blocked = [...new Set([...(me.blocked || []), b.block.trim()])]; }
-        if (typeof b.unblock === 'string') { me.blocked = (me.blocked || []).filter((u) => u !== b.unblock); }
+        if (typeof b.block === 'string' && /^[A-Za-z0-9_]{3,24}$/.test(b.block.trim())) {
+          // Cap the list: the account record is loaded on every auth
+          // check, so unbounded growth would slow every request.
+          me.blocked = [...new Set([...(me.blocked || []), b.block.trim()])].slice(0, 500);
+        }
+        if (typeof b.unblock === 'string') { const t = b.unblock.trim().toLowerCase(); me.blocked = (me.blocked || []).filter((u) => u.toLowerCase() !== t); }
         await this.state.storage.put(key, me);
         return json({ ok: true, blocked: me.blocked || [] });
       }
@@ -378,7 +395,9 @@ export class AuthDurableObject {
         if (group?.inviteCode) await this.state.storage.put(`invite:${group.inviteCode}`, group.id);
       }
       if (!group) return json({ error: 'Invite not found' }, 404);
-      return json({ group });
+      // Invite lookup is pre-join: member/admin lists stay private.
+      // roomCode is kept — the client needs it to open after joining.
+      return json({ group: { ...group, members: [], admins: [], topics: [], memberCount: group.members.length } });
     }
     // Phase 6: stories (24h) + bots
     if (url.pathname === '/stories' && request.method === 'GET') {
@@ -418,7 +437,9 @@ export class AuthDurableObject {
       const all = await this.state.storage.list<{ id: string; name: string; owner: string; subscribers: string[]; roomCode: string; createdAt?: number }>({ prefix: 'channel:' });
       const channels = [...all.values()]
         .filter((c) => !q || c.name.toLowerCase().includes(q))
-        .map((c) => c.subscribers.includes(me.username) ? c : { ...c, roomCode: '' })
+        .map((c) => c.subscribers.includes(me.username)
+          ? { ...c, subscriberCount: c.subscribers.length }
+          : { ...c, subscribers: [], roomCode: '', subscriberCount: c.subscribers.length })
         .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
       return json({ channels });
     }
@@ -471,9 +492,30 @@ export class AuthDurableObject {
       const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
       const account: Account = { username, salt, hash: await hashPassword(password, salt), iterations: PBKDF2_ITERATIONS, createdAt: Date.now() };
       await this.state.storage.put(key, account);
+      // Clear any shadow fail counter so a pre-locked future username
+      // cannot DoS the brand-new account's first login.
+      await this.state.storage.delete(`loginfail:${username.toLowerCase()}`);
       return this.sessionResponse(username, 201);
     }
     if (url.pathname === '/login') {
+      const failKey = `loginfail:${username.toLowerCase()}`;
+      const now = Date.now();
+      let fail = await this.state.storage.get<LoginFail>(failKey);
+      if (fail && fail.lockedUntil <= now && now - fail.lastFailAt > LOGIN_FAIL_DECAY_MS) {
+        await this.state.storage.delete(failKey);
+        fail = undefined;
+      }
+      if (fail && fail.lockedUntil > now) {
+        const wait = Math.ceil((fail.lockedUntil - now) / 1000);
+        return json({ error: `Too many failed attempts. Try again in ${wait}s.` }, 429, { 'Retry-After': String(wait) });
+      }
+      const recordFail = async (): Promise<number> => {
+        const fails = (fail?.fails || 0) + 1;
+        const lockSec = loginLockSeconds(fails);
+        fail = { fails, lockedUntil: lockSec ? Date.now() + lockSec * 1000 : 0, lastFailAt: Date.now() };
+        await this.state.storage.put(failKey, fail);
+        return lockSec;
+      };
       const account = await this.state.storage.get<Account>(key);
       // Legacy accounts were hashed at 100k iterations; verify with their
       // stored count, then transparently upgrade to the current cost.
@@ -482,6 +524,8 @@ export class AuthDurableObject {
       // response timing does not reveal whether the username exists.
       const candidate = await hashPassword(password, account?.salt ?? 'ZHVtbXktc2FsdC0wMDAwMDA=', iterations);
       if (!account || !timingSafeEqual(candidate, account.hash)) {
+        const lockSec = await recordFail();
+        if (lockSec) return json({ error: `Too many failed attempts. Try again in ${lockSec}s.` }, 429, { 'Retry-After': String(lockSec) });
         return json({ error: 'Wrong username or password' }, 401);
       }
       if (account.totpEnabled && account.totpSecret) {
@@ -489,6 +533,10 @@ export class AuthDurableObject {
         if (!code) return json({ need2fa: true, error: 'Enter 2FA code' }, 401);
         const counter = await totpValid(account.totpSecret, code);
         if (counter === null || counter <= (account.lastTotpCounter ?? -1)) {
+          // Wrong code spends from the same guessing budget as a wrong
+          // password; the no-code prompt above spends nothing.
+          const lockSec = await recordFail();
+          if (lockSec) return json({ need2fa: true, error: `Too many failed attempts. Try again in ${lockSec}s.` }, 429, { 'Retry-After': String(lockSec) });
           return json({ need2fa: true, error: 'Wrong 2FA code' }, 401);
         }
         account.lastTotpCounter = counter;
@@ -500,6 +548,7 @@ export class AuthDurableObject {
         account.iterations = PBKDF2_ITERATIONS;
         await this.state.storage.put(key, account);
       }
+      await this.state.storage.delete(failKey);
       return this.sessionResponse(account.username, 200);
     }
     return json({ error: 'Not found' }, 404);
@@ -508,10 +557,12 @@ export class AuthDurableObject {
   private async listGroups(username: string) {
     const all = await this.state.storage.list<{ id: string; name: string; createdBy: string; members: string[]; roomCode: string; inviteCode?: string; createdAt?: number }>({ prefix: 'group:' });
     const groups = [...all.values()]
-      .map((g) => (g.members || []).includes(username) ? g : { ...g, roomCode: '', inviteCode: undefined })
+      .map((g) => (g.members || []).includes(username)
+        ? { ...g, memberCount: (g.members || []).length }
+        : { ...g, members: [], admins: [], topics: [], roomCode: '', inviteCode: undefined, memberCount: (g.members || []).length })
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
     if (!groups.some((g) => g.id === 'TEAM12')) {
-      groups.unshift({ id: 'TEAM12', name: 'TEAM12', createdBy: 'Manager 12', members: [], roomCode: 'TEAM12' });
+      groups.unshift({ id: 'TEAM12', name: 'TEAM12', createdBy: 'Manager 12', members: [], admins: [], topics: [], inviteCode: undefined, memberCount: 0, roomCode: 'TEAM12' });
     }
     return groups;
   }
