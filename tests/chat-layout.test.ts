@@ -11,8 +11,8 @@ describe('Critical Chat Bubble Layout & Message Formatting (P0)', () => {
       timestamp: Date.now(),
       kind: 'message',
     };
-    expect(msg.text).toBe('hi');
-    expect(msg.text.length).toBe(2);
+    expect(msg.text!).toBe('hi');
+    expect(msg.text!.length).toBe(2);
     // In ChatArea, 'hi' does not break words because of [word-break:normal]
   });
 
@@ -25,8 +25,8 @@ describe('Critical Chat Bubble Layout & Message Formatting (P0)', () => {
       timestamp: Date.now(),
       kind: 'message',
     };
-    expect(msg.text).toBe('hello');
-    expect(msg.text.split(' ').length).toBe(1);
+    expect(msg.text!).toBe('hello');
+    expect(msg.text!.split(' ').length).toBe(1);
   });
 
   it('C. verifies "hello world" multi-word short bubble', () => {
@@ -38,7 +38,7 @@ describe('Critical Chat Bubble Layout & Message Formatting (P0)', () => {
       timestamp: Date.now(),
       kind: 'message',
     };
-    expect(msg.text).toBe('hello world');
+    expect(msg.text!).toBe('hello world');
   });
 
   it('D. verifies long sentence naturally sized bubble', () => {
@@ -51,12 +51,12 @@ describe('Critical Chat Bubble Layout & Message Formatting (P0)', () => {
       timestamp: Date.now(),
       kind: 'message',
     };
-    expect(msg.text).toBe(sentence);
-    expect(msg.text.length).toBeGreaterThan(50);
+    expect(msg.text!).toBe(sentence);
+    expect(msg.text!.length).toBeGreaterThan(50);
   });
 
   it('E. verifies very long URL wraps safely with overflow-wrap:anywhere', () => {
-    const longUrl = 'https://nexus-private-chat.abhishekraaj07.workers.dev/room/a9b8c7d6e5f4g3h2i1j0k1l2m3n4o5p6q7r8s9t0/verify?token=0123456789abcdef0123456789abcdef';
+    const longUrl = 'https://voidchat.example.workers.dev/room/a9b8c7d6e5f4g3h2i1j0k1l2m3n4o5p6q7r8s9t0/verify?token=0123456789abcdef0123456789abcdef';
     const msg: ChatMessage = {
       id: 'msg-url',
       senderId: 'user-1',
@@ -65,7 +65,7 @@ describe('Critical Chat Bubble Layout & Message Formatting (P0)', () => {
       timestamp: Date.now(),
       kind: 'message',
     };
-    expect(msg.text).toBe(longUrl);
+    expect(msg.text!).toBe(longUrl);
   });
 
   it('F. verifies multiline message preserves line breaks (whitespace-pre-wrap)', () => {
@@ -78,7 +78,7 @@ describe('Critical Chat Bubble Layout & Message Formatting (P0)', () => {
       timestamp: Date.now(),
       kind: 'message',
     };
-    expect(msg.text.split('\n').length).toBe(3);
+    expect(msg.text!.split('\n').length).toBe(3);
   });
 
   it('G. verifies emojis render properly without word corruption', () => {
@@ -91,7 +91,7 @@ describe('Critical Chat Bubble Layout & Message Formatting (P0)', () => {
       timestamp: Date.now(),
       kind: 'message',
     };
-    expect(msg.text).toBe(emojiMsg);
+    expect(msg.text!).toBe(emojiMsg);
   });
 
   it('H. verifies message with numbers, symbols, and code snippets', () => {
@@ -104,7 +104,7 @@ describe('Critical Chat Bubble Layout & Message Formatting (P0)', () => {
       timestamp: Date.now(),
       kind: 'message',
     };
-    expect(msg.text).toContain('AES-256-GCM');
+    expect(msg.text!).toContain('AES-256-GCM');
   });
 
   it('I. verifies consecutive message grouping logic (6-10px rhythm)', () => {
@@ -157,7 +157,7 @@ describe('Critical Chat Bubble Layout & Message Formatting (P0)', () => {
       id: parentMsg.id,
       messageId: parentMsg.id,
       senderName: parentMsg.senderName,
-      snippet: parentMsg.text.slice(0, 100),
+      snippet: parentMsg.text!.slice(0, 100),
     };
 
     const replyMsg: ChatMessage = {
