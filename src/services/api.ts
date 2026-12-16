@@ -225,7 +225,7 @@ export async function ensureRoom(code: string): Promise<void> {
 }
 
 /** Stored group chat history (word-to-word) for Telegram-style reading. */
-export async function getRoomHistory(code: string): Promise<Array<{messageId:string;senderId:string;senderName:string;plainText:string|null;timestamp:number;storedAt?:number}>> {
+export async function getRoomHistory(code: string): Promise<Array<{messageId:string;senderId:string;senderName:string;plainText:string|null;timestamp:number;storedAt?:number;attachment?:{name:string;size:number;type:string;ref:string;chunks:number}|null;isVoiceNote?:boolean;voiceDurationSec?:number}>> {
   const normalized = normalizeRoomCode(code);
   const base = getApiBaseUrl();
   const res = await fetchWithTimeout(`${base}/api/rooms/${normalized}/history`, {
@@ -372,13 +372,18 @@ export async function openSavedMessages(_me?: string): Promise<string> {
   return requireRoomCode(await apiJson('/api/saved', { method: 'POST', body: '{}' }));
 }
 /** Stored post: channel post/comment or Saved Messages note (no peer needed). */
-export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number }): Promise<void> {
-  // Sender identity is taken from the session server-side; don't send it.
-  const { messageId, text, timestamp } = body;
+export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: { name: string; size: number; type: string; dataUrl: string }; isVoiceNote?: boolean; voiceDurationSec?: number }): Promise<void> {
+  const { messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec } = body;
   await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/post`, {
     method: 'POST',
-    body: JSON.stringify({ messageId, text, timestamp }),
+    body: JSON.stringify({ messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec }),
   });
+}
+
+export async function getStoredAttachment(roomCode: string, ref: string, chunks: number): Promise<string> {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/attachment?ref=${encodeURIComponent(ref)}&chunks=${chunks}`, { method: 'GET' }) as { dataUrl?: string };
+  if (!data.dataUrl) throw new Error('Attachment missing');
+  return data.dataUrl;
 }
 
 /** Phase 3: polls. */
