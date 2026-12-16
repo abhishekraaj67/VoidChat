@@ -43,7 +43,7 @@
 | **🔥 Reactions & Polls** | Quick reaction bar (`❤️`, `👍`, `😂`, `😮`, `😢`, `🔥`) and live interactive polls (`PollCard`). | Transmitted via authenticated encrypted envelopes. |
 | **🎙️ Voice Notes & Calls** | In-chat voice note recording/playback (`VoiceNotePlayer`) and voice call modal (`VoiceCallModal`, WebRTC media). | Client-side media capture & WebSocket signaling. |
 | **✏️ Message Editing & Deletion** | In-place text editing with `(edited)` tags, **"Delete for me"**, and **"Delete for everyone"**. | Encrypted edit/deletion frames; author-only validation. |
-| **📌 Pinned Messages & Search** | Multi-pin header carousel (`PinnedBar`) and local in-memory search (`Ctrl+K`/`Ctrl+F`). | Operates solely on already-decrypted timeline in browser memory. |
+| **📌 Pinned Messages & Search** | Multi-pin header carousel (`PinnedBar`) and local in-memory search (`Ctrl+K`). | Operates solely on already-decrypted timeline in browser memory. |
 | **⏱️ Disappearing Messages** | Configurable self-destruct timers with automated client-side pruning. | Timestamp-based pruning on client and ephemeral room lifecycle. |
 | **🛡️ Privacy & Settings** | Theme/accent customization (`SettingsPanel`), group info (`GroupInfoPanel`), and local participant blocking. | Client-side filtering without leaking block status. |
 | **📎 Safe Attachments** | Strict whitelist validation (`JPG`, `PNG`, `WEBP`, `GIF`, `PDF`, `TXT` up to 3MB). | Dangerous MIME types and executables rejected locally and on relay. |
@@ -93,7 +93,7 @@ Participant A (Browser)                                Participant B (Browser)
   history (last 1000 entries) so members can read back. It is behind login
   + membership checks and is deleted when the room expires after
   inactivity. This means stored history is **not** zero-knowledge.
-- **Accounts:** username + PBKDF2-HMAC-SHA256 (600k iterations) password,
+- **Accounts:** username + PBKDF2-HMAC-SHA256 (100k iterations, Cloudflare Workers cap) password,
   optional TOTP 2FA, 30-day sessions (HttpOnly cookie on web).
 - **Rooms** expire after 15 minutes of inactivity, including stored history.
 
@@ -146,7 +146,7 @@ VoidChat/
 │   ├── relay.ts                       # Standalone Node WebSocket relay engine
 │   └── dev-plugin.ts                  # Vite development WebSocket bridge
 ├── android/                           # Capacitor Android native project
-├── tests/                             # Vitest unit & integration test suite (21 files, 156 tests)
+├── tests/                             # Vitest unit & integration test suite (21+ files, 157+ tests)
 ├── wrangler.jsonc                     # Cloudflare Workers & Durable Objects config
 └── package.json
 ```
@@ -217,7 +217,7 @@ npm run build
 
 ## ☁️ Cloudflare Deployment
 
-VoidChat runs on its own Cloudflare Worker — **https://voidchat.bholu12.workers.dev** — with Durable Objects support. **Deploy is manual for now**: pushing to `main` does not deploy anything until Cloudflare Workers Builds is connected to this repository (planned; until then use the manual steps below).
+VoidChat runs on its own Cloudflare Worker — **https://voidchat.bholu12.workers.dev** — with Durable Objects support. **Deploy is automatic**: Cloudflare Workers Builds is connected to this repository; pushing to `main` builds and deploys to production.
 
 Manual deploy:
 
