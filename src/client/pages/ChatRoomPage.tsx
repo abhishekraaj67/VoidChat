@@ -407,6 +407,13 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           </div>
         )}
 
+        {crypto.unverifiedPeerIds.length > 0 && (
+          <div className="bg-amber-950/40 border-b border-amber-800/40 px-4 py-1.5 flex items-center justify-between text-xs text-amber-300">
+            <span>Encryption key verify nahi hui hai is session me.</span>
+            <button type="button" onClick={() => setGroupInfoOpen(true)} className="text-[#3390EC] hover:underline cursor-pointer">Verify</button>
+          </div>
+        )}
+
         {/* Message Search Bar */}
         <SearchBar
           isOpen={isSearchOpen}
@@ -466,6 +473,13 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
               chatTitle={chatTitle}
               chatKind={chatKind}
               messages={filteredTimeline}
+              peers={participants.filter((pt) => pt.id !== participantId).map((pt) => ({
+                id: pt.id,
+                name: pt.displayName,
+                fingerprint: crypto.peerFingerprints[pt.id],
+                verified: crypto.verifiedPeerIds.includes(pt.id),
+              }))}
+              onSetVerified={(peerId, verified) => crypto.setPeerVerified(verified, peerId)}
               onClose={() => setGroupInfoOpen(false)}
             />
           )}
