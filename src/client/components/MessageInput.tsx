@@ -195,6 +195,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   }, [replyingTo, textareaRef]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return; // IME composition Enter selects a candidate, never sends
     if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
       e.preventDefault();
       handleSend();
