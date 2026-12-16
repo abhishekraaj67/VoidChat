@@ -31,4 +31,22 @@ describe('Phase 2: channels + stored posts (behaviour)', () => {
     const outsider = await room.fetch(req('/history', { headers: { 'X-Username': 'mallory' } }));
     expect(outsider.status).toBe(403);
   });
+
+  it('stored post is idempotent per client messageId and echoes that id', async () => {
+    const { room } = makeRoom();
+    await room.fetch(req('/init', { body: { roomCode: 'IDEMROOM01', mode: 'group', allowedUsers: ['alice', 'bob'] } }));
+    const body = { messageId: 'msg-12345678-abcd', text: 'send once' };
+    const first = await room.fetch(req('/post', { headers: { 'X-Username': 'alice' }, body }));
+    expect(first.status).toBe(200);
+    expect(((await first.json()) as { messageId: string }).messageId).toBe('msg-12345678-abcd');
+    const retry = await room.fetch(req('/post', { headers: { 'X-Username': 'alice' }, body }));
+    expect(retry.status).toBe(200);
+    expect(((await retry.json()) as { duplicate?: boolean }).duplicate).toBe(true);
+    const hist = await room.fetch(req('/history', { headers: { 'X-Username': 'bob' } }));
+    const data = (await hist.json()) as { messages: Array<{ plainText: string }> };
+    expect(data.messages.filter((m) => m.plainText === 'send once')).toHaveLength(1);
+    // Same id from a different sender is a different message.
+    const other = await room.fetch(req('/post', { headers: { 'X-Username': 'bob' }, body }));
+    expect(((await other.json()) as { duplicate?: boolean }).duplicate).toBeUndefined();
+  });
 });
