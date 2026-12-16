@@ -33,7 +33,7 @@ export const Header: React.FC<HeaderProps> = ({
     try { setMuted(localStorage.getItem(`voidchat-muted-${roomCode}`) === '1'); } catch { setMuted(false); }
   }, [roomCode]);
   const title = chatTitle || 'VoidChat';
-  const subtitle = chatSubtitle || (participantCount > 1 ? `${participantCount} online` : 'waiting to join');
+  const subtitle = chatSubtitle || (participantCount > 1 ? `${participantCount} online` : 'last seen recently');
   const leaveLabel = 'Close chat'; // server has no self-leave; don't promise it
   const infoLabel = chatKind === 'channel' ? 'Channel info' : chatKind === 'saved' ? 'Saved info' : isGroup ? 'Group info' : 'Chat info';
 
