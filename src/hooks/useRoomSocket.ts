@@ -1277,6 +1277,12 @@ export function useRoomSocket({
           if (blockedRef.current.has(frame.senderId)) return;
           try {
             const result = await cryptoRef.current.handlePeerPublicKey(frame.senderId, frame.publicKey);
+            if (result === 'changed') {
+              // Peer key rotated: un-verify (crypto hook) + warn now,
+              // before the next send, not silently.
+              unverifiedWarnedRef.current.delete(frame.senderId);
+              showError('Safety number badal gaya — fingerprint dobara compare karke verify karo.');
+            }
             if (result !== 'unchanged') {
               await sendKeyExchange(frame.senderId);
               const pending = pendingEncryptedRef.current.get(frame.senderId) || [];
@@ -1442,6 +1448,9 @@ export function useRoomSocket({
       // reconnects): old pairwise keys die here; peers re-derive from the
       // key-exchange announced on room-state.
       cryptoRef.current.resetCrypto();
+      // Fresh keys after reconnect: the unverified-peer warning must
+      // fire again for the new keys, not stay silenced from before.
+      unverifiedWarnedRef.current.clear();
     }
     hasConnectedOnceRef.current = true;
     setStatus(reconnectAttemptsRef.current > 0 ? 'reconnecting' : 'connecting');
