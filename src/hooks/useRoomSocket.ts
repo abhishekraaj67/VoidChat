@@ -29,7 +29,7 @@ import {
   RoomMode,
 } from '../types/protocol.ts';
 import { AadMetadata } from '../crypto/types.ts';
-import { getWebSocketUrl, getRoomHistory, postStoredMessage } from '../services/api.ts';
+import { getWebSocketUrl, getRoomHistory, postStoredMessage, getStoredAttachment } from '../services/api.ts';
 import { useCryptoSession } from './useCryptoSession.ts';
 // Defined here (not imported from a UI component) to keep the hook layer
 // independent of client components; VoiceCallModal's union is identical.
@@ -173,6 +173,10 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
         text: raw.text,
         timestamp: raw.timestamp,
         expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined,
+        attachment: (raw.attachment && typeof raw.attachment === 'object' && isStr((raw.attachment as Record<string,unknown>).ref, 80))
+          ? raw.attachment as { name: string; size: number; type: string; ref: string; chunks: number } : null,
+        isVoiceNote: raw.isVoiceNote === true,
+        voiceDurationSec: isNum(raw.voiceDurationSec) ? raw.voiceDurationSec : undefined,
       };
     case 'poll-update':
       if (!isStr(raw.pollId, 128) || !Array.isArray(raw.votes)) return null;
@@ -1297,12 +1301,21 @@ export function useRoomSocket({
           updateExpiresAt(frame.expiresAt);
           if (frame.senderId === participantId) return;
           if (timelineRef.current.some((i) => i.kind === 'message' && i.id === frame.messageId)) return;
-          updateTimeline((prev) => [...prev, {
+          const baseItem = {
             kind: 'message' as const, id: frame.messageId, senderId: frame.senderId,
-            senderName: frame.senderName || 'Unknown', text: frame.text,
-            messageType: 'text' as const, timestamp: frame.timestamp,
+            senderName: frame.senderName || 'Unknown', text: frame.text || undefined,
+            messageType: (frame.attachment ? 'file' : 'text') as 'file' | 'text', timestamp: frame.timestamp,
             isOwn: false, status: 'sent' as const, reactions: {},
-          }].sort((a, b) => a.timestamp - b.timestamp));
+            isVoiceNote: frame.isVoiceNote, voiceDurationSec: frame.voiceDurationSec,
+          };
+          updateTimeline((prev) => [...prev, baseItem].sort((a, b) => a.timestamp - b.timestamp));
+          if (frame.attachment) {
+            const att = frame.attachment;
+            void getStoredAttachment(roomCode, att.ref, att.chunks).then((dataUrl) => {
+              updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === frame.messageId
+                ? { ...i, attachment: { name: att.name, size: att.size, type: att.type, dataUrl } } : i));
+            }).catch(() => undefined);
+          }
           return;
         }
         case 'poll-update': {
@@ -1591,14 +1604,15 @@ export function useRoomSocket({
       if (cancelled || history.length === 0) return;
       const existingIds = new Set(timelineRef.current.filter((i) => i.kind === 'message').map((i) => i.id));
       const fresh: TimelineItem[] = history
-        .filter((m) => m.plainText && !existingIds.has(m.messageId))
+        .filter((m) => (m.plainText || m.attachment) && !existingIds.has(m.messageId))
         .map((m) => ({
           kind: 'message' as const,
           id: m.messageId,
           senderId: m.senderId,
           senderName: m.senderName || 'Unknown',
-          text: m.plainText as string,
-          messageType: 'text' as const,
+          text: (m.plainText as string) || undefined,
+          messageType: (m.attachment ? 'file' : 'text') as 'file' | 'text',
+          isVoiceNote: m.isVoiceNote, voiceDurationSec: m.voiceDurationSec,
           timestamp: m.timestamp,
           // displayName here is the account username; also accept the
           // ephemeral participantId for same-tab stored posts.
@@ -1608,6 +1622,14 @@ export function useRoomSocket({
         }));
       if (fresh.length > 0) {
         updateTimeline((prev) => [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp));
+        for (const m of history) {
+          if (!m.attachment || existingIds.has(m.messageId)) continue;
+          const att = m.attachment;
+          void getStoredAttachment(roomCode, att.ref, att.chunks).then((dataUrl) => {
+            updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === m.messageId
+              ? { ...i, attachment: { name: att.name, size: att.size, type: att.type, dataUrl } } : i));
+          }).catch(() => undefined);
+        }
       }
     }).catch(() => undefined);
     return () => { cancelled = true; };
@@ -1675,19 +1697,20 @@ export function useRoomSocket({
         showError('That attachment type or size is not supported.');
         return false;
       }
-      if (storedChat && !file) {
+      if (storedChat) {
         // Telegram cloud model: stored server-side, works with nobody
         // else online; the other person reads it when they open the chat.
-        if (!trimmed.trim()) return false;
+        if (!trimmed.trim() && !file) return false;
         const messageId = randomId('msg');
         const timestamp = Date.now();
         updateTimeline((prev) => [...prev, {
           kind: 'message', id: messageId, senderId: participantId, senderName: displayName,
-          text: trimmed, messageType: 'text', timestamp, isOwn: true, status: 'sending',
+          text: trimmed || undefined, attachment: file, messageType: file ? 'file' : 'text', timestamp, isOwn: true, status: 'sending',
+          isVoiceNote: Boolean(isVoiceNote), voiceDurationSec,
           replyTo, reactions: {}, recipientIds: [], deliveredBy: [], readBy: [], failedRecipientIds: [],
         }]);
         try {
-          await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: displayName, text: trimmed, timestamp });
+          await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: displayName, text: trimmed, timestamp, attachment: file, isVoiceNote: Boolean(isVoiceNote), voiceDurationSec });
           updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? { ...i, status: 'sent' as const } : i));
           return true;
         } catch {
