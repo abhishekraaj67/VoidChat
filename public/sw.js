@@ -1,5 +1,5 @@
 /**
- * NEXUS Service Worker (v4)
+ * VoidChat Service Worker (v1)
  *
  * Network-first for HTML navigation, stale-while-revalidate for static
  * assets. Navigation responses are cached only under the clean
@@ -7,7 +7,7 @@
  * private ?room=CODE that must not persist in Cache Storage.
  */
 
-const CACHE_NAME = 'nexus-v4';
+const CACHE_NAME = 'voidchat-v1';
 const STATIC_ASSETS = ['/index.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
