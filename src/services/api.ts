@@ -446,24 +446,28 @@ export async function getProfile(): Promise<Profile> {
   };
 }
 export async function updateProfile(body: Record<string, unknown>): Promise<void> { await apiJson('/api/profile', { method: 'POST', body: JSON.stringify(body) }); }
-export async function listSessions(): Promise<Array<{id:string;createdAt:number}>> {
+export async function listSessions(): Promise<Array<{id:string;createdAt:number;current?:boolean}>> {
   const data = await apiJson('/api/sessions');
   const sessions = isRecord(data) && Array.isArray(data.sessions) ? data.sessions : [];
   return sessions.filter(
-    (x): x is { id: string; createdAt: number } =>
+    (x): x is { id: string; createdAt: number; current?: boolean } =>
       isRecord(x) && typeof x.id === 'string' && isFiniteNumber(x.createdAt)
   );
 }
+export async function changePassword(currentPassword: string, newPassword: string): Promise<{revoked:number}> {
+  const data = await apiJson('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) });
+  return { revoked: isRecord(data) && isFiniteNumber(data.revoked) ? data.revoked : 0 };
+}
 export async function revokeSessions(): Promise<void> { await apiJson('/api/sessions/revoke', { method: 'POST', body: '{}' }); }
-export async function setup2fa(): Promise<{secret:string;otpauth:string}> {
-  const data = await apiJson('/api/2fa/setup', { method: 'POST', body: '{}' });
+export async function setup2fa(password: string, code?: string): Promise<{secret:string;otpauth:string}> {
+  const data = await apiJson('/api/2fa/setup', { method: 'POST', body: JSON.stringify({ password, ...(code ? { code } : {}) }) });
   if (!isRecord(data) || typeof data.secret !== 'string' || typeof data.otpauth !== 'string') {
     throw new ApiError('Server returned an invalid response (no 2FA secret).');
   }
   return { secret: data.secret, otpauth: data.otpauth };
 }
-export async function enable2fa(code: string): Promise<void> { await apiJson('/api/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) }); }
-export async function disable2fa(code: string): Promise<void> { await apiJson('/api/2fa/disable', { method: 'POST', body: JSON.stringify({ code }) }); }
+export async function enable2fa(code: string, password: string): Promise<void> { await apiJson('/api/2fa/enable', { method: 'POST', body: JSON.stringify({ code, password }) }); }
+export async function disable2fa(code: string, password: string): Promise<void> { await apiJson('/api/2fa/disable', { method: 'POST', body: JSON.stringify({ code, password }) }); }
 export async function logout(): Promise<void> {
   await apiJson('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => undefined);
   // Shared-browser safety: drafts + scheduled messages must not leak to
