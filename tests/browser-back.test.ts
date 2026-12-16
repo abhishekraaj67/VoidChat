@@ -14,7 +14,7 @@ describe('browser back navigation', () => {
     expect(app).toContain("if (viewRef.current !== 'landing')");
   });
   it('in-app back consumes the pushed entry (no dead back press)', () => {
-    expect(app).toContain('if (pushedRef.current) { pushedRef.current = false; window.history.back(); }');
+    expect(app).toContain('goBackOverLayers(extra)');
     expect(app).toContain('onBack={handleLeaveRoom}');
   });
   it('invite and deep-link paths also enter the back stack', () => {
