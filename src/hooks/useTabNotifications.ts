@@ -13,10 +13,11 @@ export function useTabNotifications() {
   const originalTitleRef = useRef(typeof document !== 'undefined' ? document.title : 'VoidChat — Private Encrypted Chat');
   const activeNotificationRef = useRef<Notification | null>(null);
 
-  // Cache initial page title
+  // Cache initial page title (strip any unread-count prefix a previous
+  // mount may have left behind, so it never becomes the "original").
   useEffect(() => {
     if (typeof document !== 'undefined' && document.title) {
-      originalTitleRef.current = document.title;
+      originalTitleRef.current = document.title.replace(/^\(\d+\) New Messages? — /, '');
     }
   }, []);
 
@@ -56,6 +57,8 @@ export function useTabNotifications() {
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleFocus);
+      // Unmount must not leave a stale unread title/notification behind.
+      clearNotifications();
     };
   }, [clearNotifications]);
 
@@ -89,7 +92,7 @@ export function useTabNotifications() {
 
         const notif = new Notification('VoidChat', {
           body: count === 1 ? 'New encrypted message' : `${count} new encrypted messages`,
-          tag: 'teamchat-incoming-message',
+          tag: 'voidchat-incoming-message',
           icon: '/favicon.ico',
         });
 

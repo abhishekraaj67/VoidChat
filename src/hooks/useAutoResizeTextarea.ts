@@ -18,5 +18,12 @@ export function useAutoResizeTextarea(value: string, maxHeight = 160) {
     el.style.height = `${Math.max(44, newHeight)}px`;
   }, [value, maxHeight]);
 
+  useEffect(() => {
+    const el = textareaRef.current;
+    return () => {
+      if (el) el.style.height = '';
+    };
+  }, []);
+
   return textareaRef;
 }

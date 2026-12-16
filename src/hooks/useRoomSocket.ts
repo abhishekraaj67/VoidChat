@@ -31,306 +31,22 @@ import {
 import { AadMetadata } from '../crypto/types.ts';
 import { getWebSocketUrl, getRoomHistory, postStoredMessage } from '../services/api.ts';
 import { useCryptoSession } from './useCryptoSession.ts';
-import { CallState } from '../client/components/VoiceCallModal.tsx';
+// Defined here (not imported from a UI component) to keep the hook layer
+// independent of client components; VoiceCallModal's union is identical.
+export type CallState = 'idle' | 'calling' | 'incoming' | 'connected' | 'ended';
 
-const MAX_TEXT_LENGTH = 2000;
-const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
-const ALLOWED_TTL_MS = new Set([0, 30_000, 5 * 60_000, 60 * 60_000, 24 * 60 * 60_000]);
+import {
+  ALLOWED_TTL_MS,
+  MAX_TEXT_LENGTH,
+  formatTtlLabel,
+  randomId,
+  sanitizeAttachment,
+  sanitizeInnerPayload,
+} from './payload-sanitize.ts';
 
-const ALLOWED_DATA_MIME = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-  'video/mp4',
-  'video/webm',
-  'video/ogg',
-  'video/quicktime',
-  'audio/webm',
-  'audio/ogg',
-  'audio/mpeg',
-  'audio/mp4',
-  'audio/wav',
-  'audio/x-wav',
-  'audio/aac',
-  'audio/x-m4a',
-  'audio/m4a',
-  'application/pdf',
-  'text/plain',
-  'application/zip',
-]);
-
-export function isSafeAttachmentUrl(url: string | undefined): boolean {
-  if (!url) return false;
-  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(url.trim());
-  if (!match) return false;
-  return ALLOWED_DATA_MIME.has(match[1].toLowerCase());
-}
-
-export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
-
-export function formatTtlLabel(ttlMs: number): string {
-  if (ttlMs <= 0) return 'Off';
-  if (ttlMs < 60000) return `${Math.round(ttlMs / 1000)}s`;
-  if (ttlMs < 3600000) return `${Math.round(ttlMs / 60000)}m`;
-  return `${Math.round(ttlMs / 3600000)}h`;
-}
-
-export interface UseRoomSocketOptions {
-  roomCode: string;
-  participantId: string;
-  displayName: string;
-  onExpired?: () => void;
-  onError?: (error: string) => void;
-  /** Channels / Saved Messages: stored posts, no peer or E2EE key needed. */
-  storedChat?: boolean;
-}
-
-function randomId(prefix: string): string {
-  const uuid =
-    typeof globalThis.crypto?.randomUUID === 'function'
-      ? globalThis.crypto.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-  return `${prefix}-${uuid}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-function cleanShortString(value: unknown, maxLength: number): string | null {
-  if (typeof value !== 'string') return null;
-  const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, '').trim();
-  if (!cleaned || Array.from(cleaned).length > maxLength) return null;
-  return cleaned;
-}
-
-function validMessageId(value: unknown): value is string {
-  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value);
-}
-
-function sanitizeAttachment(value: unknown): EncryptedFileAttachment | null {
-  if (!isRecord(value)) return null;
-  const name = cleanShortString(value.name, 180);
-  const type = typeof value.type === 'string' ? value.type.toLowerCase() : '';
-  const size = value.size;
-  const dataUrl = typeof value.dataUrl === 'string' ? value.dataUrl : '';
-  if (!name || !ALLOWED_DATA_MIME.has(type)) return null;
-  if (typeof size !== 'number' || !Number.isFinite(size) || size < 0 || size > MAX_ATTACHMENT_BYTES) {
-    return null;
-  }
-  if (!isSafeAttachmentUrl(dataUrl)) return null;
-  const mimeInUrl = /^data:([^;,]+);base64,/i.exec(dataUrl)?.[1].toLowerCase();
-  // Some recorders label MP4 audio as audio/mp4 while the data URL says
-  // video/mp4 (and vice versa); allow that one container equivalence.
-  const equivalent =
-    (type === 'audio/mp4' && mimeInUrl === 'video/mp4') ||
-    (type === 'video/mp4' && mimeInUrl === 'audio/mp4');
-  if (mimeInUrl !== type && !equivalent) return null;
-  const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-  const decodedBytes = Math.floor((base64.length * 3) / 4) - (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0);
-  if (decodedBytes > MAX_ATTACHMENT_BYTES) return null;
-  if (Math.abs(decodedBytes - size) > 2048) return null;
-  return { name, size, type, dataUrl };
-}
-
-function sanitizeReply(value: unknown): ReplyReference | undefined {
-  if (!isRecord(value)) return undefined;
-  const id = validMessageId(value.id) ? value.id : validMessageId(value.messageId) ? value.messageId : null;
-  const senderName = cleanShortString(value.senderName, 32);
-  if (!id || !senderName) return undefined;
-  const text = typeof value.text === 'string' ? value.text.slice(0, 300) : undefined;
-  const snippet = typeof value.snippet === 'string' ? value.snippet.slice(0, 300) : undefined;
-  const fileName = typeof value.fileName === 'string' ? value.fileName.slice(0, 180) : undefined;
-  return {
-    id,
-    messageId: id,
-    senderId: validMessageId(value.senderId) ? value.senderId : undefined,
-    senderName,
-    text,
-    snippet,
-    isFile: Boolean(value.isFile),
-    fileName,
-    isViewOnce: Boolean(value.isViewOnce),
-  };
-}
-
-/**
- * Validates a decrypted inner payload and rewrites every actor field from
- * the authenticated envelope sender. Returns null for anything malformed.
- */
-function sanitizeInnerPayload(raw: unknown, senderId: string): EncryptedV2Payload | null {
-  if (!isRecord(raw)) return null;
-
-  // Legacy payloads (pre-v2 clients): { type?: 'text'|'file', text?, attachment? }
-  if (raw.version !== 2) {
-    const text = typeof raw.text === 'string' ? raw.text.slice(0, MAX_TEXT_LENGTH) : undefined;
-    const attachment = raw.attachment ? sanitizeAttachment(raw.attachment) : undefined;
-    if (raw.attachment && !attachment) return null;
-    if (!text && !attachment) return null;
-    return {
-      version: 2,
-      kind: 'chat_message',
-      messageId: '',
-      text,
-      attachment: attachment || undefined,
-    };
-  }
-
-  switch (raw.kind) {
-    case 'chat_message': {
-      if (!validMessageId(raw.messageId)) return null;
-      const text = typeof raw.text === 'string' ? raw.text.slice(0, MAX_TEXT_LENGTH) : undefined;
-      const attachment = raw.attachment ? sanitizeAttachment(raw.attachment) : undefined;
-      if (raw.attachment && !attachment) return null;
-      if (!text && !attachment) return null;
-      const ttlMs =
-        typeof raw.ttlMs === 'number' && ALLOWED_TTL_MS.has(raw.ttlMs) ? raw.ttlMs : 0;
-      const voiceDurationSec =
-        typeof raw.voiceDurationSec === 'number' && Number.isFinite(raw.voiceDurationSec)
-          ? Math.min(120, Math.max(0, Math.round(raw.voiceDurationSec)))
-          : undefined;
-      return {
-        version: 2,
-        kind: 'chat_message',
-        messageId: raw.messageId,
-        text,
-        attachment: attachment || undefined,
-        replyTo: sanitizeReply(raw.replyTo),
-        isViewOnce: Boolean(raw.isViewOnce),
-        isVoiceNote: Boolean(raw.isVoiceNote),
-        voiceDurationSec,
-        ttlMs,
-      };
-    }
-    case 'reaction': {
-      if (!validMessageId(raw.messageId)) return null;
-      const emoji = cleanShortString(raw.emoji, 16);
-      if (!emoji || (raw.action !== 'add' && raw.action !== 'remove')) return null;
-      return {
-        version: 2,
-        kind: 'reaction',
-        messageId: raw.messageId,
-        emoji,
-        action: raw.action,
-        participantId: senderId,
-      };
-    }
-    case 'edit': {
-      if (!validMessageId(raw.messageId)) return null;
-      const newText = typeof raw.newText === 'string' ? raw.newText.trim().slice(0, MAX_TEXT_LENGTH) : '';
-      if (!newText) return null;
-      return { version: 2, kind: 'edit', messageId: raw.messageId, newText };
-    }
-    case 'delete':
-      if (!validMessageId(raw.messageId)) return null;
-      return { version: 2, kind: 'delete', messageId: raw.messageId, deleteType: 'everyone' };
-    case 'pin':
-      if (!validMessageId(raw.messageId) || typeof raw.isPinned !== 'boolean') return null;
-      return { version: 2, kind: 'pin', messageId: raw.messageId, isPinned: raw.isPinned };
-    case 'view_once_opened':
-      if (!validMessageId(raw.messageId)) return null;
-      return { version: 2, kind: 'view_once_opened', messageId: raw.messageId, viewerId: senderId };
-    case 'disappearing_timer':
-      if (typeof raw.ttlMs !== 'number' || !ALLOWED_TTL_MS.has(raw.ttlMs)) return null;
-      return { version: 2, kind: 'disappearing_timer', ttlMs: raw.ttlMs, setBy: senderId };
-    case 'delivery_ack':
-      if (!validMessageId(raw.messageId)) return null;
-      return {
-        version: 2,
-        kind: 'delivery_ack',
-        messageId: raw.messageId,
-        deliveredTo: senderId,
-        timestamp: Date.now(),
-      };
-    case 'read_ack':
-      if (!validMessageId(raw.messageId)) return null;
-      return {
-        version: 2,
-        kind: 'read_ack',
-        messageId: raw.messageId,
-        readBy: senderId,
-        timestamp: Date.now(),
-      };
-    case 'burn_room':
-      return { version: 2, kind: 'burn_room', burnerId: senderId, timestamp: Date.now() };
-    case 'history_sync': {
-      if (!Array.isArray(raw.messages)) return null;
-      const messages: Array<{
-        messageId: string;
-        senderId: string;
-        senderName: string;
-        text: string;
-        timestamp: number;
-        isEdited?: boolean;
-        isPinned?: boolean;
-      }> = [];
-      for (const entry of raw.messages.slice(0, 100)) {
-        if (!isRecord(entry)) continue;
-        if (!validMessageId(entry.messageId) || !validMessageId(entry.senderId)) continue;
-        const senderName = cleanShortString(entry.senderName, 32);
-        const text = typeof entry.text === 'string' ? entry.text.slice(0, MAX_TEXT_LENGTH) : '';
-        const timestamp =
-          typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp) && entry.timestamp > 0
-            ? entry.timestamp
-            : null;
-        if (!senderName || !text || !timestamp) continue;
-        messages.push({
-          messageId: entry.messageId,
-          senderId: entry.senderId,
-          senderName,
-          text,
-          timestamp,
-          isEdited: Boolean(entry.isEdited),
-          isPinned: Boolean(entry.isPinned),
-        });
-      }
-      if (messages.length === 0) return null;
-      return { version: 2, kind: 'history_sync', messages };
-    }
-    case 'webrtc_signal': {
-      const signalType = raw.signalType;
-      if (
-        signalType !== 'offer' &&
-        signalType !== 'answer' &&
-        signalType !== 'ice_candidate' &&
-        signalType !== 'hangup' &&
-        signalType !== 'reject'
-      ) {
-        return null;
-      }
-      const sdp = typeof raw.sdp === 'string' && raw.sdp.length <= 100_000 ? raw.sdp : undefined;
-      if ((signalType === 'offer' || signalType === 'answer') && !sdp) return null;
-      let candidate: RTCIceCandidateInit | undefined;
-      if (signalType === 'ice_candidate') {
-        if (!isRecord(raw.candidate) || typeof raw.candidate.candidate !== 'string') return null;
-        if (raw.candidate.candidate.length > 10_000) return null;
-        candidate = {
-          candidate: raw.candidate.candidate,
-          sdpMid: typeof raw.candidate.sdpMid === 'string' ? raw.candidate.sdpMid.slice(0, 64) : null,
-          sdpMLineIndex:
-            typeof raw.candidate.sdpMLineIndex === 'number' ? raw.candidate.sdpMLineIndex : null,
-          usernameFragment:
-            typeof raw.candidate.usernameFragment === 'string'
-              ? raw.candidate.usernameFragment.slice(0, 128)
-              : null,
-        };
-      }
-      return {
-        version: 2,
-        kind: 'webrtc_signal',
-        signalType,
-        callId: validMessageId(raw.callId) ? raw.callId : undefined,
-        sdp,
-        candidate,
-        senderId,
-        timestamp: Date.now(),
-      };
-    }
-    default:
-      return null;
-  }
-}
+export { isSafeAttachmentUrl, formatTtlLabel } from './payload-sanitize.ts';
+export type { ConnectionStatus, UseRoomSocketOptions } from './payload-sanitize.ts';
+import type { ConnectionStatus, UseRoomSocketOptions } from './payload-sanitize.ts';
 
 interface SendResult {
   ok: boolean;
@@ -340,6 +56,138 @@ interface SendResult {
 }
 
 type MessageFrame = Extract<ServerMessage, { type: 'message' }>;
+
+const MAX_TIMELINE_ITEMS = 1000;
+const MAX_SEEN_IDS = 10_000;
+const MAX_ICE_QUEUE = 100;
+const MAX_UNREAD = 500;
+const MAX_INBOUND_QUEUE = 500;
+const MAX_RECONNECT_ATTEMPTS = 12;
+
+function isRec(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+function isStr(v: unknown, max = 100_000): v is string {
+  return typeof v === 'string' && v.length <= max;
+}
+function isNum(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+function sanitizeParticipant(v: unknown): Participant | null {
+  if (!isRec(v) || !isStr(v.id, 128) || !v.id || !isStr(v.displayName, 64)) return null;
+  return { id: v.id, displayName: v.displayName, joinedAt: isNum(v.joinedAt) ? v.joinedAt : 0 };
+}
+
+/**
+ * Runtime validation of relay frames. A malformed/hostile frame must be
+ * dropped, never crash onmessage or poison state with wrong-typed fields.
+ */
+function sanitizeServerFrame(raw: unknown): ServerMessage | null {
+  if (!isRec(raw) || typeof raw.type !== 'string') return null;
+  switch (raw.type) {
+    case 'room-state': {
+      if (!isStr(raw.roomCode, 32) || !Array.isArray(raw.participants)) return null;
+      const participants = raw.participants
+        .map(sanitizeParticipant)
+        .filter((x): x is Participant => x !== null)
+        .slice(0, 50);
+      return {
+        type: 'room-state',
+        roomCode: raw.roomCode,
+        mode: raw.mode === 'group' || raw.mode === 'private' ? raw.mode : undefined,
+        maxParticipants: isNum(raw.maxParticipants) ? raw.maxParticipants : undefined,
+        participantCount: isNum(raw.participantCount) ? raw.participantCount : participants.length,
+        participants,
+        createdAt: isNum(raw.createdAt) ? raw.createdAt : 0,
+        expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : 0,
+      };
+    }
+    case 'peer-joined': {
+      const participant = sanitizeParticipant(raw.participant);
+      if (!participant) return null;
+      return {
+        type: 'peer-joined',
+        participant,
+        participantCount: isNum(raw.participantCount) ? raw.participantCount : 0,
+        expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined,
+      };
+    }
+    case 'peer-left':
+      if (!isStr(raw.participantId, 128) || !isStr(raw.displayName, 64)) return null;
+      return {
+        type: 'peer-left',
+        participantId: raw.participantId,
+        displayName: raw.displayName,
+        participantCount: isNum(raw.participantCount) ? raw.participantCount : 0,
+        expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined,
+      };
+    case 'key-exchange':
+      if (!isStr(raw.senderId, 128) || !isRec(raw.publicKey)) return null;
+      return { type: 'key-exchange', senderId: raw.senderId, publicKey: raw.publicKey as JsonWebKey };
+    case 'message':
+      if (
+        !isStr(raw.senderId, 128) || !isStr(raw.messageId, 128) ||
+        !isStr(raw.iv, 256) || !isStr(raw.ciphertext, 8_000_000) || !isNum(raw.timestamp)
+      ) return null;
+      return {
+        type: 'message',
+        senderId: raw.senderId,
+        messageId: raw.messageId,
+        iv: raw.iv,
+        ciphertext: raw.ciphertext,
+        timestamp: raw.timestamp,
+        seq: isNum(raw.seq) ? raw.seq : undefined,
+        expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined,
+      };
+    case 'typing':
+      if (!isStr(raw.senderId, 128) || typeof raw.isTyping !== 'boolean') return null;
+      return {
+        type: 'typing',
+        senderId: raw.senderId,
+        isTyping: raw.isTyping,
+        expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined,
+      };
+    case 'error': {
+      const codes = ['ROOM_NOT_FOUND', 'ROOM_FULL', 'ROOM_EXPIRED', 'INVALID_PAYLOAD', 'RATE_LIMITED', 'UNAUTHORIZED', 'SERVER_ERROR'];
+      if (!isStr(raw.code, 32) || !codes.includes(raw.code) || !isStr(raw.message, 500)) return null;
+      return {
+        type: 'error',
+        code: raw.code as Extract<ServerMessage, { type: 'error' }>['code'],
+        message: raw.message,
+        messageId: isStr(raw.messageId, 128) ? raw.messageId : undefined,
+        recipientId: isStr(raw.recipientId, 128) ? raw.recipientId : undefined,
+      };
+    }
+    case 'pong':
+      return { type: 'pong', expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined };
+    case 'stored-message':
+      if (
+        !isStr(raw.messageId, 128) || !isStr(raw.senderId, 128) ||
+        !isStr(raw.text, 10_000) || !isNum(raw.timestamp)
+      ) return null;
+      return {
+        type: 'stored-message',
+        messageId: raw.messageId,
+        senderId: raw.senderId,
+        senderName: isStr(raw.senderName, 64) ? raw.senderName : 'Unknown',
+        text: raw.text,
+        timestamp: raw.timestamp,
+        expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined,
+      };
+    case 'poll-update':
+      if (!isStr(raw.pollId, 128) || !Array.isArray(raw.votes)) return null;
+      return {
+        type: 'poll-update',
+        pollId: raw.pollId,
+        votes: raw.votes.filter(isNum).slice(0, 50),
+        totalVotes: isNum(raw.totalVotes) ? raw.totalVotes : 0,
+      };
+    case 'room-expired':
+      return { type: 'room-expired', message: isStr(raw.message, 500) ? raw.message : 'Room expired.' };
+    default:
+      return null;
+  }
+}
 
 export function useRoomSocket({
   roomCode,
@@ -386,6 +234,8 @@ export function useRoomSocket({
   onExpiredRef.current = onExpired;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const displayNameRef = useRef(displayName);
+  displayNameRef.current = displayName;
 
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
   const seenOrderRef = useRef<string[]>([]);
@@ -394,6 +244,11 @@ export function useRoomSocket({
   const unreadReceivedRef = useRef<Map<string, string>>(new Map());
   const pendingHistoryRef = useRef<Set<string>>(new Set());
   const typingUsersRef = useRef<Map<string, { name: string; timer: ReturnType<typeof setTimeout> }>>(new Map());
+  const sendSeqRef = useRef(0);
+  const inboundDepthRef = useRef(0);
+  const hasConnectedOnceRef = useRef(false);
+  const roomKeyRef = useRef<string | null>(null);
+  const unverifiedWarnedRef = useRef<Set<string>>(new Set());
   const lastTypingSentAtRef = useRef(0);
   const typingSentRef = useRef(false);
 
@@ -409,7 +264,7 @@ export function useRoomSocket({
   const callTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const callDisconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const crypto = useCryptoSession();
+  const crypto = useCryptoSession(roomCode);
   const cryptoRef = useRef(crypto);
   cryptoRef.current = crypto;
 
@@ -424,7 +279,8 @@ export function useRoomSocket({
   }, []);
 
   const updateTimeline = useCallback((updater: (prev: TimelineItem[]) => TimelineItem[]) => {
-    const next = updater(timelineRef.current);
+    // Bounded timeline: long rooms must not degrade quadratically or OOM.
+    const next = updater(timelineRef.current).slice(-MAX_TIMELINE_ITEMS);
     timelineRef.current = next;
     setTimelineState(next);
     return next;
@@ -432,8 +288,9 @@ export function useRoomSocket({
 
   const setTimeline = useCallback(
     (next: TimelineItem[]) => {
-      timelineRef.current = next;
-      setTimelineState(next);
+      const capped = next.slice(-MAX_TIMELINE_ITEMS);
+      timelineRef.current = capped;
+      setTimelineState(capped);
     },
     []
   );
@@ -462,6 +319,28 @@ export function useRoomSocket({
     }
   }, []);
 
+  /** Full per-room state reset: nothing from a previous room may render,
+      send, or decrypt in the next one (cross-room leak guard). */
+  const resetRoomState = useCallback(() => {
+    setTimeline([]);
+    setParticipants([]);
+    blockedRef.current = new Set();
+    setBlockedState(new Set());
+    seenMessageIdsRef.current.clear();
+    seenOrderRef.current = [];
+    pendingEncryptedRef.current.clear();
+    pendingHistoryRef.current.clear();
+    unreadReceivedRef.current.clear();
+    for (const entry of typingUsersRef.current.values()) clearTimeout(entry.timer);
+    typingUsersRef.current.clear();
+    setPeerTyping(null);
+    setPeerLastSeen(null);
+    setErrorBannerState(null);
+    setDisappearingTtl(0);
+    unverifiedWarnedRef.current.clear();
+    cryptoRef.current.resetCrypto();
+  }, [setDisappearingTtl, setParticipants, setTimeline]);
+
   const addSystem = useCallback(
     (content: string) => {
       updateTimeline((prev) => [
@@ -482,8 +361,8 @@ export function useRoomSocket({
     if (seenMessageIdsRef.current.has(messageId)) return;
     seenMessageIdsRef.current.add(messageId);
     seenOrderRef.current.push(messageId);
-    if (seenOrderRef.current.length > 2000) {
-      const oldest = seenOrderRef.current.splice(0, seenOrderRef.current.length - 2000);
+    if (seenOrderRef.current.length > MAX_SEEN_IDS) {
+      const oldest = seenOrderRef.current.splice(0, seenOrderRef.current.length - MAX_SEEN_IDS);
       for (const id of oldest) seenMessageIdsRef.current.delete(id);
     }
   }, []);
@@ -545,15 +424,22 @@ export function useRoomSocket({
         return { ok: false, sentRecipientIds: [], failedRecipientIds: recipientIds, recipientIds };
       }
 
+      const timestamp = opts?.timestamp ?? Date.now();
+      // Monotonic seq bound into AAD. The relay does not yet pass `seq`
+      // through, so seq === timestamp: receivers bind the same value from
+      // the frame, and a relay cannot retime/replay under a new timestamp.
+      sendSeqRef.current = Math.max(sendSeqRef.current + 1, timestamp);
+      const seq = timestamp;
       const aad: AadMetadata = {
         version: 2,
         roomCode,
         senderId: participantId,
         messageId,
+        seq,
         type: 'message',
       };
       const payloadString = JSON.stringify(payload);
-      const timestamp = opts?.timestamp ?? Date.now();
+      const socketGeneration = socketGenerationRef.current;
 
       let envelopes: Array<{ recipientId: string; frame: ClientMessage }>;
       try {
@@ -571,7 +457,11 @@ export function useRoomSocket({
                     iv,
                     ciphertext,
                     timestamp,
-                    // Group: word-to-word server storage for documentation.
+                    seq,
+                    // Group: word-to-word server storage for documentation
+                    // (owner decision; NOT zero-knowledge). Attached to
+                    // every envelope here, stripped after the first
+                    // successful send below so plaintext crosses once.
                     ...('text' in payload && typeof payload.text === 'string' && payload.text
                       ? { plainText: payload.text }
                       : {}),
@@ -584,6 +474,7 @@ export function useRoomSocket({
                     iv,
                     ciphertext,
                     timestamp,
+                    seq,
                   };
             return { recipientId, frame };
           })
@@ -592,11 +483,20 @@ export function useRoomSocket({
         return { ok: false, sentRecipientIds: [], failedRecipientIds: recipientIds, recipientIds };
       }
 
+      // Socket may have been replaced (reconnect/room switch) while we
+      // were encrypting — never write envelopes to the wrong socket.
+      if (socketGenerationRef.current !== socketGeneration) {
+        return { ok: false, sentRecipientIds: [], failedRecipientIds: recipientIds, recipientIds };
+      }
       const sentRecipientIds: string[] = [];
       const failedRecipientIds: string[] = [...missing];
+      let plainTextSent = false;
       for (const { recipientId, frame } of envelopes) {
-        if (sendFrame(frame)) sentRecipientIds.push(recipientId);
-        else failedRecipientIds.push(recipientId);
+        if (plainTextSent && frame.type === 'message') delete frame.plainText;
+        if (sendFrame(frame)) {
+          sentRecipientIds.push(recipientId);
+          if (frame.type === 'message' && frame.plainText) plainTextSent = true;
+        } else failedRecipientIds.push(recipientId);
       }
       return {
         ok: failedRecipientIds.length === 0 && sentRecipientIds.length === recipientIds.length,
@@ -750,6 +650,9 @@ export function useRoomSocket({
 
   const createPeerConnection = useCallback(
     (peerId: string, generation: number): RTCPeerConnection => {
+      // STUN only: calls behind symmetric NAT will fail without a TURN
+      // server (future infra), and STUN lookups expose the client IP to
+      // Google. Signaling + DTLS fingerprints stay inside E2EE.
       const pc = new RTCPeerConnection({
         iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
       });
@@ -868,6 +771,10 @@ export function useRoomSocket({
     const generation = ++callGenerationRef.current;
     callPeerIdRef.current = incoming.senderId;
     callIdRef.current = incoming.callId || callIdRef.current;
+    // Re-arm with the NEW generation: the incoming-ring timeout was armed
+    // under the old one, so without this a never-connecting accepted call
+    // would keep the mic live forever. 'connected' clears it.
+    armCallTimeout(generation, incoming.senderId, 'hangup');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (callGenerationRef.current !== generation) {
@@ -897,7 +804,7 @@ export function useRoomSocket({
         cleanupCall('ended');
       }
     }
-  }, [cleanupCall, createPeerConnection, flushIceQueue, sendCallSignal, showError]);
+  }, [armCallTimeout, cleanupCall, createPeerConnection, flushIceQueue, sendCallSignal, showError]);
 
   const rejectCall = useCallback(() => {
     const peerId = callPeerIdRef.current || incomingOfferRef.current?.senderId;
@@ -969,9 +876,9 @@ export function useRoomSocket({
           } catch {
             // stale candidate
           }
-        } else {
+        } else if (iceQueueRef.current.length < MAX_ICE_QUEUE) {
           iceQueueRef.current.push(payload.candidate);
-        }
+        } // else drop: a peer flooding candidates must not OOM the tab
       } else if (signalType === 'hangup' || signalType === 'reject') {
         if (callStateRef.current !== 'idle') cleanupCall('ended');
       }
@@ -1035,6 +942,10 @@ export function useRoomSocket({
           if (isDocumentActive()) {
             await sendAck('read_ack', messageId, senderId);
           } else {
+            if (unreadReceivedRef.current.size >= MAX_UNREAD) {
+              const oldest = unreadReceivedRef.current.keys().next().value as string | undefined;
+              if (oldest) unreadReceivedRef.current.delete(oldest);
+            }
             unreadReceivedRef.current.set(messageId, senderId);
           }
           return;
@@ -1088,6 +999,8 @@ export function useRoomSocket({
           return;
         }
         case 'pin': {
+          // Any participant may pin (Telegram group behaviour); no role
+          // model exists in-room. Deleted messages are exempt below.
           updateTimeline((prev) =>
             prev.map((item) =>
               item.kind === 'message' && item.id === payload.messageId && !item.isDeleted
@@ -1112,6 +1025,9 @@ export function useRoomSocket({
           return;
         }
         case 'disappearing_timer': {
+          // Any participant may retime (documented product behaviour);
+          // the change is attributed in a system message. A creator-only
+          // rule needs a room role model from the server first.
           setDisappearingTtl(payload.ttlMs);
           addSystem(
             payload.ttlMs > 0
@@ -1138,6 +1054,8 @@ export function useRoomSocket({
           return;
         }
         case 'burn_room': {
+          // Any participant may clear (documented); attributed below.
+          // Creator-only burn needs a server-side room role model.
           unreadReceivedRef.current.clear();
           setTimeline([
             {
@@ -1167,7 +1085,10 @@ export function useRoomSocket({
               text: m.text,
               messageType: 'text' as const,
               timestamp: m.timestamp,
-              isOwn: m.senderId === participantId,
+              // Attribution inside history_sync is unverified: never mark
+              // as own from a claimed senderId, flag for the UI.
+              isOwn: false,
+              isUnverifiedHistory: true,
               status: 'sent' as const,
               reactions: {},
               isEdited: m.isEdited,
@@ -1178,7 +1099,7 @@ export function useRoomSocket({
             updateTimeline((prev) =>
               [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp)
             );
-            addSystem(`Previous chat loaded (${fresh.length} messages).`);
+            addSystem(`Previous chat loaded (${fresh.length} messages, sender names unverified).`);
           }
           return;
         }
@@ -1244,6 +1165,7 @@ export function useRoomSocket({
           roomCode,
           senderId: frame.senderId,
           messageId: frame.messageId,
+          seq: frame.seq ?? frame.timestamp,
           type: 'message',
         }, frame.senderId);
       } catch {
@@ -1384,7 +1306,7 @@ export function useRoomSocket({
           return;
         }
         case 'poll-update': {
-          window.dispatchEvent(new CustomEvent('teamchat-poll-update', { detail: frame }));
+          window.dispatchEvent(new CustomEvent('voidchat-poll-update', { detail: frame }));
           return;
         }
         case 'typing': {
@@ -1480,9 +1402,16 @@ export function useRoomSocket({
 
   const enqueueServerFrame = useCallback(
     (frame: ServerMessage) => {
+      if (inboundDepthRef.current >= MAX_INBOUND_QUEUE && frame.type !== 'message') {
+        return; // shed typing/presence load before it backlogs the tab
+      }
+      inboundDepthRef.current += 1;
       inboundQueueRef.current = inboundQueueRef.current
         .then(() => processServerFrame(frame))
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          inboundDepthRef.current = Math.max(0, inboundDepthRef.current - 1);
+        });
     },
     [processServerFrame]
   );
@@ -1495,6 +1424,13 @@ export function useRoomSocket({
   const connect = useCallback(async () => {
     if (terminalRef.current || manualLeaveRef.current) return;
     const generation = ++socketGenerationRef.current;
+    if (hasConnectedOnceRef.current) {
+      // Fresh keypair per connection session (forward secrecy across
+      // reconnects): old pairwise keys die here; peers re-derive from the
+      // key-exchange announced on room-state.
+      cryptoRef.current.resetCrypto();
+    }
+    hasConnectedOnceRef.current = true;
     setStatus(reconnectAttemptsRef.current > 0 ? 'reconnecting' : 'connecting');
 
     try {
@@ -1526,7 +1462,7 @@ export function useRoomSocket({
         return;
       }
       lastPongAtRef.current = Date.now();
-      sendFrame({ type: 'join', roomCode, participantId, displayName });
+      sendFrame({ type: 'join', roomCode, participantId, displayName: displayNameRef.current, authToken: localStorage.getItem('voidchat-token') || undefined });
       stopHeartbeat();
       heartbeatTimerRef.current = setInterval(() => {
         if (socketGenerationRef.current !== generation) return;
@@ -1541,12 +1477,13 @@ export function useRoomSocket({
 
     ws.onmessage = (event) => {
       if (socketGenerationRef.current !== generation) return;
-      let frame: ServerMessage;
+      let frame: ServerMessage | null;
       try {
-        frame = JSON.parse(String(event.data)) as ServerMessage;
+        frame = sanitizeServerFrame(JSON.parse(String(event.data)) as unknown);
       } catch {
         return;
       }
+      if (!frame) return;
       if (frame.type === 'pong') {
         lastPongAtRef.current = Date.now();
         updateExpiresAt(frame.expiresAt);
@@ -1569,8 +1506,14 @@ export function useRoomSocket({
         setStatus('disconnected');
         return;
       }
-      setStatus('reconnecting');
       reconnectAttemptsRef.current += 1;
+      if (reconnectAttemptsRef.current > MAX_RECONNECT_ATTEMPTS) {
+        terminalRef.current = true;
+        setStatus('disconnected');
+        showError('Connection lost. Tap retry to reconnect.', true);
+        return;
+      }
+      setStatus('reconnecting');
       const baseDelay = Math.min(15_000, 1000 * 2 ** Math.min(reconnectAttemptsRef.current - 1, 4));
       const delay = event.code === 4029 ? 30_000 : baseDelay + Math.random() * 500;
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
@@ -1582,7 +1525,7 @@ export function useRoomSocket({
     ws.onerror = () => {
       try { ws.close(); } catch { /* ignore */ }
     };
-  }, [displayName, enqueueServerFrame, participantId, roomCode, sendFrame, setStatus, showError, stopHeartbeat, updateExpiresAt]);
+  }, [enqueueServerFrame, participantId, roomCode, sendFrame, setStatus, showError, stopHeartbeat, updateExpiresAt]);
 
   const retryConnection = useCallback(() => {
     terminalRef.current = false;
@@ -1609,11 +1552,18 @@ export function useRoomSocket({
     socketRef.current = null;
     try { ws?.close(1000, 'User left'); } catch { /* ignore */ }
     setStatus('disconnected');
-  }, [cleanupCall, participantId, roomCode, sendFrame, setStatus, stopHeartbeat]);
+    resetRoomState();
+  }, [cleanupCall, participantId, resetRoomState, roomCode, sendFrame, setStatus, stopHeartbeat]);
 
   useEffect(() => {
     manualLeaveRef.current = false;
     terminalRef.current = false;
+    const roomKey = `${roomCode}:${participantId}`;
+    if (roomKeyRef.current !== null && roomKeyRef.current !== roomKey) {
+      resetRoomState();
+      hasConnectedOnceRef.current = false;
+    }
+    roomKeyRef.current = roomKey;
     void connect();
     return () => {
       manualLeaveRef.current = true;
@@ -1626,10 +1576,13 @@ export function useRoomSocket({
       cleanupCall('idle');
       for (const entry of typingUsersRef.current.values()) clearTimeout(entry.timer);
       typingUsersRef.current.clear();
+      // Unmount / room switch: keys and timeline die with the room.
+      resetRoomState();
     };
-    // connect identity changes only when room/participant/name change.
+    // Room/participant identity only; displayName rides a ref so a name
+    // change never tears down the room or wipes the timeline.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomCode, participantId, displayName]);
+  }, [roomCode, participantId]);
 
   // Telegram-style: load stored group history so old chats can be read.
   useEffect(() => {
@@ -1647,7 +1600,9 @@ export function useRoomSocket({
           text: m.plainText as string,
           messageType: 'text' as const,
           timestamp: m.timestamp,
-          isOwn: m.senderName === displayName,
+          // displayName here is the account username; also accept the
+          // ephemeral participantId for same-tab stored posts.
+          isOwn: m.senderId === participantId || m.senderName === displayName,
           status: 'sent' as const,
           reactions: {},
         }));
@@ -1790,6 +1745,17 @@ export function useRoomSocket({
         ttlMs,
         expiresAt: optimistic.expiresAt,
       };
+      // MITM warn-level gate: key exchange is unauthenticated, so warn
+      // (once per peer) until fingerprints are verified. Sending is not
+      // blocked — group mode verification is per-peer — but the state is
+      // exposed (unverifiedPeerIds) for the UI to show persistently.
+      const unverified = recipientIds.filter(
+        (id) => !(cryptoRef.current.verifiedPeerIds as string[]).includes(id) && !unverifiedWarnedRef.current.has(id)
+      );
+      if (unverified.length > 0) {
+        for (const id of unverified) unverifiedWarnedRef.current.add(id);
+        showError('Fingerprint verify nahi hua — safety number compare karke verify karo, warna relay MITM kar sakta hai.');
+      }
       const result = await sendEncryptedPayload(payload, messageId, { recipientIds, timestamp });
       updateTimeline((prev) =>
         prev.map((item) => {
@@ -1871,7 +1837,7 @@ export function useRoomSocket({
       if (!target || target.kind !== 'message') return;
       const alreadyMine = (target.reactions?.[emoji] || []).includes(participantId);
       const action = alreadyMine ? 'remove' : 'add';
-      const previous = timelineRef.current;
+      const previousReactions = target.reactions;
       updateTimeline((prev) =>
         prev.map((item) => {
           if (item.kind !== 'message' || item.id !== messageId) return item;
@@ -1886,10 +1852,19 @@ export function useRoomSocket({
       );
       await dispatchAction(
         { version: 2, kind: 'reaction', messageId, emoji, action, participantId },
-        () => setTimeline(previous)
+        // Targeted inverse: restore only this message's reactions, never
+        // the whole timeline (concurrent arrivals must survive rollback).
+        () =>
+          updateTimeline((prev) =>
+            prev.map((item) =>
+              item.kind === 'message' && item.id === messageId
+                ? { ...item, reactions: previousReactions }
+                : item
+            )
+          )
       );
     },
-    [dispatchAction, participantId, setTimeline, updateTimeline]
+    [dispatchAction, participantId, updateTimeline]
   );
 
   const sendEdit = useCallback(
@@ -1898,7 +1873,8 @@ export function useRoomSocket({
       if (!trimmed) return;
       const target = timelineRef.current.find((item) => item.kind === 'message' && item.id === messageId);
       if (!target || target.kind !== 'message' || target.senderId !== participantId || target.isDeleted) return;
-      const previous = timelineRef.current;
+      const previousText = target.text;
+      const wasEdited = target.isEdited;
       updateTimeline((prev) =>
         prev.map((item) =>
           item.kind === 'message' && item.id === messageId
@@ -1907,10 +1883,16 @@ export function useRoomSocket({
         )
       );
       await dispatchAction({ version: 2, kind: 'edit', messageId, newText: trimmed }, () =>
-        setTimeline(previous)
+        updateTimeline((prev) =>
+          prev.map((item) =>
+            item.kind === 'message' && item.id === messageId && item.text === trimmed
+              ? { ...item, text: previousText, isEdited: wasEdited }
+              : item
+          )
+        )
       );
     },
-    [dispatchAction, participantId, setTimeline, updateTimeline]
+    [dispatchAction, participantId, updateTimeline]
   );
 
   const sendDelete = useCallback(
@@ -1921,7 +1903,7 @@ export function useRoomSocket({
       }
       const target = timelineRef.current.find((item) => item.kind === 'message' && item.id === messageId);
       if (!target || target.kind !== 'message' || target.senderId !== participantId) return;
-      const previous = timelineRef.current;
+      const previousItem = target;
       updateTimeline((prev) =>
         prev.map((item) =>
           item.kind === 'message' && item.id === messageId
@@ -1931,25 +1913,39 @@ export function useRoomSocket({
       );
       await dispatchAction(
         { version: 2, kind: 'delete', messageId, deleteType: 'everyone' },
-        () => setTimeline(previous)
+        () =>
+          updateTimeline((prev) =>
+            prev.map((item) =>
+              item.kind === 'message' && item.id === messageId && item.isDeleted
+                ? previousItem
+                : item
+            )
+          )
       );
     },
-    [dispatchAction, participantId, setTimeline, updateTimeline]
+    [dispatchAction, participantId, updateTimeline]
   );
 
   const sendPin = useCallback(
     async (messageId: string, isPinned: boolean) => {
-      const previous = timelineRef.current;
+      const target = timelineRef.current.find((item) => item.kind === 'message' && item.id === messageId);
+      const wasPinned = target && target.kind === 'message' ? target.isPinned : undefined;
       updateTimeline((prev) =>
         prev.map((item) =>
           item.kind === 'message' && item.id === messageId ? { ...item, isPinned } : item
         )
       );
       await dispatchAction({ version: 2, kind: 'pin', messageId, isPinned }, () =>
-        setTimeline(previous)
+        updateTimeline((prev) =>
+          prev.map((item) =>
+            item.kind === 'message' && item.id === messageId && item.isPinned === isPinned
+              ? { ...item, isPinned: wasPinned }
+              : item
+          )
+        )
       );
     },
-    [dispatchAction, setTimeline, updateTimeline]
+    [dispatchAction, updateTimeline]
   );
 
   const sendViewOnceAck = useCallback(
@@ -2008,9 +2004,15 @@ export function useRoomSocket({
     ]);
     await dispatchAction(
       { version: 2, kind: 'burn_room', burnerId: participantId, timestamp: Date.now() },
-      () => setTimeline(previous)
+      // Merge back: previous items plus anything that arrived meanwhile.
+      () =>
+        updateTimeline((prev) => {
+          const previousIds = new Set(previous.map((i) => i.id));
+          const arrivedMeanwhile = prev.filter((i) => !previousIds.has(i.id) && i.kind === 'message');
+          return [...previous, ...arrivedMeanwhile].sort((a, b) => a.timestamp - b.timestamp);
+        })
     );
-  }, [dispatchAction, participantId, setTimeline]);
+  }, [dispatchAction, participantId, setTimeline, updateTimeline]);
 
   const blockParticipant = useCallback(
     (targetId: string) => {
@@ -2079,6 +2081,8 @@ export function useRoomSocket({
     errorBanner,
     expiresAt,
     crypto,
+    unverifiedPeerIds: crypto.unverifiedPeerIds,
+    hasUnverifiedPeers: crypto.hasUnverifiedPeers,
     isReadyToSend,
     missingKeyCount: missingKeyPeerIds.length,
     otherParticipantCount: otherParticipants.length,

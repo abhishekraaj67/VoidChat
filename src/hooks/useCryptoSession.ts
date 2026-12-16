@@ -39,6 +39,8 @@ export interface CryptoSessionState {
   peerIds: string[];
   peerFingerprints: Record<string, string>;
   verifiedPeerIds: string[];
+  /** Peers we hold a key for whose fingerprint was never verified (MITM window). */
+  unverifiedPeerIds: string[];
 }
 
 const EMPTY_STATE: CryptoSessionState = {
@@ -50,13 +52,14 @@ const EMPTY_STATE: CryptoSessionState = {
   peerIds: [],
   peerFingerprints: {},
   verifiedPeerIds: [],
+  unverifiedPeerIds: [],
 };
 
 function publicKeyIdentity(jwk: JsonWebKey): string {
   return `${jwk.x || ''}:${jwk.y || ''}`;
 }
 
-export function useCryptoSession() {
+export function useCryptoSession(roomCode = '') {
   const [state, setState] = useState<CryptoSessionState>(EMPTY_STATE);
 
   const keyPairRef = useRef<CryptoKeyPair | null>(null);
@@ -85,6 +88,7 @@ export function useCryptoSession() {
       peerIds,
       peerFingerprints: Object.fromEntries(peerFingerprintsRef.current),
       verifiedPeerIds: Array.from(verifiedPeerIdsRef.current),
+      unverifiedPeerIds: peerIds.filter((id) => !verifiedPeerIdsRef.current.has(id)),
     }));
   }, []);
 
@@ -100,7 +104,7 @@ export function useCryptoSession() {
     if (initializePromiseRef.current) return initializePromiseRef.current;
 
     const generation = sessionGenerationRef.current;
-    initializePromiseRef.current = (async () => {
+    const promise = (async () => {
       const keyPair = await generateKeyPair();
       const jwk = await exportPublicKey(keyPair.publicKey);
       if (generation !== sessionGenerationRef.current) {
@@ -111,11 +115,13 @@ export function useCryptoSession() {
       setState((prev) => ({ ...prev, isKeyReady: true, publicKeyJwk: jwk }));
       return jwk;
     })();
+    initializePromiseRef.current = promise;
 
     try {
-      return await initializePromiseRef.current;
+      return await promise;
     } finally {
-      initializePromiseRef.current = null;
+      // Only clear our own promise; a reset+re-init may have replaced it.
+      if (initializePromiseRef.current === promise) initializePromiseRef.current = null;
     }
   }, []);
 
@@ -141,7 +147,7 @@ export function useCryptoSession() {
       const sessionGeneration = sessionGenerationRef.current;
 
       const peerKey = await importPublicKey(peerJwk);
-      const sharedKey = await deriveSharedSecret(keyPairRef.current.privateKey, peerKey);
+      const sharedKey = await deriveSharedSecret(keyPairRef.current.privateKey, peerKey, `VOIDCHAT-E2EE-v1:${roomCode}`);
 
       // A newer key for this peer (or a reset) superseded this derivation.
       if (
@@ -152,7 +158,9 @@ export function useCryptoSession() {
       }
 
       // Calculate a deterministic, canonical fingerprint identical on both clients.
-      let fingerprint = 'E2E-ACTIVE';
+      // Fail closed: no fingerprint, no key — a constant fallback would make
+      // verification meaningless exactly when crypto is broken.
+      let fingerprint: string;
       try {
         const myJwk = publicKeyJwkRef.current;
         const keyA = `${myJwk?.x || ''}:${myJwk?.y || ''}`;
@@ -165,9 +173,19 @@ export function useCryptoSession() {
         const hashHex = Array.from(new Uint8Array(hashBuffer))
           .map((b) => b.toString(16).padStart(2, '0'))
           .join('');
-        fingerprint = hashHex.slice(0, 12).toUpperCase().match(/.{1,4}/g)?.join('-') || 'SECURE';
-      } catch {
-        // fallback
+        fingerprint = hashHex.slice(0, 24).toUpperCase().match(/.{1,4}/g)?.join('-') || '';
+        if (!fingerprint) throw new Error('Fingerprint computation failed');
+      } catch (err) {
+        throw err instanceof Error ? err : new Error('Fingerprint computation failed');
+      }
+
+      // The digest await is another window for a newer key/reset/removal
+      // to supersede this derivation — recheck before committing refs.
+      if (
+        peerKeyGenerationRef.current.get(peerId) !== generation ||
+        sessionGeneration !== sessionGenerationRef.current
+      ) {
+        return 'unchanged';
       }
 
       peerSharedKeysRef.current.set(peerId, sharedKey);
@@ -179,23 +197,18 @@ export function useCryptoSession() {
       publishState(fingerprint);
       return previousIdentity ? 'changed' : 'new';
     },
-    [publishState]
+    [publishState, roomCode]
   );
 
   /**
-   * Explicit user verification. With a peerId it applies to that peer only;
-   * without one it applies to every current peer (legacy private-room UI).
+   * Explicit user verification, always per peer. Verifying "everyone" in
+   * one call would silently bless peers whose fingerprint was never
+   * compared, so a peerId is required.
    */
   const setPeerVerified = useCallback(
-    (verified: boolean, peerId?: string) => {
-      if (peerId) {
-        if (verified) verifiedPeerIdsRef.current.add(peerId);
-        else verifiedPeerIdsRef.current.delete(peerId);
-      } else if (verified) {
-        for (const id of peerSharedKeysRef.current.keys()) verifiedPeerIdsRef.current.add(id);
-      } else {
-        verifiedPeerIdsRef.current.clear();
-      }
+    (verified: boolean, peerId: string) => {
+      if (verified) verifiedPeerIdsRef.current.add(peerId);
+      else verifiedPeerIdsRef.current.delete(peerId);
       publishState();
     },
     [publishState]
@@ -215,7 +228,9 @@ export function useCryptoSession() {
       peerPublicKeysRef.current.delete(peerId);
       peerFingerprintsRef.current.delete(peerId);
       verifiedPeerIdsRef.current.delete(peerId);
-      peerKeyGenerationRef.current.delete(peerId);
+      // Bump (never delete) the generation so an in-flight derivation for
+      // this departed peer cannot resurrect their key after removal.
+      peerKeyGenerationRef.current.set(peerId, (peerKeyGenerationRef.current.get(peerId) || 0) + 1);
       publishState(peerSharedKeysRef.current.size === 0 ? null : undefined);
     },
     [publishState]
@@ -232,7 +247,7 @@ export function useCryptoSession() {
         peerPublicKeysRef.current.delete(peerId);
         peerFingerprintsRef.current.delete(peerId);
         verifiedPeerIdsRef.current.delete(peerId);
-        peerKeyGenerationRef.current.delete(peerId);
+        peerKeyGenerationRef.current.set(peerId, (peerKeyGenerationRef.current.get(peerId) || 0) + 1);
         changed = true;
       }
       if (changed) publishState(peerSharedKeysRef.current.size === 0 ? null : undefined);
@@ -240,28 +255,23 @@ export function useCryptoSession() {
     [publishState]
   );
 
-  const resolveKey = useCallback((peerId?: string): CryptoKey => {
-    if (peerId) {
-      const key = peerSharedKeysRef.current.get(peerId);
-      if (!key) throw new Error('E2E session not established yet for this peer');
-      return key;
-    }
-    const first = peerSharedKeysRef.current.values().next().value as CryptoKey | undefined;
-    if (!first) {
-      throw new Error('E2E session not established yet');
-    }
-    return first;
+  // No first-peer fallback: encrypting to an arbitrary peer's key in group
+  // mode would silently misdirect the message. Peer id is mandatory.
+  const resolveKey = useCallback((peerId: string): CryptoKey => {
+    const key = peerSharedKeysRef.current.get(peerId);
+    if (!key) throw new Error('E2E session not established yet for this peer');
+    return key;
   }, []);
 
   const encrypt = useCallback(
-    async (plaintext: string, aad?: Uint8Array | AadMetadata, recipientId?: string): Promise<EncryptedPayload> => {
+    async (plaintext: string, aad: Uint8Array | AadMetadata, recipientId: string): Promise<EncryptedPayload> => {
       return await encryptMessage(resolveKey(recipientId), plaintext, aad);
     },
     [resolveKey]
   );
 
   const decrypt = useCallback(
-    async (ciphertext: string, iv: string, aad?: Uint8Array | AadMetadata, senderId?: string): Promise<string> => {
+    async (ciphertext: string, iv: string, aad: Uint8Array | AadMetadata, senderId: string): Promise<string> => {
       return await decryptMessage(resolveKey(senderId), ciphertext, iv, aad);
     },
     [resolveKey]
@@ -289,6 +299,8 @@ export function useCryptoSession() {
     peerIds: state.peerIds,
     peerFingerprints: state.peerFingerprints,
     verifiedPeerIds: state.verifiedPeerIds,
+    unverifiedPeerIds: state.unverifiedPeerIds,
+    hasUnverifiedPeers: state.unverifiedPeerIds.length > 0,
     setPeerVerified,
     initializeSession,
     handlePeerPublicKey,
