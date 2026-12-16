@@ -59,6 +59,13 @@ html[data-theme="light"] [class*="202B36"]:hover { background-color: #F0F4F8 !im
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%231C2B3A' stroke-width='1.2' opacity='0.55'%3E%3Cpath d='M18 22l12-5-5 12-7-7z'/%3E%3Ccircle cx='85' cy='24' r='7'/%3E%3Cpath d='M62 72c0-6 10-6 10 0 0 5-5 8-5 8s-5-3-5-8z'/%3E%3Crect x='20' y='78' width='14' height='10' rx='3'/%3E%3Cpath d='M92 82l8 4-8 4v-8z'/%3E%3Cpath d='M48 36h10M53 31v10'/%3E%3C/g%3E%3C/svg%3E");
   background-repeat: repeat;
 }
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
 html[data-theme="light"] .tg-wallpaper {
   background-color: #E7EBF0;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%23CBD5E1' stroke-width='1.2' opacity='0.65'%3E%3Cpath d='M18 22l12-5-5 12-7-7z'/%3E%3Ccircle cx='85' cy='24' r='7'/%3E%3Cpath d='M62 72c0-6 10-6 10 0 0 5-5 8-5 8s-5-3-5-8z'/%3E%3Crect x='20' y='78' width='14' height='10' rx='3'/%3E%3Cpath d='M92 82l8 4-8 4v-8z'/%3E%3Cpath d='M48 36h10M53 31v10'/%3E%3C/g%3E%3C/svg%3E");

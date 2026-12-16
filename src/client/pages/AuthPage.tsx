@@ -30,8 +30,8 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
     <div className="h-[100dvh] flex items-center justify-center bg-[#0E1621] text-white px-4">
       <form onSubmit={submit} className="w-full max-w-sm bg-[#17212B] rounded-3xl p-7 space-y-4 shadow-2xl ring-1 ring-black/40 tc-fade-up">
         <div className="text-center space-y-1">
-          <div className="w-[72px] h-[72px] mx-auto rounded-full bg-gradient-to-b from-[#3390EC] to-[#2B7CD3] flex items-center justify-center text-2xl font-bold shadow-lg">TC</div>
-          <h1 className="text-xl font-semibold">Team Chat</h1>
+          <div className="w-[72px] h-[72px] mx-auto rounded-full bg-gradient-to-b from-[#3390EC] to-[#2B7CD3] flex items-center justify-center text-2xl font-bold shadow-lg">VC</div>
+          <h1 className="text-xl font-semibold">VoidChat</h1>
           <p className="text-sm text-[#8B9BAB]">{mode === 'login' ? 'Log in to continue' : 'Create your account'}</p>
         </div>
         <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username" aria-label="Username" autoComplete="username" required

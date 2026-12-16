@@ -17,12 +17,17 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     if (accent) { document.documentElement.dataset.accent = accent; document.documentElement.style.setProperty('--accent', accent); localStorage.setItem('teamchat-accent', accent); }
   };
   const load = () => { getProfile().then(setProfile).catch(() => setNote('Login required')); listSessions().then(setSessions).catch(() => undefined); };
-  useEffect(load, []);
+  useEffect(() => {
+    load();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const save = async () => { if (!profile) return; await updateProfile({ displayName: profile.displayName, bio: profile.bio, photo: profile.photo, privacy: profile.privacy }).catch(() => undefined); setNote('Saved ✓'); };
   const onPhoto = (f: File) => { const r = new FileReader(); r.onload = () => setProfile((p) => (p ? { ...p, photo: String(r.result) } : p)); r.readAsDataURL(f); };
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[88vh] overflow-auto p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[88vh] overflow-auto p-5 pb-6 space-y-4" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center"><h2 className="font-semibold text-lg">Settings</h2>
           <button type="button" onClick={onClose} className="ml-auto cursor-pointer">✕</button></div>
         {!profile ? <p className="text-sm text-[#8B9BAB]">{note || 'Loading…'}</p> : (<>
@@ -93,6 +98,12 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             </div>
           </div>
           {note && <p className="text-sm text-[#8B9BAB]">{note}</p>}
+          <div className="pt-2 border-t border-black/30">
+            <button type="button" className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-sm font-medium cursor-pointer"
+              onClick={() => { localStorage.removeItem('teamchat-token'); localStorage.removeItem('teamchat-user'); window.location.reload(); }}>
+              Log Out
+            </button>
+          </div>
         </>)}
       </div>
     </div>

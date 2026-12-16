@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bell, BellOff, Info, LogOut, MessageSquare, MoreVertical, Phone, Search } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, Bookmark, Info, LogOut, MessageSquare, MoreVertical, Phone, Search } from 'lucide-react';
 
 interface HeaderProps {
   roomCode: string;
@@ -14,6 +14,7 @@ interface HeaderProps {
   onLeave: () => void;
   onBack?: () => void;
   onOpenInfo?: () => void;
+  embedded?: boolean;
   // Legacy props accepted so callers do not break; never rendered.
   [key: string]: unknown;
 }
@@ -21,7 +22,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   roomCode, chatTitle, chatSubtitle, chatKind = 'chat', isGroup,
   participantCount, onToggleSearch, onStartCall, canCall = false,
-  onLeave, onBack, onOpenInfo,
+  onLeave, onBack, onOpenInfo, embedded = false,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [muted, setMuted] = useState<boolean>(() => {
@@ -30,8 +31,8 @@ export const Header: React.FC<HeaderProps> = ({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const title = chatTitle || 'Team Chat';
   const subtitle = chatSubtitle || (participantCount > 1 ? `${participantCount} online` : 'online');
-  const leaveLabel = chatKind === 'channel' ? 'Leave channel' : isGroup ? 'Leave group' : 'Close chat';
-  const infoLabel = chatKind === 'channel' ? 'Channel info' : isGroup ? 'Group info' : 'Chat info';
+  const leaveLabel = chatKind === 'channel' ? 'Leave channel' : chatKind === 'saved' ? 'Close chat' : isGroup ? 'Leave group' : 'Close chat';
+  const infoLabel = chatKind === 'channel' ? 'Channel info' : chatKind === 'saved' ? 'Saved info' : isGroup ? 'Group info' : 'Chat info';
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -55,12 +56,12 @@ export const Header: React.FC<HeaderProps> = ({
     <header className="bg-[#17212B] px-2 sm:px-4 z-30 shrink-0 select-none relative" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
       <div className="h-14 flex items-center gap-1">
         <button type="button" onClick={onBack || onLeave} aria-label="Back"
-          className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white transition-colors cursor-pointer shrink-0">
+          className={`${embedded ? 'md:hidden ' : ''}w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white transition-colors cursor-pointer shrink-0`}>
           <ArrowLeft className="w-5 h-5" />
         </button>
         <button type="button" onClick={onOpenInfo} className="flex items-center gap-3 min-w-0 flex-1 text-left rounded-lg px-1 py-1 cursor-pointer">
           <span className="w-10 h-10 rounded-full bg-[#3390EC] text-white flex items-center justify-center text-sm font-semibold shrink-0">
-            {title.replace(/[^A-Za-z0-9 ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || 'T'}
+            {chatKind === 'saved' ? <Bookmark className="w-5 h-5" /> : title.replace(/[^A-Za-z0-9 ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || 'T'}
           </span>
           <span className="min-w-0 leading-tight">
             <span className="flex items-center gap-1.5">

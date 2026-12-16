@@ -59,7 +59,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           onChange={(e) => onQueryChange(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder="Search encrypted messages (in-memory)..."
-          className="w-full bg-[#17212B] border border-[#242F3D] focus:border-[#3390EC]/60 rounded-lg px-2.5 py-1 text-[#FFFFFF] placeholder-[#8B9BAB] focus:outline-none"
+          className="w-full bg-[#17212B] border border-[#242F3D] focus:border-[#3390EC]/60 rounded-lg px-3 py-1.5 text-[#FFFFFF] placeholder-[#8B9BAB] focus:outline-none"
         />
         <span
           className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#17212B] border border-[#242F3D] text-[10px] text-emerald-400 shrink-0 select-none"
