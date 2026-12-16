@@ -164,7 +164,7 @@ export default function App() {
           username={displayName}
           embedded
           activeRoomCode={roomCode}
-          onOpenPersonal={(other) => tryOpen(`chat with ${other}`, async () => { const code = await openPersonal(displayName, other); handleEnterRoom(code, displayName, 'chat', other, 'last seen recently', true); })}
+          onOpenPersonal={(other) => tryOpen(`chat with ${other}`, async () => { const code = await openPersonal(displayName, other); handleEnterRoom(code, displayName, 'chat', other, '', true); })}
           onOpenGroup={(group: ChatGroup) => tryOpen(group.name, async () => { const code = await openGroup(group, displayName); handleEnterRoom(code, displayName, 'chat', group.name, `${group.members.length} members`, true); })}
           onOpenChannel={(channel: ChatChannel) => tryOpen(channel.name, async () => { const code = await openChannel(channel, displayName); handleEnterRoom(code, displayName, 'channel', channel.name, `${channel.subscribers.length} subscribers`, true); })}
           onOpenSaved={() => tryOpen('Saved Messages', async () => { const code = await openSavedMessages(displayName); handleEnterRoom(code, displayName, 'saved', 'Saved Messages', 'cloud storage', true); })}
