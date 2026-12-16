@@ -123,10 +123,14 @@ describe('Authorization: lists and identity', () => {
     expect(group.id).not.toBe(group.roomCode);
 
     const listRes = await auth.fetch(req('/groups', { token: mallory.token }));
-    const { groups } = (await listRes.json()) as { groups: Array<{ name: string; roomCode: string; inviteCode?: string }> };
+    const { groups } = (await listRes.json()) as { groups: Array<{ name: string; roomCode: string; inviteCode?: string; members: string[]; admins?: string[]; memberCount?: number }> };
     const listed = groups.find((g) => g.name === 'Secret Club');
     expect(listed?.roomCode).toBe('');
     expect(listed?.inviteCode).toBeUndefined();
+    // Non-member sees the count, never the member/admin lists.
+    expect(listed?.members).toEqual([]);
+    expect(listed?.admins).toEqual([]);
+    expect(listed?.memberCount).toBe(1);
 
     // Outsider cannot add members or topics.
     const manage = await auth.fetch(req('/groups/manage', {
@@ -154,8 +158,10 @@ describe('Authorization: lists and identity', () => {
     const { channel } = (await created.json()) as { channel: { owner: string } };
     expect(channel.owner).toBe('alice');
     const list = await auth.fetch(req('/channels', { token: bob.token }));
-    const { channels } = (await list.json()) as { channels: Array<{ roomCode: string }> };
+    const { channels } = (await list.json()) as { channels: Array<{ roomCode: string; subscribers: string[]; subscriberCount?: number }> };
     expect(channels[0].roomCode).toBe('');
+    expect(channels[0].subscribers).toEqual([]);
+    expect(channels[0].subscriberCount).toBe(1);
   });
 });
 
