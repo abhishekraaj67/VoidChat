@@ -2,7 +2,7 @@
 
 const config: CapacitorConfig = {
   appId: 'com.nexus.messenger',
-  appName: 'NEXUS',
+  appName: 'TEAM CHAT',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

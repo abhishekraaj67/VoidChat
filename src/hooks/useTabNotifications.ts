@@ -2,7 +2,7 @@ import { useEffect, useRef, useCallback } from 'react';
 
 /**
  * Hook for managing background tab notifications:
- * - Dynamic document title updates with unread count: (1) New Message — NEXUS
+ * - Dynamic document title updates with unread count: (1) New Message — TEAM CHAT
  * - HTML5 Web Notifications when tab is hidden and permission is granted
  * - Zero plaintext leakage (never includes decrypted message content)
  * - Automatic title restoration and cleanup on user focus
@@ -10,7 +10,7 @@ import { useEffect, useRef, useCallback } from 'react';
  */
 export function useTabNotifications() {
   const unreadCountRef = useRef(0);
-  const originalTitleRef = useRef(typeof document !== 'undefined' ? document.title : 'NEXUS — Private Encrypted Chat');
+  const originalTitleRef = useRef(typeof document !== 'undefined' ? document.title : 'TEAM CHAT — Private Encrypted Chat');
   const activeNotificationRef = useRef<Notification | null>(null);
 
   // Cache initial page title
@@ -24,7 +24,7 @@ export function useTabNotifications() {
   const clearNotifications = useCallback(() => {
     unreadCountRef.current = 0;
     if (typeof document !== 'undefined') {
-      document.title = originalTitleRef.current || 'NEXUS — Private Encrypted Chat';
+      document.title = originalTitleRef.current || 'TEAM CHAT — Private Encrypted Chat';
     }
     if (activeNotificationRef.current) {
       try {
@@ -78,7 +78,7 @@ export function useTabNotifications() {
     const countSuffix = count === 1 ? 'New Message' : 'New Messages';
 
     // Update document title safely
-    document.title = `(${count}) ${countSuffix} — NEXUS`;
+    document.title = `(${count}) ${countSuffix} — TEAM CHAT`;
 
     // Trigger HTML5 Web Notification if granted
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
@@ -87,9 +87,9 @@ export function useTabNotifications() {
           activeNotificationRef.current.close();
         }
 
-        const notif = new Notification('NEXUS', {
+        const notif = new Notification('TEAM CHAT', {
           body: count === 1 ? 'New encrypted message' : `${count} new encrypted messages`,
-          tag: 'nexus-incoming-message',
+          tag: 'teamchat-incoming-message',
           icon: '/favicon.ico',
         });
 
@@ -105,7 +105,7 @@ export function useTabNotifications() {
         activeNotificationRef.current = notif;
       } catch (err) {
         // Notification API may throw on some restricted environments
-        console.warn('NEXUS Notification error:', err);
+        console.warn('Notification error:', err);
       }
     }
   }, []);
