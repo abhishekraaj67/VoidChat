@@ -32,6 +32,12 @@ body {
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
 .message-bubble-target { font-size: 16px; line-height: 21px; }
+/* Long-press rows: stop iOS callout/selection magnifier fighting the
+   press timer. Coarse pointers only — desktop selection untouched.
+   touch-action:manipulation keeps pan/scroll, drops double-tap delay. */
+@media (pointer: coarse) {
+  .tc-longpress { -webkit-touch-callout: none; user-select: none; touch-action: manipulation; }
+}
 @media (max-width: 640px) {
   input, textarea, select { font-size: 16px !important; }
   button { min-height: 40px; }
