@@ -80,13 +80,31 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.1.7',
+    date: '17 December 2026',
+    notes: [
+      'Attachment load fail ho to khali bubble nahi — file ka naam/size dikhega aur Retry button se dobara load hoga; load hote time bhi card dikhega',
+      'Call ke beech chat chhodne par ab app ke andar ka confirm box aayega (browser wala purana popup gaya) — light/dark dono theme me sahi',
+      'Version number har jagah ek jaisa (drawer, About, update log) — purana number dikhna band',
+    ],
+  },
+  {
+    version: '1.1.6',
+    date: '17 December 2026',
+    notes: [
+      'Padhne me asaan rang: neele button/badge par safed text ab saaf dikhega, light mode me halka grey text aur link gehre hue — dono theme me contrast check pass',
+      'Accent color ke paanchon rang ab dono theme me sahi padhte hain; avatar ke rang bhi gehre hue taaki naam ke akshar saaf dikhen',
+      'Group me bhejne wale ka naam light mode me bhi saaf padhega (pehle halka rang safed par ghul jata tha)',
+    ],
+  },
+  {
     version: '1.1.5',
     date: '17 December 2026',
     notes: [
       'Delete for everyone ab sach me sabke liye delete: personal/group/channel/Saved me deleted message reload par wapas nahi aayega, offline member ko bhi nahi dikhega, attachment bhi server se saaf',
       'Edit bhi server par save: edited text reload aur dusre member ke paas bhi wahi dikhega, (edited) nishan ke sath',
       'Sirf message bhejne wala hi use delete/edit kar sakta hai — dusra member nahi',
-      'Keyboard focus trap ab drawer, story, profile, forward aur voice-call screen par bhi — Tab modal ke andar hi ghumega',
+      'Ban aur invite-link reset par app ke andar ka confirm box (browser popup gaya); keyboard focus trap drawer, story, profile, forward aur voice-call screen par bhi — Tab modal ke andar hi ghumega',
     ],
   },
   {

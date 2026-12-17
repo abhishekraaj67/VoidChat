@@ -90,6 +90,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     disappearingTtlMs,
     sendMessage,
     retrySendMessage,
+    retryAttachmentLoad,
     sendReaction,
     sendEdit,
     sendDelete,
@@ -458,7 +459,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           onLeave={handleLeave}
           onBack={() => {
             if (callActive && !callMinimized) { setCallMinimized(true); return; }
-            if (callActive && !window.confirm('Call chal rahi hai — chat chhodne se call kat jayegi. Leave karein?')) return;
+            if (callActive) { setIsLeaveConfirmOpen(true); return; }
             leaveRoom(); onLeave();
           }}
           onOpenInfo={() => setGroupInfoOpen(true)}
@@ -614,6 +615,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             onDeleteForEveryone={(msgId) => sendDelete(msgId, 'everyone')}
             onOpenViewOnce={handleOpenViewOnce}
             onRetry={retrySendMessage}
+            onRetryAttachment={retryAttachmentLoad}
             onBlockSender={blockParticipant}
             suppressEmptyState={false}
             chatKind={chatKind}
@@ -701,7 +703,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         <ConfirmationModal
           isOpen={isLeaveConfirmOpen}
           title="Close chat?"
-          description="Return to your chat list? You will stay a member of this chat."
+          description={callActive ? 'Call chal rahi hai — chat chhodne se call kat jayegi. Leave karein?' : 'Return to your chat list? You will stay a member of this chat.'}
           confirmLabel="Close"
           cancelLabel="Cancel"
           variant="danger"

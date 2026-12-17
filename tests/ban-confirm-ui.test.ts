@@ -57,7 +57,7 @@ describe('remaining dialogs trap focus', () => {
     expect(landing).toContain('ref={storyTrapRef}');
     expect(landing).toContain('ref={profileTrapRef}');
     const call = read('src/client/components/VoiceCallModal.tsx');
-    expect(call).toContain("useFocusTrap<HTMLDivElement>(!minimized && callState !== 'idle')");
+    expect(call).toContain("useFocusTrap<HTMLDivElement>(callState !== 'idle' && !minimized)");
     expect(call).toContain('aria-hidden={minimized || undefined}');
   });
 });

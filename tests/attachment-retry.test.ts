@@ -41,7 +41,7 @@ describe('stored attachment download state', () => {
     expect(hook).toContain('loadStoredAttachment(frame.messageId, frame.attachment, roomCode)');
     expect(hook).toContain('loadStoredAttachment(m.messageId, m.attachment, code)');
     expect(hook).toContain('pendingAttachment: frame.attachment || undefined');
-    expect(hook).toContain('pendingAttachment: m.attachment || undefined');
+    expect(hook).toContain('pendingAttachment: m.deleted ? undefined : m.attachment || undefined');
   });
 
   it('retryAttachmentLoad only refetches a pending, unloaded attachment', () => {

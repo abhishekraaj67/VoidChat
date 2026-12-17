@@ -89,8 +89,9 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       tabIndex={-1}
       data-autofocus
       className={minimized ? 'hidden' : "fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fade-in select-none"}
-      role="dialog"
+      role={minimized ? undefined : 'dialog'}
       aria-modal={minimized ? undefined : true}
+      aria-hidden={minimized || undefined}
       aria-label="Encrypted Voice Call"
     >
       {/* Remote audio player */}
