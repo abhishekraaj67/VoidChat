@@ -80,6 +80,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.2',
+    date: '17 December 2026',
+    notes: [
+      'New Chat: tap the pencil button or Menu → New Chat, search a username, and start a personal chat; Contacts now has an Add person row',
+      'New Group member picker: search and tick people while creating a group — they are added as soon as the group is created',
+    ],
+  },
+  {
     version: '1.2.1',
     date: '17 December 2026',
     notes: [
