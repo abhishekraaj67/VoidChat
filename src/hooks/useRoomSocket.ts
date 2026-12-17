@@ -1858,9 +1858,7 @@ export function useRoomSocket({
         .map((p) => p.id)
         .filter((id) => id !== participantId && !blockedRef.current.has(id));
       if (recipientIds.length === 0) {
-        showError(storedChat
-          ? 'File/voice abhi sirf tab jata hai jab dusra online ho. Text bina ruke jayega.'
-          : 'No participant is connected to receive this message.');
+        showError('No participant is connected to receive this message.');
         return false;
       }
 
