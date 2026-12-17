@@ -22,7 +22,7 @@ describe('Telegram Desktop layout, no old-brand remnants', () => {
     expect(c).toContain('Eye');
   });
   it('composer channel placeholder', () => {
-    expect(read('src/client/components/MessageInput.tsx')).toContain('Silent broadcast...');
+    expect(read('src/client/components/MessageInput.tsx')).toContain('Write a broadcast message...');
   });
   it('old modals deleted', () => {
     for (const f of ['AboutModal', 'FaqModal', 'GuideModal', 'SecurityModal', 'RoomInspector', 'DisappearingModal'])
