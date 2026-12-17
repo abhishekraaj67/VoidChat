@@ -4,6 +4,7 @@ import { TimelineItem } from '../../types/protocol.ts';
 import { VoiceNotePlayer } from './VoiceNotePlayer.tsx';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { ConfirmationModal } from './ConfirmationModal.tsx';
+import { copyToClipboard } from '../../utils/format.ts';
 
 type InfoTab = 'info' | 'media' | 'files' | 'links' | 'voice';
 
@@ -178,7 +179,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                       <>
                         <div className="font-mono text-[13px] tracking-wide break-all">{peer.fingerprint}</div>
                         <div className="flex gap-3 text-xs">
-                          <button type="button" className="text-[#6AB3F3] cursor-pointer" onClick={() => { void navigator.clipboard?.writeText(peer.fingerprint || '').then(() => setNote('Safety number copied.')).catch(() => setNote('Copy failed.')); }}>Copy</button>
+                          <button type="button" className="text-[#6AB3F3] cursor-pointer" onClick={() => { void copyToClipboard(peer.fingerprint || '').then((ok) => setNote(ok ? 'Safety number copied.' : 'Copy failed — copy it manually.')); }}>Copy</button>
                           {onSetVerified && (
                             <button type="button" className="text-[#6AB3F3] cursor-pointer" onClick={() => onSetVerified(peer.id, !peer.verified)}>
                               {peer.verified ? 'Unmark verified' : 'Mark verified'}
@@ -297,7 +298,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                       <div className="flex gap-2">
                         <input readOnly value={invite} aria-label="Invite link" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-xs outline-none" />
                         <button type="button" className="bg-[#3390EC] rounded-xl px-3 text-sm cursor-pointer"
-                          onClick={() => { void navigator.clipboard?.writeText(invite).then(() => setNote('Invite link copied ✓')).catch(() => setNote('Copy failed — select the link and copy manually.')); }}>Copy</button>
+                          onClick={() => { void copyToClipboard(invite).then((ok) => setNote(ok ? 'Invite link copied ✓' : 'Copy failed — select the link and copy manually.')); }}>Copy</button>
                         {isAdmin && (
                           <button type="button" disabled={actBusy} className="bg-[#242F3D] rounded-xl px-3 text-sm cursor-pointer disabled:opacity-50"
                             onClick={() => setConfirm({ title: 'Reset invite link?', description: 'The old link will stop working immediately. Anyone who has it will no longer be able to join.', confirmLabel: 'Reset link', run: () => { void act('rotate-invite', undefined, undefined, 'Invite link reset ✓ — old link no longer works'); } })}>Reset link</button>

@@ -25,6 +25,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [savedCodes, setSavedCodes] = useState(false);
   const [note, setNote] = useState('');
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [theme, setTheme] = useState(safeGet('local', 'voidchat-theme') || 'dark');
 
   const applyTheme = (t: string, accent?: string) => {
@@ -62,9 +63,13 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
       .catch(() => { if (seq === loadSeq.current) setNote('Sessions could not load — reopen Settings to retry.'); });
   };
 
+  const requestClose = () => { if (dirtyRef.current) setConfirmDiscard(true); else onClose(); };
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
+
   useEffect(() => {
     load();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') requestCloseRef.current(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
@@ -126,7 +131,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={requestClose}>
       <div ref={trapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={titles[section]} className="bg-[#17212B] text-white rounded-2xl w-full max-w-[380px] max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 py-3.5 border-b border-black/30 shrink-0">
           {section !== 'menu' && (
@@ -136,9 +141,16 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             </button>
           )}
           <h2 className="font-semibold text-[17px] flex-1">{titles[section]}</h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="w-8 h-8 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          <button type="button" onClick={requestClose} aria-label="Close" className="w-8 h-8 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
 
+        {confirmDiscard && (
+          <div role="alertdialog" aria-label="Discard unsaved changes?" className="px-4 py-3 bg-rose-500/15 border-b border-black/30 flex items-center gap-2 text-sm shrink-0">
+            <span className="flex-1">Discard unsaved changes?</span>
+            <button type="button" className="px-3 py-1.5 rounded-full bg-[#242F3D] cursor-pointer" onClick={() => setConfirmDiscard(false)}>Keep editing</button>
+            <button type="button" className="px-3 py-1.5 rounded-full bg-rose-500 text-white cursor-pointer" onClick={onClose}>Discard</button>
+          </div>
+        )}
         <div className="flex-1 overflow-auto">
           {!profile ? (
             <p className="p-5 text-sm text-[#8B9BAB]">{note || 'Loading…'}</p>
@@ -156,7 +168,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   )}
                   <label title="Change photo" className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#242F3D] border border-[#17212B] flex items-center justify-center cursor-pointer hover:bg-[#3390EC]">
                     <Camera className="w-3.5 h-3.5 text-white" />
-                    <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => e.target.files?.[0] && onPhoto(e.target.files[0])} />
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPhoto(f); }} />
                   </label>
                 </div>
                 <div className="min-w-0 flex-1">
@@ -195,7 +207,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 {profile.photo ? <img src={profile.photo} alt="" loading="lazy" className="w-16 h-16 rounded-full object-cover" />
                   : <div className="tc-avatar w-16 h-16 rounded-full bg-[#3390EC] flex items-center justify-center text-xl font-bold">{profile.username.slice(0, 2).toUpperCase()}</div>}
                 <label className="text-sm text-[#6AB3F3] cursor-pointer hover:underline">Change photo
-                  <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => e.target.files?.[0] && onPhoto(e.target.files[0])} /></label>
+                  <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPhoto(f); }} /></label>
               </div>
               <label className="block text-xs text-[#8B9BAB]">Display name
                 <input value={profile.displayName} onChange={(e) => { dirtyRef.current = true; setProfile({ ...profile, displayName: e.target.value }); }} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
@@ -245,8 +257,8 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 <h3 className="text-sm font-medium mb-2">Accent Color</h3>
                 <div className="flex gap-2.5">
                   {/* [stored key, filled tone shown] — CSS maps key to text/solid tones */}
-                  {([['#3390EC', '#1877C9'], ['#7c5cff', '#6D4BD8'], ['#00b894', '#00806A'], ['#e17055', '#BE4E27'], ['#e84393', '#C22E74']] as const).map(([c, solid]) => (
-                    <button key={c} type="button" aria-label={`Accent ${solid}`} onClick={() => applyTheme(theme, c)}
+                  {([['#3390EC', '#1877C9', 'Blue'], ['#7c5cff', '#6D4BD8', 'Violet'], ['#00b894', '#00806A', 'Green'], ['#e17055', '#BE4E27', 'Orange'], ['#e84393', '#C22E74', 'Pink']] as const).map(([c, solid, name]) => (
+                    <button key={c} type="button" aria-label={`Accent ${name}`} onClick={() => applyTheme(theme, c)}
                       className="w-8 h-8 rounded-full cursor-pointer ring-2 ring-white/20 hover:scale-110 transition-transform" style={{ background: solid }} />
                   ))}
                 </div>

@@ -80,6 +80,16 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.8',
+    date: '18 December 2026',
+    notes: [
+      'Settings now asks before discarding unsaved profile or privacy changes when you close it by mistake',
+      'Copy buttons in Group info work on more devices, and re-picking the same profile photo works again',
+      'A voice note that cannot play on your device now says so instead of doing nothing',
+      'Screen-reader labels added for reactions, accent colours, and the new group/channel name field',
+    ],
+  },
+  {
     version: '1.2.7',
     date: '18 December 2026',
     notes: [

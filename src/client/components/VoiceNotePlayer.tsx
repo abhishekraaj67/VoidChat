@@ -27,6 +27,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(durationSec);
   const [playbackRate, setPlaybackRate] = useState(1);
+  const [playError, setPlayError] = useState('');
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -80,10 +81,12 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
     } else {
       if (activeAudio && activeAudio !== audio) activeAudio.pause();
       activeAudio = audio;
+      setPlayError('');
       audio.play().then(() => {
         setIsPlaying(true);
-      }).catch((err) => {
-        console.warn('Playback error', err);
+      }).catch(() => {
+        setIsPlaying(false);
+        setPlayError('Could not play this voice note — its format may not be supported on this device.');
       });
     }
   };
@@ -196,6 +199,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
           </div>
         </div>
       </div>
+      {playError && <p role="alert" className="mt-1.5 text-[11px] text-rose-400">{playError}</p>}
     </div>
   );
 });

@@ -851,6 +851,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       key={emoji}
                       type="button"
                       onClick={() => onReact(msg.id, emoji)}
+                      aria-pressed={hasReacted}
+                      aria-label={`${emoji}, ${userIds.length} reaction${userIds.length > 1 ? 's' : ''}${hasReacted ? ', including yours' : ''}`}
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs transition-colors cursor-pointer ${
                         hasReacted
                           ? 'bg-[#2B5278] border border-[#3390EC]/70 text-white'
