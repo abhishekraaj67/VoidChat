@@ -12,14 +12,15 @@ import { normalizeRoomCode, isValidRoomCode } from './utils/room-code.ts';
 import { openPersonal, openGroup, ChatGroup, openChannel, ChatChannel, openSavedMessages, groupByInvite, getProfile, ApiError } from './services/api.ts';
 import { ToastProvider } from './client/components/Toast.tsx';
 import { consumeLayerPop, goBackOverLayers } from './hooks/useBackClose.ts';
+import { safeGet, safeRemove, safeSet, purgeUserStorage } from './utils/storage.ts';
 
 type AppView = 'landing' | 'join' | 'chat';
 
 export default function App() {
   const [view, setView] = useState<AppView>('landing');
   const [roomCode, setRoomCode] = useState<string>('');
-  const [displayName, setDisplayName] = useState<string>(() => localStorage.getItem('voidchat-user') || '');
-  const [authed, setAuthed] = useState<boolean>(() => Boolean(localStorage.getItem('voidchat-user')));
+  const [displayName, setDisplayName] = useState<string>(() => safeGet('local', 'voidchat-user') || '');
+  const [authed, setAuthed] = useState<boolean>(() => Boolean(safeGet('local', 'voidchat-user')));
   const [participantId, setParticipantId] = useState<string>('');
   const [chatKind, setChatKind] = useState<'chat' | 'channel' | 'saved'>('chat');
   const [chatTitle, setChatTitle] = useState<string>('');
@@ -50,13 +51,14 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (localStorage.getItem('voidchat-user')) {
+    if (safeGet('local', 'voidchat-user')) {
       getProfile().catch((err) => {
         // Only a real 401 means the session is gone; a network blip or
         // server error must not log the user out.
         if (err instanceof ApiError && err.status === 401) {
-          localStorage.removeItem('voidchat-user');
-          localStorage.removeItem('voidchat-token');
+          // Session expiry is an exit path too: purge drafts/scheduled/
+          // mute/invite so nothing leaks to the next account here.
+          purgeUserStorage();
           setAuthed(false);
         }
       });
@@ -64,8 +66,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = localStorage.getItem('voidchat-theme') || 'dark';
-    const accent = localStorage.getItem('voidchat-accent');
+    document.documentElement.dataset.theme = safeGet('local', 'voidchat-theme') || 'dark';
+    const accent = safeGet('local', 'voidchat-accent');
     if (accent) { document.documentElement.dataset.accent = accent; document.documentElement.style.setProperty('--accent', accent); }
   }, []);
 
@@ -120,15 +122,15 @@ export default function App() {
       urlRoom = pathCandidate;
     }
 
-    const invite = searchParams.get('invite') || sessionStorage.getItem('voidchat-pending-invite') || '';
+    const invite = searchParams.get('invite') || safeGet('session', 'voidchat-pending-invite') || '';
     if (invite) {
       // Keep the invite across the login screen; resolve it once authed.
-      try { sessionStorage.setItem('voidchat-pending-invite', invite); } catch { /* private mode */ }
-      if (localStorage.getItem('voidchat-user')) {
+      safeSet('session', 'voidchat-pending-invite', invite);
+      if (safeGet('local', 'voidchat-user')) {
         groupByInvite(invite).then(async (g) => {
-          const name = localStorage.getItem('voidchat-user') || '';
+          const name = safeGet('local', 'voidchat-user') || '';
           const code = await openGroup(g, name);
-          try { sessionStorage.removeItem('voidchat-pending-invite'); } catch { /* ignore */ }
+          safeRemove('session', 'voidchat-pending-invite');
           setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.memberCount ?? g.members.length} members`); pushChatEntry(); setViewBoth('chat');
         }).catch(() => setOpenError('Could not open the invited group. Please try again.'));
       }
@@ -177,11 +179,11 @@ export default function App() {
       <ToastProvider>
         <AuthPage onAuth={(name) => {
           setDisplayName(name); setAuthed(true);
-          const invite = sessionStorage.getItem('voidchat-pending-invite');
+          const invite = safeGet('session', 'voidchat-pending-invite');
           if (invite) {
             groupByInvite(invite).then(async (g) => {
               const code = await openGroup(g, name);
-              try { sessionStorage.removeItem('voidchat-pending-invite'); } catch { /* ignore */ }
+              safeRemove('session', 'voidchat-pending-invite');
               setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.memberCount ?? g.members.length} members`); pushChatEntry(); setViewBoth('chat');
             }).catch(() => setOpenError('Could not open the invited group. Please try again.'));
           }
