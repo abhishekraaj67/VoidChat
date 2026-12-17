@@ -1643,7 +1643,7 @@ export function useRoomSocket({
         timestamp: m.timestamp,
         // displayName here is the account username; also accept the
         // ephemeral participantId for same-tab stored posts.
-        isOwn: m.senderId === participantId || m.senderName === displayNameRef.current,
+        isOwn: Boolean(displayNameRef.current) && m.senderName.toLowerCase() === displayNameRef.current.toLowerCase(),
         status: 'sent' as const,
         reactions: {},
       }));
