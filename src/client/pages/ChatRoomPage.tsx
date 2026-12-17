@@ -17,6 +17,7 @@ import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
 import { AlertCircle, RefreshCw, Phone, PhoneOff, Mic, MicOff } from 'lucide-react';
 import { formatCallDuration } from '../../utils/format.ts';
 import { createPoll, listGroups, listChannels, listUsers, openPersonal, postStoredMessage } from '../../services/api.ts';
+import { recordInboxPreview, clearInboxUnread, previewTextFor } from '../../utils/inbox-preview.ts';
 
 interface ChatRoomPageProps {
   roomCode: string;
@@ -29,6 +30,8 @@ interface ChatRoomPageProps {
   chatTitle?: string;
   chatSubtitle?: string;
   embedded?: boolean;
+  /** Chat-list entry key for the device-local inbox preview. */
+  previewKey?: string;
 }
 
 export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
@@ -41,6 +44,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   chatTitle,
   chatSubtitle,
   embedded = false,
+  previewKey,
 }) => {
   const storedChat = storedChatProp || chatKind === 'channel' || chatKind === 'saved';
   // Modal & Drawer State
@@ -177,6 +181,46 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       return true;
     });
   }, [timeline, blockedParticipantIds]);
+
+  // Device-local inbox preview: the chat list shows this chat's last
+  // message/time (and an unread badge for messages that arrived while
+  // the tab was hidden). History load never counts as unread; viewing
+  // the chat clears the badge. Blocked senders never preview.
+  const previewSeededRef = useRef(false);
+  const previewLastIdRef = useRef('');
+  useEffect(() => {
+    if (!previewKey || !displayName) return;
+    const messages = filteredTimeline.filter(
+      (item): item is Extract<import('../../types/protocol.ts').TimelineItem, { kind: 'message' }> => item.kind === 'message',
+    );
+    if (messages.length === 0) return;
+    const seeding = !previewSeededRef.current;
+    previewSeededRef.current = true;
+    const showSender = previewKey.startsWith('group:') || previewKey.startsWith('channel:');
+    let latest: (typeof messages)[number] | undefined;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (previewTextFor(messages[i], { id: participantId, name: displayName }, showSender)) { latest = messages[i]; break; }
+    }
+    if (!latest) {
+      // Everything deleted/not previewable: clear any stale preview.
+      recordInboxPreview(displayName, previewKey, messages[messages.length - 1], { id: participantId, name: displayName }, { showSender, countUnread: false });
+      previewLastIdRef.current = '';
+      return;
+    }
+    const isNewArrival = !seeding && previewLastIdRef.current !== '' && previewLastIdRef.current !== latest.id
+      && latest.timestamp >= Date.now() - 120_000;
+    previewLastIdRef.current = latest.id;
+    recordInboxPreview(displayName, previewKey, latest, { id: participantId, name: displayName }, {
+      showSender,
+      countUnread: isNewArrival && typeof document !== 'undefined' && document.hidden,
+    });
+  }, [filteredTimeline, previewKey, displayName, participantId]);
+  useEffect(() => {
+    if (!previewKey || !displayName) return;
+    const onVisible = () => { if (!document.hidden) clearInboxUnread(displayName, previewKey); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [previewKey, displayName]);
 
   // Calculate search matches
   const searchMatches = useMemo(() => {

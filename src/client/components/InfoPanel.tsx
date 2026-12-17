@@ -75,10 +75,19 @@ const PRIVACY: string[] = [
   'Passwords: plaintext passwords are never stored — only salted PBKDF2 hashes. Web sessions stay in HttpOnly cookies with hashed server tokens.',
   '2FA recovery codes: only hashes are stored on the server; plain codes are shown once for you to save offline.',
   'What is stored: account profile, group/channel membership, cloud chat history/attachments, and active sessions. Expired ad-hoc rooms purge their chatlogs automatically.',
-  'Ads & tracking: VoidChat runs zero ads and never sells user data.',
-];
+  'Chat list preview: the last message of a chat you opened on this device is saved only on this device (to show in the list) and is cleared on logout.',
+  'Ads & tracking: VoidChat runs zero ads and never sells user data.',];
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
+  {
+    version: '1.1.10',
+    date: '17 December 2026',
+    notes: [
+      'Chat list now shows the real last message: chats opened on this device show their latest message and time instead of "Tap to chat" or member counts, most recent first',
+      'Unread badge and Unread folder: messages arriving while the tab is hidden are counted in the badge (up to 99+), cleared when you open the chat',
+      'Previews stay only on this device and clear on logout; deleted and view-once message content never appears in a preview',
+    ],
+  },
   {
     version: '1.1.9',
     date: '17 December 2026',

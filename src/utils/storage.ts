@@ -51,6 +51,8 @@ const USER_PREFIXES = [
   'voidchat-muted-',
   'voidchat-list-',
   'voidchat-emoji-status-',
+  'voidchat-inbox-',
+  'voidchat-opened-personal-',
 ];
 const USER_KEYS = ['voidchat-token', 'voidchat-user', 'voidchat-pending-invite'];
 

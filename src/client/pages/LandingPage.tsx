@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Users, Megaphone, Bookmark, Archive, Pin, PinOff, Volume2, VolumeX,
   Menu, ChevronDown, MessageSquare, User, Radio, Contact,
-  Pencil, Settings, Moon, CircleUserRound, CheckCheck, X, Plus, Camera, MoreHorizontal, Info,
+  Pencil, Settings, Moon, CircleUserRound, CheckCheck, X, Plus, Camera, MoreHorizontal, Info, Mail,
 } from 'lucide-react';
 import {
   listUsers, listGroups, createGroup, ChatGroup,
@@ -15,6 +15,7 @@ import { useBackClose } from '../../hooks/useBackClose.ts';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { useLongPress } from '../../hooks/useLongPress.ts';
 import { safeGet, safeSet, parseListState } from '../../utils/storage.ts';
+import { loadInboxPreviews, INBOX_PREVIEW_EVENT, InboxPreviewMap } from '../../utils/inbox-preview.ts';
 import { getChatInitials } from '../../utils/format.ts';
 
 interface LandingPageProps {
@@ -140,6 +141,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // Shape-validated: corrupt stored JSON ({"pinned":123}) used to
   // crash the list at render via pinned.includes on a non-array.
   const [listState, setListState] = useState<ListState>(() => parseListState(safeGet('local', storageKey)));
+  // Device-local last-message previews (see utils/inbox-preview.ts):
+  // refreshed when an opened chat records one, on cross-tab storage
+  // writes, and when the tab regains focus.
+  const [inboxPreviews, setInboxPreviews] = useState<InboxPreviewMap>(() => loadInboxPreviews(username));
+  useEffect(() => {
+    const reload = () => setInboxPreviews(loadInboxPreviews(username));
+    reload();
+    window.addEventListener(INBOX_PREVIEW_EVENT, reload);
+    window.addEventListener('storage', reload);
+    window.addEventListener('focus', reload);
+    return () => {
+      window.removeEventListener(INBOX_PREVIEW_EVENT, reload);
+      window.removeEventListener('storage', reload);
+      window.removeEventListener('focus', reload);
+    };
+  }, [username]);
   const saveListState = (next: ListState) => {
     setListState(next);
     safeSet('local', storageKey, JSON.stringify(next));
@@ -234,8 +251,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           open: () => { if (blocked.has(u.toLowerCase())) { setError(`${u} is blocked. Unblock them in Settings to chat.`); return; } openPersonalTracked(u); },
         })) : []),
     ];
-    return all.filter((e) => !searching || e.name.toLowerCase().includes(q));
-  }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q, username, blockedUsers, openedPersonal]);
+    // Joined chats this device has opened show their real last
+    // message/time/unread instead of member counts / "Tap to chat".
+    const withPreview = all.map((e) => {
+      const pv = e.joined ? inboxPreviews[e.key] : undefined;
+      return pv ? { ...e, preview: pv.text, time: pv.time, unread: pv.unread } : e;
+    });
+    return withPreview.filter((e) => !searching || e.name.toLowerCase().includes(q));
+  }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q, username, blockedUsers, openedPersonal, inboxPreviews]);
 
   const inFolder = (e: Entry) => searching || folder === 'all' ||
     (folder === 'unread' && e.unread > 0) ||
@@ -295,6 +318,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const FOLDERS: Array<{ id: Folder; label: string; icon: React.ReactNode }> = [
     { id: 'all', label: 'All chats', icon: <MessageSquare className="w-6 h-6" /> },
+    { id: 'unread', label: 'Unread', icon: <Mail className="w-6 h-6" /> },
     { id: 'personal', label: 'Personal', icon: <User className="w-6 h-6" /> },
     { id: 'channels', label: 'Channels', icon: <Radio className="w-6 h-6" /> },
     { id: 'groups', label: 'Groups', icon: <Users className="w-6 h-6" /> },
@@ -331,15 +355,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {muted && <VolumeX className="w-3.5 h-3.5 text-[#8B9BAB] shrink-0" aria-label="Muted" />}
               <span className="ml-auto flex items-center gap-0.5 shrink-0 pl-2">
                 {entry.kind === 'saved' && <CheckCheck className="w-4 h-4 text-[#6AB3F3]" />}
-                <span className={`text-xs ${isSel ? 'text-white/85' : 'text-[#8B9BAB]'}`}>{fmtTime(entry.time)}</span>
+                <span className={`text-xs ${entry.unread > 0 && !isSel ? 'text-[#6AB3F3] font-semibold' : isSel ? 'text-white/85' : 'text-[#8B9BAB]'}`}>{fmtTime(entry.time)}</span>
               </span>
             </span>
             <span className="flex items-center gap-1 mt-0.5">
-              <span className={`flex-1 truncate text-sm leading-5 ${isSel ? 'text-white/85' : 'text-[#8B9BAB]'}`}>
+              <span className={`flex-1 truncate text-sm leading-5 ${entry.unread > 0 && !draft ? 'text-white font-medium' : isSel ? 'text-white/85' : 'text-[#8B9BAB]'}`}>
                 {draft ? <><span className={isSel ? 'text-rose-200' : 'text-rose-400'}>Draft: </span>{draft}</> : entry.preview}
               </span>
               {entry.unread > 0 && (
-                <span data-unread-badge="true" className={`shrink-0 min-w-[22px] h-[22px] px-1.5 rounded-full text-xs font-semibold flex items-center justify-center ${muted ? 'bg-[#3E546A] text-white' : 'bg-[#3390EC] text-white'}`}>{entry.unread}</span>
+                <span data-unread-badge="true" aria-label={`${entry.unread} unread message${entry.unread === 1 ? '' : 's'}`} className={`shrink-0 min-w-[22px] h-[22px] px-1.5 rounded-full text-xs font-semibold flex items-center justify-center ${muted ? 'bg-[#3E546A] text-white' : 'bg-[#3390EC] text-white'}`}>{entry.unread > 99 ? '99+' : entry.unread}</span>
               )}
               {pinned && entry.unread === 0 && <Pin className={`w-4 h-4 shrink-0 rotate-45 ${isSel ? 'text-white/85' : 'text-[#5D7285]'}`} aria-label="Pinned" />}
             </span>

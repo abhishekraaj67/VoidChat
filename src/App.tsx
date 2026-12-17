@@ -33,6 +33,9 @@ export default function App() {
   const [chatKind, setChatKind] = useState<'chat' | 'channel' | 'saved'>('chat');
   const [chatTitle, setChatTitle] = useState<string>('');
   const [chatSubtitle, setChatSubtitle] = useState<string>('');
+  // Chat-list entry key (personal:<user>/group:<id>/channel:<id>/saved)
+  // so the opened chat can record its device-local inbox preview.
+  const [previewKey, setPreviewKey] = useState('');
   const [storedChat, setStoredChat] = useState<boolean>(false);
   const [openError, setOpenError] = useState<string>('');
   const [switchingTitle, setSwitchingTitle] = useState<string>('');
@@ -166,7 +169,7 @@ export default function App() {
           const name = safeGet('local', 'voidchat-user') || '';
           const code = await openGroup(g, name);
           safeRemove('session', 'voidchat-pending-invite');
-          setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.memberCount ?? g.members.length} member${(g.memberCount ?? g.members.length) === 1 ? '' : 's'}`); pushChatEntry(); setViewBoth('chat');
+          setRoomCode(code); setChatKind('chat'); setStoredChat(true); setChatTitle(g.name); setChatSubtitle(`${g.memberCount ?? g.members.length} member${(g.memberCount ?? g.members.length) === 1 ? '' : 's'}`); setPreviewKey(`group:${g.id}`); pushChatEntry(); setViewBoth('chat');
         }).catch(() => setOpenError('Could not open the invited group. Please try again.'));
       }
       return; // invite wins over a room code in the same URL
@@ -181,13 +184,14 @@ export default function App() {
     }
   }, []);
 
-  const handleEnterRoom = (code: string, name: string, kind: 'chat' | 'channel' | 'saved' = 'chat', title = '', subtitle = '', stored = false) => {
+  const handleEnterRoom = (code: string, name: string, kind: 'chat' | 'channel' | 'saved' = 'chat', title = '', subtitle = '', stored = false, entryKey = '') => {
     setStoredChat(stored);
     setRoomCode(code);
     setDisplayName(name);
     setChatKind(kind);
     setChatTitle(title);
     setChatSubtitle(subtitle);
+    setPreviewKey(entryKey);
     // One entry per chat session: switching chats on desktop (sidebar
     // stays visible) must not stack duplicate back entries.
     pushChatEntry();
@@ -247,10 +251,10 @@ export default function App() {
           embedded
           activeRoomCode={roomCode}
           openingKey={openingKey}
-          onOpenPersonal={(other) => tryOpen(other, `personal:${other.toLowerCase()}`, async (isCurrent) => { const code = await openPersonal(displayName, other); if (isCurrent()) handleEnterRoom(code, displayName, 'chat', other, '', true); })}
-          onOpenGroup={(group: ChatGroup) => tryOpen(group.name, `group:${group.id}`, async (isCurrent) => { const code = await openGroup(group, displayName); if (isCurrent()) handleEnterRoom(code, displayName, 'chat', group.name, `${group.memberCount ?? group.members.length} member${(group.memberCount ?? group.members.length) === 1 ? '' : 's'}`, true); })}
-          onOpenChannel={(channel: ChatChannel) => tryOpen(channel.name, `channel:${channel.id}`, async (isCurrent) => { const code = await openChannel(channel, displayName); if (isCurrent()) handleEnterRoom(code, displayName, 'channel', channel.name, `${channel.subscriberCount ?? channel.subscribers.length} subscriber${(channel.subscriberCount ?? channel.subscribers.length) === 1 ? '' : 's'}`, true); })}
-          onOpenSaved={() => tryOpen('Saved Messages', 'saved', async (isCurrent) => { const code = await openSavedMessages(displayName); if (isCurrent()) handleEnterRoom(code, displayName, 'saved', 'Saved Messages', 'cloud storage', true); })}
+          onOpenPersonal={(other) => tryOpen(other, `personal:${other.toLowerCase()}`, async (isCurrent) => { const code = await openPersonal(displayName, other); if (isCurrent()) handleEnterRoom(code, displayName, 'chat', other, '', true, `personal:${other.toLowerCase()}`); })}
+          onOpenGroup={(group: ChatGroup) => tryOpen(group.name, `group:${group.id}`, async (isCurrent) => { const code = await openGroup(group, displayName); if (isCurrent()) handleEnterRoom(code, displayName, 'chat', group.name, `${group.memberCount ?? group.members.length} member${(group.memberCount ?? group.members.length) === 1 ? '' : 's'}`, true, `group:${group.id}`); })}
+          onOpenChannel={(channel: ChatChannel) => tryOpen(channel.name, `channel:${channel.id}`, async (isCurrent) => { const code = await openChannel(channel, displayName); if (isCurrent()) handleEnterRoom(code, displayName, 'channel', channel.name, `${channel.subscriberCount ?? channel.subscribers.length} subscriber${(channel.subscriberCount ?? channel.subscribers.length) === 1 ? '' : 's'}`, true, `channel:${channel.id}`); })}
+          onOpenSaved={() => tryOpen('Saved Messages', 'saved', async (isCurrent) => { const code = await openSavedMessages(displayName); if (isCurrent()) handleEnterRoom(code, displayName, 'saved', 'Saved Messages', 'cloud storage', true, 'saved'); })}
         />
       </div>
 
@@ -276,6 +280,7 @@ export default function App() {
             chatTitle={chatTitle || undefined}
             chatSubtitle={chatSubtitle || undefined}
             storedChat={storedChat}
+            previewKey={previewKey || undefined}
           />
         )}
 
