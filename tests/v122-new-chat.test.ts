@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
-describe('v1.2.7 new chat / add person / member picker', () => {
+describe('v1.2.8 new chat / add person / member picker', () => {
   const src = read('src/client/pages/LandingPage.tsx');
 
   it('New Chat is reachable from drawer, FAB and Contacts Add person', () => {
@@ -27,10 +27,10 @@ describe('v1.2.7 new chat / add person / member picker', () => {
     expect(src).toContain('could not add:');
   });
 
-  it('version is 1.2.7 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.7'");
-    expect(read('package.json')).toContain('"version": "1.2.7"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.7');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.7'");
+  it('version is 1.2.8 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.8'");
+    expect(read('package.json')).toContain('"version": "1.2.8"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.8');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.8'");
   });
 });
