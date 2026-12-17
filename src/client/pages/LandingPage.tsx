@@ -2,13 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Users, Megaphone, Bookmark, Archive, Pin, PinOff, Volume2, VolumeX,
   Menu, ChevronDown, MessageSquare, User, Radio, Contact,
-  Pencil, Settings, Moon, CircleUserRound, CheckCheck, X, Plus, Camera, MoreHorizontal,
+  Pencil, Settings, Moon, CircleUserRound, CheckCheck, X, Plus, Camera, MoreHorizontal, Info,
 } from 'lucide-react';
 import {
   listUsers, listGroups, createGroup, ChatGroup,
   listChannels, createChannel, ChatChannel, listStories, postStory, Story, getProfile, updateProfile, Profile, logout,
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
+import { InfoPanel, InfoSection } from '../components/InfoPanel.tsx';
 import { APP_VERSION } from '../../version.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
 import { useLongPress } from '../../hooks/useLongPress.ts';
@@ -47,6 +48,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [folder, setFolder] = useState<Folder>('all');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [infoSection, setInfoSection] = useState<InfoSection | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [myProfile, setMyProfile] = useState<Profile | null>(null);
   const [night, setNight] = useState(() => (safeGet('local', 'voidchat-theme') || 'dark') === 'dark');
@@ -90,6 +92,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   useBackClose(!!storyView, () => setStoryView(null));
   useBackClose(profileOpen, () => setProfileOpen(false));
   useBackClose(settingsOpen, () => setSettingsOpen(false));
+  useBackClose(infoSection !== null, () => setInfoSection(null));
   // Stable per submit-intent: a retry after a timeout reuses the id, so
   // the server returns the same group/channel instead of a duplicate.
   const createRequestRef = useRef('');
@@ -483,6 +486,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {drawerItem(<Contact className="w-[22px] h-[22px]" />, 'Contacts', () => { setFolder('contacts'); setDrawerOpen(false); })}
               {drawerItem(<Bookmark className="w-[22px] h-[22px]" />, 'Saved Messages', () => { setDrawerOpen(false); onOpenSaved(); })}
               {drawerItem(<Settings className="w-[22px] h-[22px]" />, 'Settings', () => { setSettingsOpen(true); setDrawerOpen(false); })}
+              {drawerItem(<Info className="w-[22px] h-[22px]" />, 'Help & About', () => { setInfoSection('menu'); setDrawerOpen(false); })}
               {drawerItem(<Moon className="w-[22px] h-[22px]" />, 'Night Mode', toggleNight,
                 <span className={`w-10 h-[22px] rounded-full p-[3px] transition-colors ${night ? 'bg-[#3390EC]' : 'bg-[#3E546A]'}`}>
                   <span className={`block w-4 h-4 rounded-full bg-white transition-transform ${night ? 'translate-x-[18px]' : ''}`} />
@@ -491,7 +495,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="mt-auto px-5 py-4 flex items-center justify-between text-[13px] text-[#5D7285] border-t border-black/30">
               <div className="leading-tight">
                 <div className="font-semibold text-[#8B9BAB]">VoidChat</div>
-                <div className="text-xs text-[#5D7285]">Version {APP_VERSION} – About</div>
+                <button type="button" onClick={() => { setInfoSection('updates'); setDrawerOpen(false); }}
+                  className="text-xs text-[#5D7285] hover:underline cursor-pointer text-left">Version {APP_VERSION} – About</button>
               </div>
               <button type="button" onClick={() => { void logout().finally(() => window.location.reload()); }}
                 className="text-rose-400 hover:underline cursor-pointer text-xs">Log Out</button>
@@ -558,6 +563,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       )}
       {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
+      {infoSection && <InfoPanel section={infoSection} onSection={setInfoSection} onClose={() => setInfoSection(null)} />}
       {!embedded && (
         <main className="hidden sm:flex flex-1 items-center justify-center bg-[#0E1621]">
           <p className="bg-[#182533] text-white text-sm px-4 py-1.5 rounded-full">Select a chat to start messaging</p>
