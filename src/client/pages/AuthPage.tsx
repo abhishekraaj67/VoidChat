@@ -41,11 +41,11 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
     <div className="h-[100dvh] flex items-center justify-center bg-[#0E1621] text-white px-4">
       <form onSubmit={submit} className="w-full max-w-sm bg-[#17212B] rounded-3xl p-7 space-y-4 shadow-2xl ring-1 ring-black/40 tc-fade-up">
         <div className="text-center space-y-1">
-          <div className="w-[72px] h-[72px] mx-auto rounded-full bg-[#3390EC] flex items-center justify-center text-2xl font-bold text-white shadow-lg">VC</div>
+          <div className="w-[72px] h-[72px] mx-auto rounded-full bg-gradient-to-b from-[#3390EC] to-[#2B7CD3] flex items-center justify-center text-2xl font-bold shadow-lg">VC</div>
           <h1 className="text-xl font-semibold">VoidChat</h1>
           <p className="text-sm text-[#8B9BAB]">{mode === 'login' ? 'Log in to continue' : 'Create your account'}</p>
         </div>
-        <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username" aria-label="Username" autoComplete="username" required
+        <input value={username} onChange={(e) => { setUsername(e.target.value); if (need2fa) { setNeed2fa(false); setCode(''); } }} placeholder="Username" aria-label="Username" autoComplete="username" required
           className="w-full bg-[#242F3D] rounded-xl px-4 py-3.5 outline-none ring-1 ring-transparent focus:ring-[#3390EC] transition-shadow placeholder:text-[#8B9BAB]" />
         <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={mode === 'signup' ? 'Password (min 6 characters)' : 'Password'} aria-label="Password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required
           className="w-full bg-[#242F3D] rounded-xl px-4 py-3.5 outline-none ring-1 ring-transparent focus:ring-[#3390EC] transition-shadow placeholder:text-[#8B9BAB]" />
@@ -59,10 +59,10 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
           {useRecovery ? 'Use authenticator code instead' : 'Lost your authenticator? Use a recovery code'}
         </button>}
         {error && <p role="alert" className="rounded-xl bg-rose-950/50 border border-rose-800/60 px-4 py-2.5 text-sm text-rose-200">{error}</p>}
-        <button type="submit" disabled={busy} aria-busy={busy} className="w-full bg-[#3390EC] hover:brightness-95 active:scale-[0.99] font-medium rounded-xl py-3.5 cursor-pointer disabled:opacity-60 transition">
+        <button type="submit" disabled={busy} aria-busy={busy} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] active:scale-[0.99] font-medium rounded-xl py-3.5 cursor-pointer disabled:opacity-60 transition">
           {busy ? 'Please wait…' : mode === 'login' ? 'Log In' : 'Sign Up'}
         </button>
-        <button type="button" onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}
+        <button type="button" onClick={() => { setMode(mode === 'login' ? 'signup' : 'login'); setNeed2fa(false); setCode(''); setError(''); setUseRecovery(false); }}
           className="w-full text-sm text-[#3390EC] cursor-pointer">
           {mode === 'login' ? 'No account? Sign up' : 'Already have an account? Log in'}
         </button>

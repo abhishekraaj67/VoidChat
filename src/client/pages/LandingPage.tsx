@@ -12,8 +12,8 @@ import { SettingsPanel } from '../components/SettingsPanel.tsx';
 import { InfoPanel, InfoSection } from '../components/InfoPanel.tsx';
 import { APP_VERSION } from '../../version.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
-import { useLongPress } from '../../hooks/useLongPress.ts';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
+import { useLongPress } from '../../hooks/useLongPress.ts';
 import { safeGet, safeSet, parseListState } from '../../utils/storage.ts';
 
 interface LandingPageProps {
@@ -31,8 +31,7 @@ type Kind = 'saved' | 'personal' | 'group' | 'channel';
 interface Entry { key: string; kind: Kind; name: string; preview: string; roomCode?: string; time?: number; unread: number; joined?: boolean; open: () => void }
 interface ListState { pinned: string[]; archived: string[]; muted: string[] }
 
-// Avatar fills: white initials on every color pass WCAG AA (>=4.5:1).
-const COLORS = ['#1877C9', '#A65E08', '#3E7C1F', '#7B61C9', '#C93A44', '#2574A8', '#C93D7C', '#1F7A7E'];
+const COLORS = ['#3390EC', '#E5A76B', '#7BC862', '#A695E7', '#E17076', '#65AADD', '#EE7AAE', '#6EC9CB'];
 const colorFor = (name: string) => COLORS[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
 const initials = (name: string) => name.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
 const fmtTime = (ts?: number) => {
@@ -104,10 +103,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [newPrivate, setNewPrivate] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
   // Back closes the top overlay instead of leaving the app.
+  useBackClose(drawerOpen, () => setDrawerOpen(false));
   const drawerTrapRef = useFocusTrap<HTMLDivElement>(drawerOpen);
   const storyTrapRef = useFocusTrap<HTMLDivElement>(!!storyView);
   const profileTrapRef = useFocusTrap<HTMLDivElement>(profileOpen);
-  useBackClose(drawerOpen, () => setDrawerOpen(false));
   useBackClose(!!storyView, () => setStoryView(null));
   useBackClose(profileOpen, () => setProfileOpen(false));
   useBackClose(settingsOpen, () => setSettingsOpen(false));
@@ -162,7 +161,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { if (activeRoomCode) return; e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); }
       else if (e.key === 'Escape') {
         setRowMenu(null);
-        if (!activeRoomCode) { setQuery(''); setDrawerOpen(false); setStoryView(null); setProfileOpen(false); }
+        setDrawerOpen(false); setStoryView(null); setProfileOpen(false);
+        if (!activeRoomCode) setQuery('');
       }
     };
     window.addEventListener('keydown', onKey);
@@ -289,7 +289,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <button type="button" onClick={() => { setSelected(entry.key); entry.open(); }}
           className={`w-full flex items-center gap-2.5 px-2.5 py-[7px] text-left cursor-pointer transition-colors ${isSel ? 'bg-[#2B5278]' : 'hover:bg-[#202B36]'}`}>
           <span className="w-[46px] h-[46px] rounded-full shrink-0 flex items-center justify-center font-semibold text-[15px] text-white"
-            style={{ background: entry.kind === 'saved' ? '#1877C9' : colorFor(entry.name) }}>
+            style={{ background: entry.kind === 'saved' ? '#3390EC' : `linear-gradient(180deg, ${colorFor(entry.name)}, ${colorFor(entry.name)}bb)` }}>
             {entry.kind === 'saved' ? <Bookmark className="w-5 h-5" /> : initials(entry.name)}
           </span>
           <span className="flex-1 min-w-0">
@@ -451,7 +451,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="px-6 py-10 text-center">
               <p className="text-[15px] font-medium">{searching ? 'No results found' : 'No chats here yet'}</p>
               <p className="mt-1 text-sm text-[#8B9BAB]">{searching ? 'Try another name.' : 'Start a group or search for a person above.'}</p>
-              {!searching && <button type="button" onClick={() => setCreating('group')} className="mt-4 rounded-full bg-[#3390EC] hover:brightness-95 px-5 py-2.5 text-sm font-medium text-white cursor-pointer">New group</button>}
+              {!searching && <button type="button" onClick={() => setCreating('group')} className="mt-4 rounded-full bg-[#3390EC] hover:bg-[#2B7CD3] px-5 py-2.5 text-sm font-medium text-white cursor-pointer">New group</button>}
             </div>
           )}
         </nav>
@@ -462,7 +462,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <input autoFocus value={newName} onChange={(e) => { setNewName(e.target.value); createRequestRef.current = ''; }}
                 placeholder={creating === 'group' ? 'Group name' : 'Channel name'}
                 className="flex-1 bg-[#242F3D] rounded-full px-4 py-2.5 outline-none text-sm placeholder:text-[#8B9BAB]" />
-              <button disabled={createBusy} className="bg-[#3390EC] hover:brightness-95 disabled:opacity-50 text-white font-medium text-sm rounded-full px-4 cursor-pointer">Create</button>
+              <button disabled={createBusy} className="bg-[#3390EC] hover:bg-[#2B7CD3] disabled:opacity-50 text-white font-medium text-sm rounded-full px-4 cursor-pointer">Create</button>
               <button type="button" onClick={() => { setCreating(null); createRequestRef.current = ''; }} className="text-[#8B9BAB] text-sm px-2 cursor-pointer">Cancel</button>
             </div>
             {creating === 'group' && (
@@ -477,12 +477,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Hamburger drawer */}
       {drawerOpen && (
-        <div ref={drawerTrapRef} className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Menu">
-          <div className="w-[290px] max-w-[85vw] bg-[#17212B] flex flex-col shadow-2xl overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex">
+          <div ref={drawerTrapRef} tabIndex={-1} data-autofocus role="dialog" aria-modal="true" aria-label="Menu" className="w-[290px] max-w-[85vw] bg-[#17212B] flex flex-col shadow-2xl overflow-y-auto">
             <div className="px-5 pt-6 pb-4">
               <button type="button" onClick={addStory} title="My story" className="cursor-pointer">
                 <span className="w-[54px] h-[54px] rounded-full flex items-center justify-center font-semibold text-lg text-white"
-                  style={{ background: colorFor(username) }}>
+                  style={{ background: `linear-gradient(180deg, ${colorFor(username)}, ${colorFor(username)}bb)` }}>
                   {initials(username)}
                 </span>
               </button>
@@ -554,7 +554,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {storyView && (
         <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4" onClick={() => setStoryView(null)}>
-          <div ref={storyTrapRef} role="dialog" aria-modal="true" aria-label={`Story by ${storyView.username}`} className="w-full max-w-sm aspect-[9/16] max-h-[85vh] bg-[#17212B] rounded-2xl p-5 flex flex-col text-white" onClick={(e) => e.stopPropagation()}>
+          <div ref={storyTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Story by ${storyView.username}`} className="w-full max-w-sm aspect-[9/16] max-h-[85vh] bg-[#17212B] rounded-2xl p-5 flex flex-col text-white" onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-semibold">{storyView.username} <span className="text-[#8B9BAB] font-normal">{new Date(storyView.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>
             {storyView.photo
               ? <img src={storyView.photo} alt="" loading="lazy" className="mt-4 rounded-xl object-cover flex-1 min-h-0" />
@@ -566,7 +566,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       )}
       {profileOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setProfileOpen(false)}>
-          <div ref={profileTrapRef} role="dialog" aria-modal="true" aria-label="My profile" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+          <div ref={profileTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="My profile" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 pt-4 pb-2">
               <h2 className="font-semibold text-base">Info</h2>
               <button type="button" aria-label="Close profile" onClick={() => setProfileOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
@@ -576,7 +576,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <img src={myProfile.photo} alt="" loading="lazy" className="w-20 h-20 rounded-full object-cover" />
               ) : (
                 <div className="w-20 h-20 rounded-full flex items-center justify-center text-2xl font-bold text-white"
-                  style={{ background: colorFor(username) }}>
+                  style={{ background: `linear-gradient(180deg, ${colorFor(username)}, ${colorFor(username)}bb)` }}>
                   {initials(username)}
                 </div>
               )}

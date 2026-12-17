@@ -90,7 +90,6 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     disappearingTtlMs,
     sendMessage,
     retrySendMessage,
-    retryAttachmentLoad,
     sendReaction,
     sendEdit,
     sendDelete,
@@ -258,7 +257,6 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   // Phase 3: forward + poll
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
   const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
-  const forwardTrapRef = useFocusTrap<HTMLDivElement>(!!forwardMsg);
   const [forwardTargets, setForwardTargets] = useState<Array<{ label: string; roomCode?: string; user?: string }>>([]);
   const [forwardNote, setForwardNote] = useState('');
   const [forwardBusy, setForwardBusy] = useState(false);
@@ -381,8 +379,15 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
 
   // Back closes the top overlay instead of leaving the chat.
   useBackClose(callActive && !callMinimized, () => setCallMinimized(true));
+  const callBarRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    // Minimize par focus bar par jaye (modal ka opener unmount ho jata
+    // hai) — sirf minimize transition par, har render par nahi.
+    if (callActive && callMinimized) callBarRef.current?.focus({ preventScroll: true });
+  }, [callActive, callMinimized]);
   useBackClose(groupInfoOpen, () => setGroupInfoOpen(false));
   useBackClose(!!forwardMsg, closeForward);
+  const forwardTrapRef = useFocusTrap<HTMLDivElement>(!!forwardMsg);
   useBackClose(!!viewOnceData, handleCloseViewOnce);
   useBackClose(isLeaveConfirmOpen, () => setIsLeaveConfirmOpen(false));
 
@@ -453,7 +458,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           onLeave={handleLeave}
           onBack={() => {
             if (callActive && !callMinimized) { setCallMinimized(true); return; }
-            if (callActive) { setIsLeaveConfirmOpen(true); return; }
+            if (callActive && !window.confirm('Call chal rahi hai — chat chhodne se call kat jayegi. Leave karein?')) return;
             leaveRoom(); onLeave();
           }}
           onOpenInfo={() => setGroupInfoOpen(true)}
@@ -462,6 +467,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         {/* Minimized call bar: tap = full call screen, call chalti hai */}
         {callActive && callMinimized && (
           <div
+            ref={callBarRef}
             role="button" tabIndex={0} aria-label={`Call with ${callPeerName}, tap to expand`}
             className="bg-emerald-600 text-white px-4 py-2 flex items-center gap-3 text-sm cursor-pointer select-none"
             onClick={() => setCallMinimized(false)}
@@ -608,7 +614,6 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             onDeleteForEveryone={(msgId) => sendDelete(msgId, 'everyone')}
             onOpenViewOnce={handleOpenViewOnce}
             onRetry={retrySendMessage}
-            onRetryAttachment={retryAttachmentLoad}
             onBlockSender={blockParticipant}
             suppressEmptyState={false}
             chatKind={chatKind}
@@ -640,8 +645,11 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
 
         {forwardMsg && (
           <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={closeForward}>
-            <div ref={forwardTrapRef} role="dialog" aria-modal="true" aria-label="Forward message" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm max-h-[70vh] overflow-auto p-4" onClick={(e) => e.stopPropagation()}>
-              <div className="font-semibold mb-1">Forward to…</div>
+            <div ref={forwardTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Forward message" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm max-h-[70vh] overflow-auto p-4" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between mb-1">
+                <div className="font-semibold">Forward to…</div>
+                <button type="button" data-autofocus onClick={closeForward} className="text-sm text-[#6AB3F3] hover:underline cursor-pointer">Cancel</button>
+              </div>
               <p className="text-xs text-amber-400/90 mb-2">Forwarded text is stored in that chat's history (not end-to-end encrypted there).</p>
               {forwardLoad === 'loading' && <div className="text-sm text-[#8B9BAB]">Loading chats…</div>}
               {forwardLoad === 'error' && (
@@ -693,7 +701,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         <ConfirmationModal
           isOpen={isLeaveConfirmOpen}
           title="Close chat?"
-          description={callActive ? 'Call chal rahi hai — chat chhodne se call kat jayegi. Leave karein?' : 'Return to your chat list? You will stay a member of this chat.'}
+          description="Return to your chat list? You will stay a member of this chat."
           confirmLabel="Close"
           cancelLabel="Cancel"
           variant="danger"
