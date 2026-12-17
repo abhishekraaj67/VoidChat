@@ -1891,6 +1891,20 @@ export function useRoomSocket({
           item.kind === 'message' && item.id === messageId && item.senderId === participantId
       );
       if (!message || (message.status !== 'failed' && message.status !== 'partial')) return false;
+      if (storedChat) {
+        // Stored posts have no peer recipients; retry = re-post with
+        // the same messageId (/post dedupes server-side).
+        updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? { ...i, status: 'sending' as const } : i));
+        try {
+          await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: message.senderName, text: message.text || '', timestamp: message.timestamp, attachment: message.attachment, isVoiceNote: message.isVoiceNote, voiceDurationSec: message.voiceDurationSec });
+          updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? { ...i, status: 'sent' as const, failedRecipientIds: [] } : i));
+          return true;
+        } catch {
+          updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? { ...i, status: 'failed' as const } : i));
+          showError('Could not post. Check the connection and try again.');
+          return false;
+        }
+      }
       const currentIds = new Set(participantsRef.current.map((p) => p.id));
       const retryRecipients = (message.failedRecipientIds?.length
         ? message.failedRecipientIds
@@ -1937,7 +1951,7 @@ export function useRoomSocket({
       );
       return result.ok;
     },
-    [participantId, recomputeDeliveryStatus, sendEncryptedPayload, showError, updateTimeline]
+    [participantId, recomputeDeliveryStatus, roomCode, sendEncryptedPayload, showError, storedChat, updateTimeline]
   );
 
   const sendReaction = useCallback(
