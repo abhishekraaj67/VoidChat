@@ -106,7 +106,14 @@ async function roomAccess(env: Env, roomCode: string, username: string): Promise
   const accounts = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
   const res = await accounts.fetch(new Request(
     `https://do/room-access?roomCode=${encodeURIComponent(roomCode)}&u=${encodeURIComponent(username)}`));
-  return (await res.json().catch(() => ({}))) as RoomAccess;
+  // Fail closed: only an explicit 200 {known:false} means "unknown
+  // room". An Auth DO error must never read as unknown — that would
+  // open group history/post to any logged-in user (WS twin was
+  // fixed earlier; this is the HTTP path).
+  if (!res.ok) return { known: true, allowed: false, canPost: false };
+  const parsed = (await res.json().catch(() => null)) as RoomAccess | null;
+  if (!parsed || typeof parsed.known !== 'boolean') return { known: true, allowed: false, canPost: false };
+  return parsed;
 }
 function unauthorized(headers: Headers): Response {
   return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers });
@@ -222,6 +229,18 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         headers: { 'Content-Type': 'application/json', Authorization: request.headers.get('Authorization') || '', Cookie: request.headers.get('Cookie') || '' },
         body: accountBody,
       }));
+      // Admin remove/ban: close the target's live room socket too,
+      // otherwise an already-connected user keeps posting.
+      if (url.pathname === '/api/groups/manage' && res.ok) {
+        const peek = await res.clone().json().catch(() => ({})) as { evict?: unknown; group?: { roomCode?: unknown } };
+        if (typeof peek.evict === 'string' && typeof peek.group?.roomCode === 'string' && peek.group.roomCode) {
+          const roomStub = roomsNs(env).get(roomsNs(env).idFromName(peek.group.roomCode));
+          await roomStub.fetch(new Request('https://do/evict', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: peek.evict }),
+          })).catch(() => undefined); // membership already revoked; evict is best-effort
+        }
+      }
       const headers = new Headers(res.headers);
       applySecurityHeaders(headers, effectiveCorsOrigin);
       return new Response(res.body, { status: res.status, headers });
@@ -474,6 +493,13 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         }
         // Code-as-room (Abhishek, 2026-12-14): any typed code joins —
         // if the room does not exist yet, create it as a group room.
+        // Personal/Saved codes are deterministic (P/S + hash): never
+        // let ensure squat one as an ad-hoc group room.
+        if (/^[PS][0-9A-F]{11}$/.test(roomCode)) {
+          const headers = new Headers({ 'Content-Type': 'application/json' });
+          applySecurityHeaders(headers, effectiveCorsOrigin);
+          return new Response(JSON.stringify({ error: 'Invalid room code' }), { status: 400, headers });
+        }
         const infoRes = await roomStub.fetch(new Request(`https://do/info?code=${roomCode}`));
         if (infoRes.ok) {
           const info = await infoRes.json() as { isExpired?: boolean };

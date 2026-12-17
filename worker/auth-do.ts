@@ -67,7 +67,20 @@ export function randomCode(prefix: string, length: number): string {
   }
   return out;
 }
-interface GroupRecord { id: string; name: string; createdBy: string; members: string[]; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string; roomCode: string; createdAt?: number; memberCount?: number; visibility?: 'public' | 'private' }
+interface GroupRecord { id: string; name: string; createdBy: string; members: string[]; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string; roomCode: string; createdAt?: number; memberCount?: number; visibility?: 'public' | 'private'; banned?: string[] }
+/** What a viewer may see of a group. Invite code + ban list are
+ *  admin-only (Abhishek 2026-12-17: invite sirf admin de); plain
+ *  members never receive either, non-members get counts only. */
+function viewGroup(g: GroupRecord, username: string): GroupRecord {
+  const members = g.members || [];
+  const isAdmin = g.createdBy === username || (g.admins || []).includes(username);
+  if (isAdmin) return { ...g, banned: g.banned || [], memberCount: members.length };
+  if (members.includes(username)) return { ...g, inviteCode: undefined, banned: undefined, memberCount: members.length };
+  return { ...g, members: [], admins: [], topics: [], roomCode: '', inviteCode: undefined, banned: undefined, memberCount: members.length };
+}
+function isBanned(g: GroupRecord, username: string): boolean {
+  return (g.banned || []).includes(username.toLowerCase());
+}
 interface ChannelRecord { id: string; name: string; owner: string; subscribers: string[]; roomCode: string; createdAt?: number; subscriberCount?: number }
 function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...extraHeaders } });
@@ -211,7 +224,8 @@ export class AuthDurableObject {
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
     if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) return json({ error: 'Username 3-24 letters, numbers or _' }, 400);
-    if (pathname === '/signup' && password.length < 10) return json({ error: 'Password at least 10 characters' }, 400);
+    if (pathname === '/signup' && password.length < 6) return json({ error: 'Password at least 6 characters' }, 400);
+    if (pathname === '/signup' && password.length > 128) return json({ error: 'Password at most 128 characters' }, 400);
     if (!password) return json({ error: 'Password required' }, 400);
     if (pathname === '/signup') {
       const signupSalt = b64(crypto.getRandomValues(new Uint8Array(16)));
@@ -308,7 +322,7 @@ export class AuthDurableObject {
         : await this.state.storage.get<GroupRecord>(`group:${roomCode}`);
       if (group && group.roomCode === roomCode) {
         const isAdmin = group.createdBy === username || (group.admins || []).includes(username);
-        const allowed = group.members.includes(username) || isAdmin;
+        const allowed = !isBanned(group, username) && (group.members.includes(username) || isAdmin);
         return json({ allowed, known: true, kind: 'group', username,
           canPost: allowed && (!group.onlyAdminsPost || isAdmin) });
       }
@@ -372,7 +386,8 @@ export class AuthDurableObject {
       }
       if (url.pathname === '/auth/change-password' && request.method === 'POST') {
         const b = (await request.json().catch(() => ({}))) as { currentPassword?: unknown; newPassword?: unknown };
-        if (typeof b.newPassword !== 'string' || b.newPassword.length < 10) return json({ error: 'New password at least 10 characters' }, 400);
+        if (typeof b.newPassword !== 'string' || b.newPassword.length < 6) return json({ error: 'New password at least 6 characters' }, 400);
+        if (b.newPassword.length > 128) return json({ error: 'New password at most 128 characters' }, 400);
         if (b.newPassword === b.currentPassword) return json({ error: 'New password must be different' }, 400);
         if (!(await verifyPassword(me, b.currentPassword))) return json({ error: 'Current password is wrong' }, 401);
         me.salt = b64(crypto.getRandomValues(new Uint8Array(16)));
@@ -518,7 +533,7 @@ export class AuthDurableObject {
             // Repair any index a crash mid-create left missing.
             await this.state.storage.put(`roomidx:${existing.roomCode}`, { kind: 'group', id: existing.id });
             if (existing.inviteCode) await this.state.storage.put(`invite:${existing.inviteCode}`, existing.id);
-            return json({ group: existing, duplicate: true }, 200);
+            return json({ group: viewGroup(existing, createdBy), duplicate: true }, 200);
           }
         }
       }
@@ -539,7 +554,7 @@ export class AuthDurableObject {
       await this.state.storage.put(`roomidx:${group.roomCode}`, { kind: 'group', id: group.id });
       await this.state.storage.put(`invite:${group.inviteCode}`, group.id);
       if (requestId) await this.state.storage.put(`idem:${createdBy.toLowerCase()}:${requestId}`, { kind: 'group', id: group.id });
-      return json({ group }, 201);
+      return json({ group: viewGroup(group, createdBy) }, 201);
     }
     // Product model: public groups are discoverable and joinable by id
     // (client joins from the discovery list); the history/post/poll/WS
@@ -555,6 +570,7 @@ export class AuthDurableObject {
       if (id === 'TEAM12') return json({ group: { id: 'TEAM12', name: 'TEAM12', createdBy: 'Manager 12', members: username ? [username] : [], roomCode: 'TEAM12' } });
       const group = await this.state.storage.get<GroupRecord>(`group:${id}`);
       if (!group) return json({ error: 'Group not found' }, 404);
+      if (isBanned(group, username)) return json({ error: 'You were removed from this group by an admin' }, 403);
       const alreadyMember = group.members.includes(username) || group.createdBy === username;
       if (group.visibility === 'private' && !alreadyMember) {
         const supplied = typeof b.inviteCode === 'string' ? b.inviteCode.toUpperCase() : '';
@@ -566,7 +582,7 @@ export class AuthDurableObject {
         group.members.push(username);
         await this.state.storage.put(`group:${id}`, group);
       }
-      return json({ group });
+      return json({ group: viewGroup(group, username) });
     }
     // Phase 5: group admins / permissions / topics / invite / members
     if (url.pathname === '/groups/manage' && request.method === 'POST') {
@@ -576,50 +592,99 @@ export class AuthDurableObject {
       const id = typeof b.id === 'string' ? b.id : '';
       const action = typeof b.action === 'string' ? b.action : '';
       const target = typeof b.target === 'string' ? b.target.trim() : '';
-      const group = await this.state.storage.get<Record<string, unknown> & { members: string[]; admins?: string[]; topics?: string[]; createdBy: string }>(`group:${id}`);
+      const group = await this.state.storage.get<GroupRecord>(`group:${id}`);
       if (!group) return json({ error: 'Group not found' }, 404);
       group.admins = group.admins || [group.createdBy];
       group.topics = group.topics || [];
+      group.banned = group.banned || [];
       let rotateOldCode: string | undefined;
+      let evictUsername: string | undefined;
+      const rotateInvite = async (): Promise<boolean> => {
+        let fresh = '';
+        for (let attempt = 0; attempt < 5 && !fresh; attempt++) {
+          const candidate = randomCode('', 10);
+          if (candidate !== group.inviteCode && !(await this.state.storage.get(`invite:${candidate}`))) fresh = candidate;
+        }
+        if (!fresh) return false;
+        await this.state.storage.put(`invite:${fresh}`, id);
+        rotateOldCode = group.inviteCode;
+        group.inviteCode = fresh;
+        return true;
+      };
+      // Canonicalize target to the stored spelling: members keep
+      // signup case, so 'alice' must still remove/ban member 'Alice'
+      // (and must not bypass the admin-target guard by case variant).
+      const canonical = [...group.members, ...group.admins, group.createdBy]
+        .find((u) => u.toLowerCase() === target.toLowerCase());
+      const tgt = canonical || target;
       const isAdmin = group.admins.includes(me.username) || group.createdBy === me.username;
       const isMember = group.members.includes(me.username) || isAdmin;
-      if ((action === 'topic' || action === 'add') && !isMember) return json({ error: 'Members only' }, 403);
+      if (isBanned(group, me.username)) return json({ error: 'You were removed from this group by an admin' }, 403);
+      if (action === 'topic' && !isMember) return json({ error: 'Members only' }, 403);
       if (action === 'topic') {
         if (!target) return json({ error: 'Topic name required' }, 400);
         if (!group.topics.includes(target.slice(0, 60))) group.topics.push(target.slice(0, 60));
-      } else if (action === 'add') {
-        if (!target) return json({ error: 'Username required' }, 400);
-        if (!group.members.includes(target)) group.members.push(target);
       } else {
         if (!isAdmin) return json({ error: 'Admin only' }, 403);
-        if (action === 'promote' && target) { if (!group.admins.includes(target)) group.admins.push(target); if (!group.members.includes(target)) group.members.push(target); }
-        else if (action === 'demote' && target) group.admins = group.admins.filter((a) => a !== target);
-        else if (action === 'remove' && target) { group.members = group.members.filter((m) => m !== target); group.admins = group.admins.filter((a) => a !== target); }
+        const targetIsAdmin = group.admins.includes(tgt) || group.createdBy === tgt;
+        // Only the creator can demote/remove/ban another admin; nobody
+        // can remove/ban the creator or themselves via manage.
+        const guardAdminTarget = ['demote', 'remove', 'ban'].includes(action) && targetIsAdmin && group.createdBy !== me.username;
+        if (guardAdminTarget) return json({ error: 'Only the group creator can do that to an admin' }, 403);
+        if ((action === 'remove' || action === 'ban') && (tgt === group.createdBy || tgt === me.username)) {
+          return json({ error: 'Cannot remove the creator or yourself' }, 400);
+        }
+        if (action === 'add') {
+          // Adding by username is an invite: admin-only, like the link.
+          if (!/^[A-Za-z0-9_]{3,24}$/.test(target)) return json({ error: 'Username required' }, 400);
+          if (isBanned(group, tgt)) return json({ error: 'This user is banned from the group — unban first' }, 403);
+          if (!group.members.some((m) => m.toLowerCase() === tgt.toLowerCase())) group.members.push(tgt);
+        }
+        else if (action === 'promote' && tgt) {
+          if (isBanned(group, tgt)) return json({ error: 'This user is banned from the group — unban first' }, 403);
+          if (!group.admins.includes(tgt)) group.admins.push(tgt);
+          if (!group.members.includes(tgt)) group.members.push(tgt);
+        }
+        else if (action === 'demote' && tgt) group.admins = group.admins.filter((a) => a !== tgt);
+        else if (action === 'remove' && tgt) {
+          group.members = group.members.filter((m) => m !== tgt);
+          group.admins = group.admins.filter((a) => a !== tgt);
+          evictUsername = tgt;
+        }
+        else if (action === 'ban' && tgt) {
+          if (!group.banned.includes(tgt.toLowerCase()) && group.banned.length >= 500) return json({ error: 'Ban list is full (500) — unban someone first' }, 400);
+          group.members = group.members.filter((m) => m !== tgt);
+          group.admins = group.admins.filter((a) => a !== tgt);
+          if (!group.banned.includes(tgt.toLowerCase())) group.banned = [...group.banned, tgt.toLowerCase()];
+          evictUsername = tgt;
+        }
+        else if (action === 'unban' && tgt) group.banned = group.banned.filter((u) => u !== tgt.toLowerCase());
         else if (action === 'permission') group.onlyAdminsPost = Boolean(b.value);
-        else if (action === 'visibility') (group as unknown as GroupRecord).visibility = b.value ? 'private' : 'public';
+        else if (action === 'visibility') {
+          const next = b.value ? 'private' as const : 'public' as const;
+          // Going private: links shared while public must die, else
+          // "private" is theatre. Rotate before saving the record.
+          if (next === 'private' && group.visibility !== 'private' && group.inviteCode) {
+            if (!(await rotateInvite())) return json({ error: 'Could not rotate invite. Retry.' }, 503);
+          }
+          group.visibility = next;
+        }
         else if (action === 'rotate-invite') {
           // Removed members keep the old invite link; rotating kills it.
           // Write order is crash-safe: new index first, record second,
           // old index delete last (lookup guard makes a stale index dead).
-          const rec = group as unknown as GroupRecord;
-          let fresh = '';
-          for (let attempt = 0; attempt < 5 && !fresh; attempt++) {
-            const candidate = randomCode('', 10);
-            if (candidate !== rec.inviteCode && !(await this.state.storage.get(`invite:${candidate}`))) fresh = candidate;
-          }
-          if (!fresh) return json({ error: 'Could not rotate invite. Retry.' }, 503);
-          await this.state.storage.put(`invite:${fresh}`, id);
-          rotateOldCode = rec.inviteCode;
-          rec.inviteCode = fresh;
+          if (!(await rotateInvite())) return json({ error: 'Could not rotate invite. Retry.' }, 503);
         }
         else return json({ error: 'Unknown action' }, 400);
       }
       await this.state.storage.put(`group:${id}`, group);
       if (rotateOldCode) await this.state.storage.delete(`invite:${rotateOldCode}`);
-      return json({ group });
+      // evict: worker closes the removed/banned user's live socket.
+      return json({ group: viewGroup(group, me.username), ...(evictUsername ? { evict: evictUsername } : {}) });
     }
     if (url.pathname === '/groups/invite' && request.method === 'GET') {
-      if (!(await authUser())) return json({ error: 'Login required' }, 401);
+      const inviteViewer = await authUser();
+      if (!inviteViewer) return json({ error: 'Login required' }, 401);
       const code = (url.searchParams.get('code') || '').toUpperCase();
       // Invite codes are 10 chars from the code charset; anything else
       // is a miss without touching storage (no scan amplification).
@@ -634,10 +699,10 @@ export class AuthDurableObject {
         await this.state.storage.put('meta:invite-index-v1', 1);
         group = [...all.values()].find((g) => g.inviteCode === code);
       }
-      if (!group || group.inviteCode !== code) return json({ error: 'Invite not found' }, 404);
+      if (!group || group.inviteCode !== code || isBanned(group, inviteViewer.username)) return json({ error: 'Invite not found' }, 404);
       // Invite lookup is pre-join: member/admin lists stay private.
       // roomCode is kept — the client needs it to open after joining.
-      return json({ group: { ...group, members: [], admins: [], topics: [], inviteCode: undefined, memberCount: group.members.length } });
+      return json({ group: { ...group, members: [], admins: [], topics: [], inviteCode: undefined, banned: undefined, memberCount: group.members.length } });
     }
     // Phase 6: stories (24h) + bots
     if (url.pathname === '/stories' && request.method === 'GET') {
@@ -835,10 +900,8 @@ export class AuthDurableObject {
     const all = await this.state.storage.list<GroupRecord>({ prefix: 'group:' });
     const groups = [...all.values()]
       // Private groups are invisible to non-members (not even the name).
-      .filter((g) => g.visibility !== 'private' || (g.members || []).includes(username) || g.createdBy === username)
-      .map((g) => (g.members || []).includes(username)
-        ? { ...g, memberCount: (g.members || []).length }
-        : { ...g, members: [], admins: [], topics: [], roomCode: '', inviteCode: undefined, memberCount: (g.members || []).length })
+      .filter((g) => !isBanned(g, username) && (g.visibility !== 'private' || (g.members || []).includes(username) || g.createdBy === username))
+      .map((g) => viewGroup(g, username))
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
     if (!groups.some((g) => g.id === 'TEAM12')) {
       groups.unshift({ id: 'TEAM12', name: 'TEAM12', createdBy: 'Manager 12', members: [], admins: [], topics: [], inviteCode: undefined, memberCount: 0, roomCode: 'TEAM12' });

@@ -261,6 +261,33 @@ export class RoomDurableObject {
       });
     }
 
+    // Internal only (worker, after admin remove/ban): close the
+    // removed user's live sockets now — membership checks alone
+    // would let an already-connected socket keep posting. 4003 is
+    // terminal on the client (no reconnect loop).
+    if (url.pathname === '/evict' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { username?: unknown };
+      const target = typeof body.username === 'string' ? body.username.toLowerCase() : '';
+      let closed = 0;
+      if (target) {
+        for (const [ws, session] of [...this.sessions.entries()]) {
+          if ((session.verifiedUsername || '').toLowerCase() === target) {
+            this.sessions.delete(ws);
+            this.broadcast({
+              type: 'peer-left',
+              participantId: session.participant.id,
+              displayName: session.participant.displayName,
+              participantCount: this.sessions.size,
+              expiresAt: this.expiresAt(),
+            });
+            try { ws.close(4003, 'Removed from group'); } catch { /* already gone */ }
+            closed += 1;
+          }
+        }
+      }
+      return new Response(JSON.stringify({ ok: true, closed }), { headers: { 'Content-Type': 'application/json' } });
+    }
+
     if (url.pathname === '/info') {
       if (!this.isInitialized() || this.isExpired()) {
         return new Response(
