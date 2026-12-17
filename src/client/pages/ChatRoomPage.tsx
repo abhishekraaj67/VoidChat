@@ -451,6 +451,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           totalMatches={totalMatches}
           onNextMatch={handleNextMatch}
           onPrevMatch={handlePrevMatch}
+          hasMoreHistory={hasMoreHistory}
+          loadingOlderHistory={loadingOlderHistory}
+          onLoadOlder={() => void loadOlderHistory()}
         />
 
         {/* Pinned Messages Bar */}
