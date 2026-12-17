@@ -241,7 +241,7 @@ export default function App() {
       {openError && (
         <div role="alert" className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-3 px-4 py-2 rounded-lg bg-[#3B1D1D]/95 border border-red-500/40 shadow-xl text-sm text-[#FFFFFF] max-w-[92vw]">
           <span>{openError}</span>
-          <button type="button" aria-label="Dismiss" onClick={() => setOpenError('')} className="shrink-0 text-[#E8A0A0] hover:text-white">✕</button>
+          <button type="button" aria-label="Dismiss" onClick={() => setOpenError('')} className="shrink-0 text-[#E8A0A0] hover:text-white"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
       )}
       {/* Persistent Telegram Desktop Left Sidebar (Folder Rail + Chat List) */}
