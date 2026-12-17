@@ -261,7 +261,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         if (el) {
           nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
           setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 320);
-          if (el.scrollTop < 120 && hasMoreHistory && !loadingOlderHistory && !searchQuery) {
+          if (el.scrollTop < 120 && hasMoreHistory && !loadingOlderHistory) {
             loadOlderPreservingScroll();
           }
         }

@@ -183,14 +183,24 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                     <button type="button" className="bg-[#242F3D] rounded-xl px-3 cursor-pointer" onClick={() => { if (topic.trim()) { act('topic', topic.trim()); setTopic(''); } }}>Create topic</button>
                   </div>
                 </div>
-                {invite && (
+                {(invite || isAdmin) && (
                   <div>
                     <h3 className="font-medium mb-1">Invite link</h3>
-                    <div className="flex gap-2">
-                      <input readOnly value={invite} className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-xs outline-none" />
-                      <button type="button" className="bg-[#3390EC] rounded-xl px-3 text-sm cursor-pointer"
-                        onClick={() => { void navigator.clipboard?.writeText(invite).then(() => setNote('Invite link copied ✓')).catch(() => setNote('Copy failed — select the link and copy manually.')); }}>Copy</button>
-                    </div>
+                    {invite ? (
+                      <div className="flex gap-2">
+                        <input readOnly value={invite} className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-xs outline-none" />
+                        <button type="button" className="bg-[#3390EC] rounded-xl px-3 text-sm cursor-pointer"
+                          onClick={() => { void navigator.clipboard?.writeText(invite).then(() => setNote('Invite link copied ✓')).catch(() => setNote('Copy failed — select the link and copy manually.')); }}>Copy</button>
+                        {isAdmin && (
+                          <button type="button" className="bg-[#242F3D] rounded-xl px-3 text-sm cursor-pointer"
+                            onClick={() => { if (window.confirm('Reset invite link? The old link will stop working immediately. Anyone who has it will no longer be able to join.')) { act('rotate-invite'); setNote('Invite link reset ✓ — old link no longer works'); } }}>Reset link</button>
+                        )}
+                      </div>
+                    ) : (
+                      <button type="button" className="bg-[#242F3D] rounded-xl px-3 py-2 text-sm cursor-pointer"
+                        onClick={() => { act('rotate-invite'); setNote('Invite link created ✓'); }}>Create invite link</button>
+                    )}
+                    {group?.visibility !== 'private' && <p className="text-xs text-[#8B9BAB] mt-1">This group is public — anyone can join from the group list, invite or not. Make it private to require the link.</p>}
                   </div>
                 )}
                 {note && <p className="text-sm text-[#8B9BAB]">{note}</p>}

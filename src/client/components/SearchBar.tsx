@@ -11,6 +11,10 @@ interface SearchBarProps {
   totalMatches: number;
   onNextMatch: () => void;
   onPrevMatch: () => void;
+  /** Search only covers loaded messages; older pages may exist. */
+  hasMoreHistory?: boolean;
+  loadingOlderHistory?: boolean;
+  onLoadOlder?: () => void;
 }
 
 export const SearchBar: React.FC<SearchBarProps> = ({
@@ -22,6 +26,9 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   totalMatches,
   onNextMatch,
   onPrevMatch,
+  hasMoreHistory = false,
+  loadingOlderHistory = false,
+  onLoadOlder,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -76,9 +83,18 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           {totalMatches > 0
             ? `${currentMatchIndex + 1} of ${totalMatches}`
             : searchQuery
-            ? '0 matches'
+            ? hasMoreHistory ? '0 in loaded' : '0 matches'
             : ''}
         </span>
+        {searchQuery && hasMoreHistory && onLoadOlder && (
+          <span className="flex items-center gap-1.5 text-[11px] text-[#8B9BAB]">
+            <span className="hidden md:inline">Loaded messages only</span>
+            <button type="button" disabled={loadingOlderHistory} onClick={onLoadOlder}
+              className="px-2 py-1 rounded-lg bg-[#242F3D] hover:bg-[#2B5278]/60 text-[#6AB3F3] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+              {loadingOlderHistory ? 'Loading older…' : 'Load older & search'}
+            </button>
+          </span>
+        )}
 
         {/* Navigation Buttons */}
         <div className="flex items-center gap-1 border-l border-[#242F3D] pl-2">

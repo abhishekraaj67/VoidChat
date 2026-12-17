@@ -3,7 +3,7 @@ import {
   ArrowLeft, UserCircle2, Lock, MessageSquare, MonitorSmartphone,
   ShieldCheck, Globe, LogOut, Camera, ChevronRight,
 } from 'lucide-react';
-import { getProfile, updateProfile, listSessions, revokeSessions, setup2fa, enable2fa, disable2fa, regenerateRecoveryCodes, changePassword, logout, Profile } from '../../services/api.ts';
+import { getProfile, updateProfile, listSessions, revokeSessions, revokeOtherSessions, setup2fa, enable2fa, disable2fa, regenerateRecoveryCodes, changePassword, logout, Profile } from '../../services/api.ts';
 import { APP_VERSION } from '../../version.ts';
 
 type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password';
@@ -231,6 +231,12 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   <div className="mt-0.5">{new Date(s.createdAt).toLocaleString()}</div>
                 </div>
               ))}
+              <p className="text-xs text-[#8B9BAB]">Signs out every device except this one. Your password is required so a stolen session cannot lock you out of your own devices.</p>
+              <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Your password (required)" autoComplete="current-password" aria-label="Your password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
+              <button type="button" disabled={!pw || sessions.filter((s) => !s.current).length === 0} className="w-full py-2.5 rounded-xl bg-[#242F3D] hover:bg-[#2B5278]/50 text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => revokeOtherSessions(pw).then((r) => { setPw(''); setNote(r.revoked ? `${r.revoked} other session(s) signed out ✓` : 'No other sessions.'); load(); }).catch((err) => setNote(err instanceof Error ? err.message : 'Could not terminate other sessions'))}>
+                Terminate all other sessions
+              </button>
               <button type="button" className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-sm text-rose-400 cursor-pointer"
                 onClick={() => revokeSessions().then(() => { localStorage.removeItem('voidchat-token'); localStorage.removeItem('voidchat-user'); window.location.reload(); }).catch(() => setNote('Could not terminate sessions — try again.'))}>
                 Terminate all sessions
