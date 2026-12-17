@@ -49,7 +49,6 @@ interface ChatAreaProps {
   onDeleteForEveryone: (messageId: string) => void;
   onOpenViewOnce: (imageUrl: string, senderName: string, messageId: string) => void;
   onRetry?: (messageId: string) => void;
-  onRetryAttachment?: (messageId: string) => void;
   onBlockSender?: (senderId: string) => void;
   suppressEmptyState?: boolean;
   roomCode?: string;
@@ -164,7 +163,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onDeleteForEveryone,
   onOpenViewOnce,
   onRetry,
-  onRetryAttachment,
   onBlockSender,
   suppressEmptyState,
   roomCode = '',
@@ -342,6 +340,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         // participantId that survives account switches on the same
         // browser, so it made the previous account's messages look own.
         const isOwn = !isChannel && (currentUserName ? msg.senderName.toLowerCase() === currentUserName.toLowerCase() : msg.senderId === currentUserId);
+        // Channel posts stay left-aligned, but the owner can still
+        // edit/delete their own post.
+        const canManageOwn = currentUserName ? msg.senderName.toLowerCase() === currentUserName.toLowerCase() : isOwn;
         const prevTs = index > 0 ? timeline[index - 1].timestamp : 0;
         const newDay = !prevTs || dayLabel(prevTs) !== dayLabel(msg.timestamp) || new Date(prevTs).getDate() !== new Date(msg.timestamp).getDate();
         const nextItem = index < timeline.length - 1 ? timeline[index + 1] : null;
@@ -442,50 +443,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 IMPORTANT: No min-w-0 here — that would starve the bubble of natural content width inside a flex column,
                 causing short words like 'hi' or 'hello' to wrap character-by-character. */}
             <div className={`relative w-fit ${isChannel ? 'max-w-[92%] sm:max-w-[85%] min-w-[240px]' : 'max-w-[85%] sm:max-w-[75%]'}`}>
-              {/* STORED ATTACHMENT STILL DOWNLOADING / FAILED */}
-              {msg.pendingAttachment && !attachment ? (
-                <div
-                  id={`chat-attachment-pending-${msg.id}`}
-                  className={`rounded-2xl text-sm leading-relaxed w-full p-3 sm:p-3.5 bg-[#182533] text-[#FFFFFF] shadow-sm border ${msg.attachmentLoadFailed ? 'border-rose-400/50' : 'border-[#242F3D]'}`}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-lg bg-[#242F3D] border border-[#242F3D] flex items-center justify-center shrink-0">
-                      {getFileIcon(msg.pendingAttachment.name, msg.pendingAttachment.type)}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs sm:text-sm font-semibold text-[#FFFFFF] truncate" title={msg.pendingAttachment.name}>
-                        {msg.pendingAttachment.name}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-[#8B9BAB]">{formatFileSize(msg.pendingAttachment.size)}</div>
-                    </div>
-                  </div>
-                  {msg.attachmentLoadFailed ? (
-                    <div className="mt-2.5 flex items-center gap-2 text-xs" role="alert">
-                      <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                      <span className="text-rose-400 font-medium">Attachment load nahi hua.</span>
-                      {onRetryAttachment && (
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); onRetryAttachment(msg.id); }}
-                          className="ml-auto shrink-0 rounded-lg bg-[#242F3D] hover:bg-[#2B3A4D] border border-[#3390EC]/40 px-2.5 py-1.5 text-xs font-semibold text-[#6AB3F3] cursor-pointer"
-                        >
-                          Retry
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="mt-2.5 flex items-center gap-2 text-xs text-[#8B9BAB]" aria-live="polite">
-                      <Clock className="w-3.5 h-3.5 animate-pulse shrink-0" />
-                      <span>Attachment load ho raha hai…</span>
-                    </div>
-                  )}
-                  {msg.text && (
-                    <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs sm:text-sm text-[#FFFFFF] [overflow-wrap:anywhere] whitespace-pre-wrap">
-                      {renderFormattedMessageText(msg.text, searchQuery)}
-                    </div>
-                  )}
-                </div>
-              ) : msg.isVoiceNote && attachment?.dataUrl ? (
+              {/* VOICE NOTE PLAYER */}
+              {msg.isVoiceNote && attachment?.dataUrl ? (
                 <div id={`chat-voicenote-${msg.id}`} className="space-y-1">
                   <VoiceNotePlayer
                     dataUrl={attachment.dataUrl}
@@ -700,7 +659,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   )}
 
                   {!isConsecutive && !emojiOnly && (isChannel || !isOwn) && (
-                    <div className="tc-sender-name text-[13px] font-medium leading-4 mb-0.5 truncate max-w-full" title={msg.senderName} style={{ '--sender': isChannel ? '#6AB3F3' : senderColor(msg.senderName) } as React.CSSProperties}>{isChannel ? (chatTitle || msg.senderName) : msg.senderName}</div>
+                    <div className="text-[13px] font-medium leading-4 mb-0.5 truncate max-w-full" title={msg.senderName} style={{ color: isChannel ? '#6AB3F3' : senderColor(msg.senderName) }}>{isChannel ? (chatTitle || msg.senderName) : msg.senderName}</div>
                   )}
                   {/* Message Text: word-break:normal prevents breaking short words character-by-character; overflow-wrap:anywhere safely wraps long URLs */}
                   <div className={`[overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap selection:bg-[#3390EC]/30 font-sans ${emojiOnly ? 'text-[44px] leading-[1.15]' : ''}`}>
@@ -755,7 +714,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   fileName={attachment?.name}
                   isViewOnce={msg.isViewOnce}
                   isPinned={msg.isPinned}
-                  isOwn={isOwn}
+                  isOwn={canManageOwn}
                   isDeleted={msg.isDeleted}
                   userReactions={userReactions}
                   onReply={() => {
@@ -766,7 +725,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     setActiveActionMenuId(null);
                     onReact(msg.id, emoji);
                   }}
-                  onEdit={isOwn && !isFile && !msg.isViewOnce ? () => {
+                  onEdit={canManageOwn && !isFile && !msg.isViewOnce ? () => {
                     setActiveActionMenuId(null);
                     onEdit(msg);
                   } : undefined}
@@ -779,7 +738,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     setActiveActionMenuId(null);
                     onDeleteForMe(msg.id);
                   }}
-                  onDeleteForEveryone={isOwn ? () => {
+                  onDeleteForEveryone={canManageOwn ? () => {
                     setActiveActionMenuId(null);
                     onDeleteForEveryone(msg.id);
                   } : undefined}
@@ -815,7 +774,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             {onForward && !msg.isDeleted && (
               <button type="button" aria-label="Forward" title="Forward"
                 onClick={() => onForward(msg)}
-                className={`absolute bottom-1 ${isOwn ? '-left-10' : '-right-10'} w-8 h-8 rounded-full bg-[#17212B] text-[#8B9BAB] hover:text-white hover:bg-[#202B36] flex items-center justify-center cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus:opacity-100 focus:pointer-events-auto transition-opacity`}>
+                className={`absolute bottom-1 ${isOwn ? '-left-10' : '-right-10'} w-8 h-8 rounded-full bg-[#17212B] text-[#8B9BAB] hover:text-white hover:bg-[#202B36] flex items-center justify-center cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus:opacity-100 focus-visible:opacity-100 focus:pointer-events-auto transition-opacity`}>
                 <Forward className="w-4 h-4" />
               </button>
             )}
