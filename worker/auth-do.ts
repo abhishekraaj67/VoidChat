@@ -192,6 +192,14 @@ interface AuthPrecompute {
   signupSalt?: string; signupHash?: string;
 }
 
+interface ReauthPrecompute {
+  body: Record<string, unknown>; username?: string; sessionKey?: string;
+  supplied?: unknown; snapshotSalt?: string; snapshotHash?: string;
+  snapshotIterations?: number; candidate?: string;
+  newSalt?: string; newHash?: string;
+}
+const REAUTH_PATHS = new Set(['/auth/change-password','/sessions/revoke-others','/2fa/setup','/2fa/enable','/2fa/disable','/2fa/recovery/regenerate']);
+
 export class AuthDurableObject {
   /** Serializes mutations: signup check+put and read-modify-write puts
    *  cannot interleave (no account overwrite, no lost updates). */
@@ -262,7 +270,12 @@ export class AuthDurableObject {
         this.writeQueue = run.catch(() => undefined);
         return run;
       }
-      const run = this.writeQueue.then(async () => { await this.maybeGc(); return this.handleFetch(request); }, async () => { await this.maybeGc(); return this.handleFetch(request); });
+      // Re-auth PBKDF2 (verify + new-password hash) runs BEFORE the
+      // queue like login: one user's password check must not block
+      // every other POST. Commit still re-verifies session + fresh
+      // account state inside the queue (see verifyPassword).
+      const reauth = REAUTH_PATHS.has(pathname) ? await this.precomputeReauth(request, pathname) : undefined;
+      const run = this.writeQueue.then(async () => { await this.maybeGc(); return this.handleFetch(request, undefined, reauth); }, async () => { await this.maybeGc(); return this.handleFetch(request, undefined, reauth); });
       this.writeQueue = run.catch(() => undefined);
       return run;
     }
@@ -301,7 +314,45 @@ export class AuthDurableObject {
     return pre;
   }
 
-  private async handleFetch(request: Request, pre?: AuthPrecompute): Promise<Response> {
+  /** Outside-queue phase for re-auth POSTs: parse body once, snapshot
+   *  the account (salt/hash/iterations only — never put back), hash
+   *  the supplied password. No early 401: the decision is made inside
+   *  the queue on fresh session + account state, so a session revoked
+   *  meanwhile cannot commit and a password changed meanwhile is
+   *  re-verified there. No session / non-string password = no hash
+   *  (no unauthenticated CPU burn). */
+  private async precomputeReauth(request: Request, pathname: string): Promise<ReauthPrecompute> {
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const out: ReauthPrecompute = { body };
+    const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+    const cookie = /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '';
+    const token = bearer || safeDecode(cookie);
+    if (!token) return out;
+    const sessionKey = await sessionStorageKey(token);
+    const sess = await this.state.storage.get<{ username: string; createdAt?: number; expiresAt?: number }>(sessionKey);
+    if (!sess) return out; // legacy/expired: in-queue path decides
+    if (Date.now() > (sess.expiresAt ?? ((sess.createdAt || 0) + SESSION_TTL_MS))) return out;
+    const account = await this.state.storage.get<Account>(`user:${sess.username.toLowerCase()}`);
+    if (!account) return out;
+    const supplied = pathname === '/auth/change-password' ? body.currentPassword : body.password;
+    out.username = account.username; out.sessionKey = sessionKey; out.supplied = supplied;
+    out.snapshotSalt = account.salt; out.snapshotHash = account.hash;
+    out.snapshotIterations = Math.min(account.iterations ?? PBKDF2_ITERATIONS, PBKDF2_ITERATIONS);
+    if (typeof supplied === 'string' && supplied) {
+      out.candidate = await hashPassword(supplied, account.salt, out.snapshotIterations);
+      // New-password hash also outside, only when verify will pass
+      // and the new password is valid (error order stays in-queue).
+      const np = body.newPassword;
+      if (pathname === '/auth/change-password' && timingSafeEqual(out.candidate, account.hash)
+        && typeof np === 'string' && np.length >= 6 && np.length <= 128 && np !== supplied) {
+        out.newSalt = b64(crypto.getRandomValues(new Uint8Array(16)));
+        out.newHash = await hashPassword(np, out.newSalt);
+      }
+    }
+    return out;
+  }
+
+  private async handleFetch(request: Request, pre?: AuthPrecompute, reauth?: ReauthPrecompute): Promise<Response> {
     const url = new URL(request.url);
     const authSession = async (): Promise<{ me: Account; sessionKey: string } | null> => {
       const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
@@ -329,6 +380,14 @@ export class AuthDurableObject {
     // not plant/disable 2FA or change the password (permanent lockout).
     const verifyPassword = async (me: Account, supplied: unknown): Promise<boolean> => {
       if (typeof supplied !== 'string' || !supplied) return false;
+      // Precomputed candidate is valid only for the same account,
+      // same supplied value and unchanged salt/hash/iterations;
+      // anything else (password changed meanwhile) re-verifies here.
+      if (reauth?.candidate && reauth.username === me.username && reauth.supplied === supplied
+        && reauth.snapshotSalt === me.salt && reauth.snapshotHash === me.hash
+        && reauth.snapshotIterations === Math.min(me.iterations ?? PBKDF2_ITERATIONS, PBKDF2_ITERATIONS)) {
+        return timingSafeEqual(reauth.candidate, me.hash);
+      }
       const iters = Math.min(me.iterations ?? PBKDF2_ITERATIONS, PBKDF2_ITERATIONS);
       return timingSafeEqual(await hashPassword(supplied, me.salt, iters), me.hash);
     };
@@ -394,6 +453,9 @@ export class AuthDurableObject {
     if (url.pathname === '/profile' || url.pathname === '/sessions' || url.pathname.startsWith('/2fa') || url.pathname === '/sessions/revoke' || url.pathname === '/sessions/revoke-others' || url.pathname === '/auth/change-password') {
       const sessInfo = await authSession();
       if (!sessInfo) return json({ error: 'Login required' }, 401);
+      // A re-auth request precomputed for a session that has since
+      // been revoked/rotated must not commit on the fresh session.
+      if (reauth?.sessionKey && reauth.sessionKey !== sessInfo.sessionKey) return json({ error: 'Login required' }, 401);
       const me = sessInfo.me;
       const key = `user:${me.username.toLowerCase()}`;
       if (url.pathname === '/profile' && request.method === 'GET') {
@@ -447,13 +509,17 @@ export class AuthDurableObject {
         return json({ sessions: mine });
       }
       if (url.pathname === '/auth/change-password' && request.method === 'POST') {
-        const b = (await request.json().catch(() => ({}))) as { currentPassword?: unknown; newPassword?: unknown };
+        const b = (reauth?.body ?? await request.json().catch(() => ({}))) as { currentPassword?: unknown; newPassword?: unknown };
         if (typeof b.newPassword !== 'string' || b.newPassword.length < 6) return json({ error: 'New password at least 6 characters' }, 400);
         if (b.newPassword.length > 128) return json({ error: 'New password at most 128 characters' }, 400);
         if (b.newPassword === b.currentPassword) return json({ error: 'New password must be different' }, 400);
         if (!(await verifyPassword(me, b.currentPassword))) return json({ error: 'Current password is wrong' }, 401);
-        me.salt = b64(crypto.getRandomValues(new Uint8Array(16)));
-        me.hash = await hashPassword(b.newPassword, me.salt);
+        if (reauth?.newSalt && reauth.newHash && reauth.username === me.username) {
+          me.salt = reauth.newSalt; me.hash = reauth.newHash;
+        } else {
+          me.salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+          me.hash = await hashPassword(b.newPassword as string, me.salt);
+        }
         me.iterations = PBKDF2_ITERATIONS;
         await this.state.storage.put(key, me);
         await this.state.storage.delete(`loginfail:${me.username.toLowerCase()}`);
@@ -476,7 +542,7 @@ export class AuthDurableObject {
         // Compromise response without signing yourself out. Password
         // required: a stolen session must not evict the owner's devices
         // and keep itself as the only session.
-        const b = (await request.json().catch(() => ({}))) as { password?: unknown };
+        const b = (reauth?.body ?? await request.json().catch(() => ({}))) as { password?: unknown };
         if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to terminate other sessions' }, 401);
         const all = await this.state.storage.list<{ username: string; createdAt: number; expiresAt?: number }>({ prefix: 'session:' });
         let revoked = 0;
@@ -489,7 +555,7 @@ export class AuthDurableObject {
         return json({ ok: true, revoked });
       }
       if (url.pathname === '/2fa/setup' && request.method === 'POST') {
-        const b = (await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
+        const b = (reauth?.body ?? await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
         if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to set up 2FA' }, 401);
         if (me.totpEnabled) {
           if (!(await secondFactorOk(me, b.code))) return json({ error: 'Enter current 2FA or recovery code to re-setup' }, 400);
@@ -503,7 +569,7 @@ export class AuthDurableObject {
         return json({ secret: me.pendingTotpSecret, otpauth: `otpauth://totp/VoidChat:${me.username}?secret=${me.pendingTotpSecret}&issuer=VoidChat` });
       }
       if (url.pathname === '/2fa/enable' && request.method === 'POST') {
-        const b = (await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
+        const b = (reauth?.body ?? await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
         if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to enable 2FA' }, 401);
         // Legacy in-flight setups stored the pending secret in totpSecret
         // with 2FA still off; accept that only while disabled.
@@ -526,7 +592,7 @@ export class AuthDurableObject {
         return json({ ok: true, totpEnabled: true, recoveryCodes: recovery.plain }, 200, { 'Cache-Control': 'no-store' });
       }
       if (url.pathname === '/2fa/disable' && request.method === 'POST') {
-        const b = (await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
+        const b = (reauth?.body ?? await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
         if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to disable 2FA' }, 401);
         if (me.totpEnabled && me.totpSecret) {
           if (!(await secondFactorOk(me, b.code))) return json({ error: 'Enter 2FA or recovery code to disable' }, 400);
@@ -538,7 +604,7 @@ export class AuthDurableObject {
         return json({ ok: true });
       }
       if (url.pathname === '/2fa/recovery/regenerate' && request.method === 'POST') {
-        const b = (await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
+        const b = (reauth?.body ?? await request.json().catch(() => ({}))) as { code?: unknown; password?: unknown };
         if (!me.totpEnabled) return json({ error: '2FA is not enabled' }, 400);
         if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to regenerate recovery codes' }, 401);
         if (!(await secondFactorOk(me, b.code))) return json({ error: 'Enter 2FA or recovery code to regenerate' }, 400);
