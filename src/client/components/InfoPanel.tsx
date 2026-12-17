@@ -79,6 +79,18 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.1.1',
+    date: '17 December 2026',
+    notes: [
+      'Group ban-list: admin kisi ko ban kare to wo wapas join nahi kar sakta — invite link se bhi nahi; unban admin hi karega',
+      'Invite link aur member add ab sirf admin ke paas — plain member ko invite code milta hi nahi',
+      'Remove/ban par live connection turant band — online banda bhi group se bahar',
+      'Public group ko private karne par purana invite link khud reset ho jata hai',
+      'Password minimum 10 se 6 character',
+      'Voice call: Back dabane par call minimize hokar chat par wapas, call chalti rehti hai (bar tap = full screen)',
+    ],
+  },
+  {
     version: '1.1.0',
     date: '17 December 2026',
     notes: [
@@ -108,7 +120,7 @@ const UPDATES: { version: string; date: string; notes: string[] }[] = [
 ];
 
 const GUIDE: string[] = [
-  'Account banao: username + kam se kam 10 character ka password. 2FA on karo to recovery codes likh kar surakshit rakho.',
+  'Account banao: username + kam se kam 6 character ka password. 2FA on karo to recovery codes likh kar surakshit rakho.',
   'Chat shuru karo: user list se banda chuno ya Saved Messages me apne liye note/file rakho. Dusra offline ho tab bhi message chala jayega.',
   'Group banao: naam do, private ya public chuno. Private group ka invite link sirf jinhe chahiye unhi ko do; link leak ho to Reset link.',
   'Message options: message ko dabaye rakho (phone) ya keyboard se actions kholo — reply, pin, react, forward.',

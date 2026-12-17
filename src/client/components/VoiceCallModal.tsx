@@ -16,6 +16,8 @@ interface VoiceCallModalProps {
   onReject: () => void;
   onEndCall: () => void;
   onToggleMute: () => void;
+  /** Minimized to the in-chat call bar: modal hidden, audio untouched. */
+  minimized?: boolean;
 }
 
 export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
@@ -28,6 +30,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   onReject,
   onEndCall,
   onToggleMute,
+  minimized = false,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(incomingCallRingtone.isEnabled());
@@ -78,7 +81,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fade-in select-none"
+      className={minimized ? 'hidden' : "fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fade-in select-none"}
       role="dialog"
       aria-modal="true"
       aria-label="Encrypted Voice Call"

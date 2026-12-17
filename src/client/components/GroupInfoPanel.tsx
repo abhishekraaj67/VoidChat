@@ -180,14 +180,35 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                             ? <button type="button" disabled={actBusy} className="text-[#8B9BAB] cursor-pointer disabled:opacity-50" onClick={() => act('demote', m)}>Demote</button>
                             : <button type="button" disabled={actBusy} className="text-[#3390EC] cursor-pointer disabled:opacity-50" onClick={() => act('promote', m)}>Make admin</button>}
                           <button type="button" disabled={actBusy} className="text-red-400 cursor-pointer disabled:opacity-50" onClick={() => act('remove', m)}>Remove</button>
+                          {group.createdBy !== m && (
+                            <button type="button" disabled={actBusy} className="text-red-500 font-medium cursor-pointer disabled:opacity-50"
+                              onClick={() => { if (window.confirm(`Ban ${m}? Wo group se bahar ho jayega aur invite link se bhi wapas join nahi kar payega. Unban admin hi kar sakta hai.`)) void act('ban', m, undefined, `${m} banned ✓`); }}>Ban</button>
+                          )}
                         </span>
                       )}
                     </div>
                   ))}
-                  <div className="flex gap-2 mt-2">
-                    <input value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="Add member username" aria-label="Add member username" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                    <button type="button" disabled={actBusy} className="bg-[#3390EC] rounded-xl px-3 cursor-pointer disabled:opacity-50" onClick={() => { const name = addName.trim(); if (name) void act('add', name).then((ok) => { if (ok) setAddName(''); }); }}>Add</button>
-                  </div>
+                  {isAdmin ? (
+                    <div className="flex gap-2 mt-2">
+                      <input value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="Add member username (admin only)" aria-label="Add member username" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                      <button type="button" disabled={actBusy} className="bg-[#3390EC] rounded-xl px-3 cursor-pointer disabled:opacity-50" onClick={() => { const name = addName.trim(); if (name) void act('add', name).then((ok) => { if (ok) setAddName(''); }); }}>Add</button>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#8B9BAB] mt-2">Member add karna aur invite link sirf admin ke paas hai.</p>
+                  )}
+                  {isAdmin && (group.banned || []).length > 0 && (
+                    <div className="mt-3">
+                      <h4 className="font-medium text-sm mb-1">Banned ({(group.banned || []).length})</h4>
+                      {(group.banned || []).map((u) => (
+                        <div key={u} className="flex items-center gap-2 py-1 text-sm">
+                          <span className="w-8 h-8 rounded-full bg-[#242F3D] flex items-center justify-center text-xs font-bold text-red-400">{u.slice(0, 2).toUpperCase()}</span>
+                          <span>{u}</span>
+                          <button type="button" disabled={actBusy} className="ml-auto text-xs text-[#3390EC] cursor-pointer disabled:opacity-50"
+                            onClick={() => void act('unban', u, undefined, `${u} unbanned ✓`)}>Unban</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={Boolean(group.onlyAdminsPost)} disabled={!isAdmin || actBusy}
@@ -227,7 +248,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                       <button type="button" disabled={actBusy} className="bg-[#242F3D] rounded-xl px-3 py-2 text-sm cursor-pointer disabled:opacity-50"
                         onClick={() => { void act('rotate-invite', undefined, undefined, 'Invite link created ✓'); }}>Create invite link</button>
                     )}
-                    {group?.visibility !== 'private' && <p className="text-xs text-[#8B9BAB] mt-1">This group is public — anyone can join from the group list, invite or not. Make it private to require the link.</p>}
+                    {group?.visibility !== 'private' && <p className="text-xs text-[#8B9BAB] mt-1">This group is public — anyone (except banned users) can join from the group list. Invite link sirf admins ko dikhta hai. Make it private to require the link; purana link tab khud reset ho jayega.</p>}
                   </div>
                 )}
               </>

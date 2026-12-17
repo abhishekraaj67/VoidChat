@@ -275,9 +275,9 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             <div className="p-5 space-y-3">
               <p className="text-xs text-[#8B9BAB]">Changing your password signs out every other session. This device stays signed in.</p>
               <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Current password" autoComplete="current-password" aria-label="Current password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
-              <input type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} placeholder="New password (min 10 characters)" autoComplete="new-password" aria-label="New password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
+              <input type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} placeholder="New password (min 6 characters)" autoComplete="new-password" aria-label="New password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
               <input type="password" value={newPw2} onChange={(e) => setNewPw2(e.target.value)} placeholder="Repeat new password" autoComplete="new-password" aria-label="Repeat new password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
-              <button type="button" disabled={!!busyAction || !pw || newPw.length < 10 || newPw !== newPw2} className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              <button type="button" disabled={!!busyAction || !pw || newPw.length < 6 || newPw !== newPw2} className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => act('change-password', async () => { const r = await changePassword(pw, newPw); setPw(''); setNewPw(''); setNewPw2(''); setNote(`Password changed ✓${r.revoked ? ` ${r.revoked} other session(s) signed out.` : ''}`); load(); }, 'Could not change password')}>
                 Change password
               </button>
