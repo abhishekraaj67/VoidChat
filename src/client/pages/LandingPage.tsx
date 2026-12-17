@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import {
   listUsers, listGroups, createGroup, ChatGroup,
-  listChannels, createChannel, ChatChannel, listStories, postStory, Story, getProfile, updateProfile, Profile, logout,
+  listChannels, createChannel, ChatChannel, listStories, getStory, postStory, Story, getProfile, updateProfile, Profile, logout,
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
 import { InfoPanel, InfoSection } from '../components/InfoPanel.tsx';
@@ -504,9 +504,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {stories.length > 0 && (
                 <div className="flex gap-2 mt-3 overflow-x-auto">
                   {stories.map((st) => (
-                    <button key={st.id} type="button" onClick={() => setStoryView(st)} className="shrink-0 text-center cursor-pointer" title={st.username}>
+                    <button key={st.id} type="button" onClick={() => {
+                        setStoryView(st);
+                        if (st.hasPhoto && !st.photo) {
+                          getStory(st.id).then((full) => {
+                            if (full) setStoryView((cur) => (cur && cur.id === full.id ? full : cur));
+                          }).catch(() => undefined);
+                        }
+                      }} className="shrink-0 text-center cursor-pointer" title={st.username}>
                       <span className="w-11 h-11 rounded-full border-2 border-[#3390EC] bg-[#242F3D] flex items-center justify-center text-xs font-bold overflow-hidden">
-                        {st.photo ? <img src={st.photo} alt="" loading="lazy" className="w-full h-full object-cover" /> : initials(st.username)}
+                        {initials(st.username)}
                       </span>
                     </button>
                   ))}
@@ -544,7 +551,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4" onClick={() => setStoryView(null)}>
           <div role="dialog" aria-modal="true" aria-label={`Story by ${storyView.username}`} className="w-full max-w-sm aspect-[9/16] max-h-[85vh] bg-[#17212B] rounded-2xl p-5 flex flex-col text-white" onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-semibold">{storyView.username} <span className="text-[#8B9BAB] font-normal">{new Date(storyView.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>
-            {storyView.photo && <img src={storyView.photo} alt="" loading="lazy" className="mt-4 rounded-xl object-cover flex-1 min-h-0" />}
+            {storyView.photo
+              ? <img src={storyView.photo} alt="" loading="lazy" className="mt-4 rounded-xl object-cover flex-1 min-h-0" />
+              : storyView.hasPhoto && <p className="mt-4 text-sm text-[#8B9BAB]">Loading photo…</p>}
             <p className="m-auto text-2xl text-center whitespace-pre-wrap">{storyView.text}</p>
             <button type="button" onClick={() => setStoryView(null)} className="bg-[#3390EC] rounded-full py-2 cursor-pointer">Close</button>
           </div>
