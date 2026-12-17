@@ -2,11 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Users, Megaphone, Bookmark, Archive, Pin, PinOff, Volume2, VolumeX,
   Menu, ChevronDown, MessageSquare, User, Radio, Contact,
-  Pencil, Settings, Moon, CircleUserRound, CheckCheck, X, Plus, Camera, MoreHorizontal, Info, Mail,
+  Pencil, Settings, Moon, CircleUserRound, CheckCheck, X, Plus, Camera, MoreHorizontal, Info, Mail, UserPlus, Check,
 } from 'lucide-react';
 import {
   listUsers, listGroups, createGroup, ChatGroup,
-  listChannels, createChannel, ChatChannel, listStories, getStory, postStory, Story, getProfile, updateProfile, Profile, logout,
+  listChannels, createChannel, ChatChannel, listStories, getStory, postStory, Story, getProfile, updateProfile, Profile, logout, manageGroup,
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
 import { InfoPanel, InfoSection } from '../components/InfoPanel.tsx';
@@ -109,6 +109,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [groups, setGroups] = useState<ChatGroup[]>([]);
   const [channels, setChannels] = useState<ChatChannel[]>([]);
   const [creating, setCreating] = useState<'group' | 'channel' | null>(null);
+  const [newChatOpen, setNewChatOpen] = useState(false);
+  const [personQuery, setPersonQuery] = useState('');
+  const [personResults, setPersonResults] = useState<string[]>([]);
+  const [memberQuery, setMemberQuery] = useState('');
+  const [memberResults, setMemberResults] = useState<string[]>([]);
+  const [pickedMembers, setPickedMembers] = useState<string[]>([]);
   const [newPrivate, setNewPrivate] = useState(true);
   const [createBusy, setCreateBusy] = useState(false);
   // Clear transient row selection whenever returning to landing without an open/opening chat.
@@ -121,9 +127,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const storyTrapRef = useFocusTrap<HTMLDivElement>(!!storyView);
   const storyComposeTrapRef = useFocusTrap<HTMLDivElement>(storyComposeOpen);
   const profileTrapRef = useFocusTrap<HTMLDivElement>(profileOpen);
+  const newChatTrapRef = useFocusTrap<HTMLDivElement>(newChatOpen);
   useBackClose(!!storyView, () => setStoryView(null));
   useBackClose(storyComposeOpen, () => setStoryComposeOpen(false));
   useBackClose(profileOpen, () => setProfileOpen(false));
+  useBackClose(newChatOpen, () => setNewChatOpen(false));
   useBackClose(settingsOpen, () => setSettingsOpen(false));
   useBackClose(infoSection !== null, () => setInfoSection(null));
   // Stable per submit-intent: a retry after a timeout reuses the id, so
@@ -213,6 +221,42 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     return () => { alive = false; clearTimeout(t); };
   }, [query, username]);
 
+  // New Chat / Add person: username search, exact match first.
+  useEffect(() => {
+    let alive = true;
+    const trimmed = personQuery.trim();
+    if (!newChatOpen || !trimmed) { setPersonResults([]); return; }
+    const t = setTimeout(() => {
+      listUsers(trimmed)
+        .then((u) => { if (alive) setPersonResults(u.filter((x) => x.toLowerCase() !== username.toLowerCase() && !x.endsWith('_bot'))); })
+        .catch(() => undefined);
+    }, 200);
+    return () => { alive = false; clearTimeout(t); };
+  }, [personQuery, newChatOpen, username]);
+  // New Group member picker: same search, multi-tick.
+  useEffect(() => {
+    let alive = true;
+    const trimmed = memberQuery.trim();
+    if (creating !== 'group' || !trimmed) { setMemberResults([]); return; }
+    const t = setTimeout(() => {
+      listUsers(trimmed)
+        .then((u) => { if (alive) setMemberResults(u.filter((x) => x.toLowerCase() !== username.toLowerCase() && !x.endsWith('_bot'))); })
+        .catch(() => undefined);
+    }, 200);
+    return () => { alive = false; clearTimeout(t); };
+  }, [memberQuery, creating, username]);
+  const startChat = (u: string) => {
+    if (blockedUsers.some((b) => b.toLowerCase() === u.toLowerCase())) {
+      setError(`${u} is blocked. Unblock them in Settings to chat.`); return;
+    }
+    setNewChatOpen(false); setPersonQuery('');
+    openPersonalTracked(u);
+  };
+  const togglePicked = (u: string) => setPickedMembers((cur) =>
+    cur.some((x) => x.toLowerCase() === u.toLowerCase())
+      ? cur.filter((x) => x.toLowerCase() !== u.toLowerCase())
+      : [...cur, u].slice(0, 50));
+
   const q = query.trim().toLowerCase();
   const searching = q.length > 0;
   const entries = useMemo<Entry[]>(() => {
@@ -285,7 +329,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
     setCreateBusy(true);
     try {
-      if (creating === 'group') { const g = await createGroup(newName.trim(), username, { visibility: newPrivate ? 'private' : 'public', requestId: createRequestRef.current }); setNewName(''); setNewPrivate(false); setCreating(null); createRequestRef.current = ''; onOpenGroup(g); }
+      if (creating === 'group') {
+        const g = await createGroup(newName.trim(), username, { visibility: newPrivate ? 'private' : 'public', requestId: createRequestRef.current });
+        const failed: string[] = [];
+        for (const m of pickedMembers) {
+          try { await manageGroup(g.id, 'add', m); } catch { failed.push(m); }
+        }
+        setNewName(''); setNewPrivate(true); setCreating(null); setPickedMembers([]); setMemberQuery(''); createRequestRef.current = '';
+        if (failed.length) setError(`Group created, but could not add: ${failed.join(', ')}. Add them from Group info.`);
+        onOpenGroup(g);
+      }
       else { const c = await createChannel(newName.trim(), username, { requestId: createRequestRef.current }); setNewName(''); setCreating(null); createRequestRef.current = ''; onOpenChannel(c); }
     } catch (err) { setError(err instanceof Error ? err.message : 'Failed'); }
     finally { setCreateBusy(false); }
@@ -466,6 +519,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
 
         <nav className="flex-1 overflow-y-auto" aria-label="Chats">
+          {!searching && folder === 'contacts' && (
+            <button type="button" onClick={() => setNewChatOpen(true)}
+              className="w-full flex items-center gap-2.5 px-2.5 py-[7px] hover:bg-[#202B36] cursor-pointer text-left">
+              <span className="w-[46px] h-[46px] rounded-full shrink-0 flex items-center justify-center bg-[#3390EC] text-white">
+                <UserPlus className="w-5 h-5" />
+              </span>
+              <span className="flex-1 min-w-0">
+                <b className="block text-[15px] font-semibold leading-5">Add person</b>
+                <span className="block truncate text-sm leading-5 text-[#8B9BAB]">Find someone by username and start a chat</span>
+              </span>
+            </button>
+          )}
           {!searching && folder === 'all' && (
             <>
               <button type="button" onClick={() => setShowArchived((v) => !v)}
@@ -518,8 +583,44 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 placeholder={creating === 'group' ? 'Group name' : 'Channel name'}
                 className="flex-1 min-w-0 bg-[#242F3D] rounded-full px-4 py-2.5 outline-none text-sm placeholder:text-[#8B9BAB]" />
               <button type="submit" disabled={createBusy} className="shrink-0 whitespace-nowrap bg-[#3390EC] hover:brightness-95 disabled:opacity-50 text-white font-medium text-sm rounded-full px-4 cursor-pointer">Create</button>
-              <button type="button" onClick={() => { setCreating(null); createRequestRef.current = ''; }} className="shrink-0 whitespace-nowrap text-[#8B9BAB] text-sm px-2 cursor-pointer">Cancel</button>
+              <button type="button" onClick={() => { setCreating(null); setNewName(''); setNewPrivate(true); setPickedMembers([]); setMemberQuery(''); createRequestRef.current = ''; }} className="shrink-0 whitespace-nowrap text-[#8B9BAB] text-sm px-2 cursor-pointer">Cancel</button>
             </div>
+            {creating === 'group' && (
+              <div className="mt-2 px-1">
+                <div className="flex items-center justify-between text-sm text-[#8B9BAB]">
+                  <span>Add members (optional)</span>
+                  {pickedMembers.length > 0 && <span>{pickedMembers.length} selected</span>}
+                </div>
+                {pickedMembers.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-1.5">
+                    {pickedMembers.map((m) => (
+                      <button key={m} type="button" onClick={() => togglePicked(m)} aria-label={`Remove ${m}`}
+                        className="flex items-center gap-1 rounded-full bg-[#2B5278] px-2.5 py-1 text-xs text-white cursor-pointer">
+                        {m} <X className="w-3 h-3" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <input value={memberQuery} onChange={(e) => setMemberQuery(e.target.value)}
+                  placeholder="Search username to add" aria-label="Search username to add as member"
+                  className="mt-1.5 w-full bg-[#242F3D] rounded-full px-4 py-2 outline-none text-sm placeholder:text-[#8B9BAB]" />
+                {memberResults.length > 0 && (
+                  <div className="mt-1.5 max-h-40 overflow-y-auto rounded-xl bg-[#0E1621]/60 p-1">
+                    {memberResults.map((u) => {
+                      const picked = pickedMembers.some((x) => x.toLowerCase() === u.toLowerCase());
+                      return (
+                        <button key={u} type="button" onClick={() => togglePicked(u)} aria-pressed={picked}
+                          className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-[#202B36] cursor-pointer text-left">
+                          <span className="tc-avatar w-8 h-8 rounded-full shrink-0 flex items-center justify-center text-xs font-semibold text-white" style={{ background: colorFor(u) }}>{initials(u)}</span>
+                          <span className="flex-1 truncate text-sm">{u}</span>
+                          {picked && <Check className="w-4 h-4 text-[#6AB3F3] shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
             {creating === 'group' && (
               <label className="flex items-center gap-2 text-sm text-[#8B9BAB] mt-2 px-1 cursor-pointer">
                 <input type="checkbox" checked={newPrivate} onChange={(e) => setNewPrivate(e.target.checked)} />
@@ -527,6 +628,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </label>
             )}
           </form>
+        )}
+        {!creating && (
+          <button type="button" aria-label="New chat" title="New chat" onClick={() => setNewChatOpen(true)}
+            className="absolute bottom-4 right-4 z-20 w-12 h-12 rounded-full bg-[#3390EC] hover:brightness-95 text-white flex items-center justify-center shadow-lg cursor-pointer">
+            <Pencil className="w-5 h-5" />
+          </button>
         )}
       </aside>
 
@@ -584,6 +691,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
             <div className="py-1.5">
               {drawerItem(<CircleUserRound className="w-[22px] h-[22px]" />, 'My Profile', () => { setDrawerOpen(false); setProfileOpen(true); getProfile().then(setMyProfile).catch(() => undefined); })}
+              {drawerItem(<Pencil className="w-[22px] h-[22px]" />, 'New Chat', () => { setDrawerOpen(false); setNewChatOpen(true); })}
               {drawerItem(<Users className="w-[22px] h-[22px]" />, 'New Group', () => { setCreating('group'); setDrawerOpen(false); })}
               {drawerItem(<Megaphone className="w-[22px] h-[22px]" />, 'New Channel', () => { setCreating('channel'); setDrawerOpen(false); })}
               {drawerItem(<Contact className="w-[22px] h-[22px]" />, 'Contacts', () => { setFolder('contacts'); setDrawerOpen(false); })}
@@ -706,6 +814,44 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {newChatOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setNewChatOpen(false)}>
+          <div ref={newChatTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="New chat"
+            className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm p-5 shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-semibold text-base">New Chat</h2>
+              <button type="button" aria-label="Close new chat" onClick={() => setNewChatOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+            </div>
+            <label className="flex items-center gap-2.5 bg-[#242F3D] rounded-full px-4 h-10 ring-1 ring-transparent focus-within:ring-[#3390EC]">
+              <Search className="w-4 h-4 text-[#8B9BAB] shrink-0" />
+              <input autoFocus value={personQuery} onChange={(e) => setPersonQuery(e.target.value)}
+                placeholder="Search by username" aria-label="Search by username"
+                className="bg-transparent outline-none text-sm w-full placeholder:text-[#8B9BAB]" />
+            </label>
+            <div className="mt-2 max-h-64 overflow-y-auto">
+              {personResults.map((u) => {
+                const isBlocked = blockedUsers.some((b) => b.toLowerCase() === u.toLowerCase());
+                return (
+                  <button key={u} type="button" onClick={() => startChat(u)}
+                    className="w-full flex items-center gap-2.5 px-2 py-2 rounded-xl hover:bg-[#202B36] cursor-pointer text-left">
+                    <span className="tc-avatar w-10 h-10 rounded-full shrink-0 flex items-center justify-center text-sm font-semibold text-white" style={{ background: colorFor(u) }}>{initials(u)}</span>
+                    <span className="flex-1 min-w-0">
+                      <b className="block truncate text-[15px] font-semibold leading-5">{u}</b>
+                      <span className="block truncate text-sm leading-5 text-[#8B9BAB]">{isBlocked ? 'Blocked' : 'Tap to chat'}</span>
+                    </span>
+                  </button>
+                );
+              })}
+              {personQuery.trim() && personResults.length === 0 && (
+                <p className="px-2 py-3 text-sm text-[#8B9BAB]">No person found with that username.</p>
+              )}
+              {!personQuery.trim() && (
+                <p className="px-2 py-3 text-sm text-[#8B9BAB]">Type a username to find a person.</p>
+              )}
+            </div>
           </div>
         </div>
       )}
