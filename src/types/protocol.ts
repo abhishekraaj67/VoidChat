@@ -154,6 +154,8 @@ export type ServerMessage =
       pollId: string;
       votes: number[];
       totalVotes: number;
+      /** Monotonic per-poll version: stale frames/responses are ignored. */
+      version?: number;
     }
   | {
       type: 'room-expired';
