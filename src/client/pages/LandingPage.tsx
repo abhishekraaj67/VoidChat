@@ -184,7 +184,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         const joined = Boolean(c.roomCode) || c.subscribers.some((u) => u.toLowerCase() === me);
         return {
           key: `channel:${c.id}`, kind: 'channel', name: c.name, joined,
-          preview: joined ? `${c.subscriberCount ?? c.subscribers.length} subscribers` : `Discover · ${c.subscriberCount ?? c.subscribers.length} subscribers`, roomCode: c.roomCode,
+          preview: joined ? `${c.subscriberCount ?? c.subscribers.length} subscriber${(c.subscriberCount ?? c.subscribers.length) === 1 ? '' : 's'}` : `Discover · ${c.subscriberCount ?? c.subscribers.length} subscriber${(c.subscriberCount ?? c.subscribers.length) === 1 ? '' : 's'}`, roomCode: c.roomCode,
           time: (c as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenChannel(c),
         };
       }),
@@ -192,7 +192,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         const joined = Boolean(g.roomCode) || g.members.some((u) => u.toLowerCase() === me);
         return {
           key: `group:${g.id}`, kind: 'group', name: g.name, joined,
-          preview: `${g.visibility === 'private' ? '🔒 ' : ''}${joined ? '' : 'Discover · '}${(g.memberCount ?? g.members.length) ? `${g.memberCount ?? g.members.length} members` : 'Tap to open'}`, roomCode: g.roomCode,
+          preview: `${g.visibility === 'private' ? '🔒 ' : ''}${joined ? '' : 'Discover · '}${(g.memberCount ?? g.members.length) ? `${g.memberCount ?? g.members.length} member${(g.memberCount ?? g.members.length) === 1 ? '' : 's'}` : 'Tap to open'}`, roomCode: g.roomCode,
           time: (g as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenGroup(g),
         };
       }),
