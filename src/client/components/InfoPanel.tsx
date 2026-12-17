@@ -80,6 +80,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.4',
+    date: '17 December 2026',
+    notes: [
+      'Long chats open and scroll up faster: history now loads one page at a time from the server instead of reading the whole chat first',
+    ],
+  },
+  {
     version: '1.2.3',
     date: '17 December 2026',
     notes: [
