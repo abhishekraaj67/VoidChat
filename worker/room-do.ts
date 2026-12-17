@@ -162,6 +162,46 @@ export class RoomDurableObject {
     return merged.slice(-1000);
   }
 
+  /** Keyed page read: one reverse list of limit+1 keys instead of
+   *  loading the whole (<=1000) chatlog to slice 50 out of it on every
+   *  chat open / scroll-up. Keys are msg:<15-digit ts>:<dedupe>, so key
+   *  order is chronological; the cursor carries the oldest page key
+   *  (opaque to the client) and list `end` is exclusive, so the cursor
+   *  entry itself is never repeated. Returns null when the merged
+   *  legacy path must run instead: a legacy `chatlog` array exists
+   *  (merge/dedupe semantics), or the cursor is a pre-1.2.4 dedupe
+   *  cursor whose key we cannot know without a full scan. */
+  private async readChatlogPage(
+    limit: number,
+    before: string,
+  ): Promise<{ messages: Record<string, unknown>[]; hasMore: boolean; nextCursor: string | null } | null> {
+    const legacy = await this.state.storage.get<Record<string, unknown>[]>('chatlog');
+    if (legacy?.length) return null;
+    let end: string | undefined;
+    if (before) {
+      if (!before.startsWith('k:')) return null; // old dedupe cursor
+      try { end = decodeURIComponent(before.slice(2)); } catch { end = undefined; }
+      // A forged/garbled key must not widen the read beyond msg: or
+      // jump the window: anything that is not a msg: key behaves like
+      // the old unknown-cursor rule (newest page, never empty thread).
+      if (!end || !end.startsWith('msg:')) end = undefined;
+    }
+    const entries = await this.state.storage.list<Record<string, unknown>>({
+      prefix: 'msg:', reverse: true, limit: limit + 1, ...(end ? { end } : {}),
+    });
+    const desc = [...entries.entries()];
+    const hasMore = desc.length > limit;
+    const page = desc.slice(0, limit).reverse();
+    const messages = page.map(([, e]) => {
+      const { iv: _iv, ciphertext: _ct, ...rest } = e;
+      return rest;
+    });
+    return {
+      messages, hasMore,
+      nextCursor: hasMore && page.length ? `k:${encodeURIComponent(page[0][0])}` : null,
+    };
+  }
+
 
   /** Stored delete/edit: mutate the chatlog entry in place (tombstone for
    *  delete, so a retried /post with the same id cannot resurrect it and
@@ -443,6 +483,19 @@ export class RoomDurableObject {
       if (!this.userAllowed(request.headers.get('X-Username'))) {
         return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
       }
+      // Optional cursor pagination: ?limit=50&before=<cursor>. Without
+      // params the full (<=1000) history is returned, as before.
+      const limitRaw = Number(url.searchParams.get('limit'));
+      if (Number.isInteger(limitRaw) && limitRaw > 0) {
+        const limit = Math.min(limitRaw, 500);
+        const keyed = await this.readChatlogPage(limit, url.searchParams.get('before') || '');
+        if (keyed) {
+          return new Response(JSON.stringify({
+            roomCode: this.roomCode, count: keyed.messages.length, messages: keyed.messages,
+            hasMore: keyed.hasMore, nextCursor: keyed.nextCursor,
+          }), { headers: { 'Content-Type': 'application/json' } });
+        }
+      }
       const log = await this.readChatlog();
       // Never ship iv/ciphertext: the client renders plainText only, and
       // ciphertext entries could add megabytes to every room open.
@@ -450,9 +503,6 @@ export class RoomDurableObject {
         const { iv: _iv, ciphertext: _ct, ...rest } = e;
         return rest;
       });
-      // Optional cursor pagination: ?limit=50&before=<cursor>. Without
-      // params the full (<=1000) history is returned, as before.
-      const limitRaw = Number(url.searchParams.get('limit'));
       if (Number.isInteger(limitRaw) && limitRaw > 0) {
         const limit = Math.min(limitRaw, 500);
         const before = url.searchParams.get('before') || '';

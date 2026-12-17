@@ -7,7 +7,7 @@ export interface DurableObjectStorage {
   put<T = unknown>(key: string, value: T): Promise<void>;
   delete(key: string | string[]): Promise<boolean | number>;
   deleteAll(): Promise<void>;
-  list<T = unknown>(options?: { prefix?: string; limit?: number; startAfter?: string }): Promise<Map<string, T>>;
+  list<T = unknown>(options?: { prefix?: string; limit?: number; startAfter?: string; end?: string; reverse?: boolean }): Promise<Map<string, T>>;
   setAlarm(scheduledTime: number | Date): Promise<void>;
   getAlarm(): Promise<number | null>;
   deleteAlarm(): Promise<void>;
