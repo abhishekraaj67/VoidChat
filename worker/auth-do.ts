@@ -377,7 +377,7 @@ export class AuthDurableObject {
         const isAdmin = group.createdBy === username || (group.admins || []).includes(username);
         const allowed = !isBanned(group, username) && (group.members.includes(username) || isAdmin);
         return json({ allowed, known: true, kind: 'group', username,
-          canPost: allowed && (!group.onlyAdminsPost || isAdmin) });
+          canPost: allowed && (!group.onlyAdminsPost || isAdmin), isAdmin });
       }
       const channel = idx?.kind === 'channel'
         ? await this.state.storage.get<ChannelRecord>(`channel:${idx.id}`)
@@ -386,7 +386,7 @@ export class AuthDurableObject {
         const allowed = channel.subscribers.includes(username);
         // Channels are broadcast: only the owner posts.
         return json({ allowed, known: true, kind: 'channel', username,
-          canPost: channel.owner === username });
+          canPost: channel.owner === username, isAdmin: channel.owner === username });
       }
       return json({ allowed: false, canPost: false, known: false, username });
     }
@@ -683,6 +683,25 @@ export class AuthDurableObject {
       const isAdmin = group.admins.includes(me.username) || group.createdBy === me.username;
       const isMember = group.members.includes(me.username) || isAdmin;
       if (isBanned(group, me.username)) return json({ error: 'You were removed from this group by an admin' }, 403);
+      if (action === 'leave') {
+        // Telegram pattern: any member can leave; ownership passes to
+        // the next admin/member, last one out deletes the group.
+        if (!isMember) return json({ error: 'Members only' }, 403);
+        group.members = group.members.filter((m) => m.toLowerCase() !== me.username.toLowerCase());
+        group.admins = group.admins.filter((a) => a.toLowerCase() !== me.username.toLowerCase());
+        if (group.members.length === 0) {
+          await this.state.storage.delete(`group:${id}`);
+          if (group.inviteCode) await this.state.storage.delete(`invite:${group.inviteCode}`);
+          await this.state.storage.delete(`roomidx:${group.roomCode}`);
+          return json({ group: viewGroup(group, me.username), left: true, deleted: true, evict: me.username });
+        }
+        if (group.createdBy.toLowerCase() === me.username.toLowerCase()) {
+          group.createdBy = group.admins[0] || group.members[0];
+          if (!group.admins.includes(group.createdBy)) group.admins.push(group.createdBy);
+        }
+        await this.state.storage.put(`group:${id}`, group);
+        return json({ group: viewGroup(group, me.username), left: true, evict: me.username });
+      }
       if (action === 'topic' && !isMember) return json({ error: 'Members only' }, 403);
       if (action === 'topic') {
         if (!target) return json({ error: 'Topic name required' }, 400);

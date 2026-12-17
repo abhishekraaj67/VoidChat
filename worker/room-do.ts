@@ -591,6 +591,22 @@ export class RoomDurableObject {
       return new Response(JSON.stringify({ ok: true, messageId }), { headers: { 'Content-Type': 'application/json' } });
     }
 
+    if (url.pathname === '/clear-history' && request.method === 'POST') {
+      // Clear chat history / Delete chat (Telegram pattern): worker
+      // gates group/channel to admin/owner; personal/saved rooms are
+      // gated by allowedUsers here. History + attachments die for all.
+      if (!this.isInitialized() || this.isExpired()) {
+        return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+      }
+      const username = (request.headers.get('X-Username') || '').slice(0, 60);
+      if (!username) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      if (!this.userAllowed(username)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      await this.enqueueWrite(async () => { await this.clearStoredHistory(); });
+      await this.touchActivity();
+      this.broadcast({ type: 'history-cleared', senderName: username, expiresAt: this.expiresAt() });
+      return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } });
+    }
+
     if (url.pathname === '/attachment') {
       if (!this.isInitialized() || this.isExpired()) {
         return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });

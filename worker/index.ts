@@ -461,7 +461,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     }
 
     // Match /api/rooms/:code or /api/rooms/:code/(ws|info)
-    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|attachment|delete-message|edit-message))?$/);
+    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|attachment|delete-message|edit-message|clear-history))?$/);
     if (match) {
       const rawCode = match[1];
       const action = match[2] || 'info';
@@ -532,7 +532,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         return new Response(JSON.stringify({ error: 'Could not create room. Please retry.' }), { status: 503, headers });
       }
 
-      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'attachment' || action === 'delete-message' || action === 'edit-message') {
+      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'attachment' || action === 'delete-message' || action === 'edit-message' || action === 'clear-history') {
         const auth = await verifyAuth(request, env);
         if (!auth) {
           const headers = new Headers({ 'Content-Type': 'application/json' });
@@ -548,6 +548,9 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         applySecurityHeaders(gateHeaders, effectiveCorsOrigin);
         if (access.known && !access.allowed) {
           return new Response(JSON.stringify({ error: 'Join this group/channel first' }), { status: 403, headers: gateHeaders });
+        }
+        if (access.known && action === 'clear-history' && !(access as { isAdmin?: boolean }).isAdmin) {
+          return new Response(JSON.stringify({ error: 'Only admins/the channel owner can clear history here' }), { status: 403, headers: gateHeaders });
         }
         if (access.known && (action === 'post' || action === 'poll') && !access.canPost) {
           return new Response(JSON.stringify({ error: 'Only admins/the channel owner can post here' }), { status: 403, headers: gateHeaders });
