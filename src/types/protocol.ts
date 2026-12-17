@@ -159,6 +159,12 @@ export type ServerMessage =
       expiresAt?: number;
     }
   | {
+      /** Admin/owner cleared stored history for everyone. */
+      type: 'history-cleared';
+      senderName: string;
+      expiresAt?: number;
+    }
+  | {
       /** Phase 3: live poll results. */
       type: 'poll-update';
       pollId: string;
