@@ -503,7 +503,8 @@ export class AuthDurableObject {
       const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 500, 1), 500);
       const offset = Math.max(Number(url.searchParams.get('offset')) || 0, 0);
       const users = [...idx.values()]
-        .filter((u) => !u.endsWith('_bot') && (!q || u.toLowerCase().includes(q))).sort()
+        .filter((u) => !u.endsWith('_bot') && (!q || u.toLowerCase().includes(q)))
+        .sort((a, b) => Number(b.toLowerCase() === q) - Number(a.toLowerCase() === q) || a.localeCompare(b))
         .slice(offset, offset + limit);
       return json({ users });
     }
@@ -578,7 +579,7 @@ export class AuthDurableObject {
           return json({ error: 'This group is private — an invite link is required' }, 403);
         }
       }
-      if (username && !group.members.includes(username)) {
+      if (username && !group.members.some((m) => m.toLowerCase() === username.toLowerCase())) {
         group.members.push(username);
         await this.state.storage.put(`group:${id}`, group);
       }
@@ -638,12 +639,20 @@ export class AuthDurableObject {
           // Adding by username is an invite: admin-only, like the link.
           if (!/^[A-Za-z0-9_]{3,24}$/.test(target)) return json({ error: 'Username required' }, 400);
           if (isBanned(group, tgt)) return json({ error: 'This user is banned from the group — unban first' }, 403);
-          if (!group.members.some((m) => m.toLowerCase() === tgt.toLowerCase())) group.members.push(tgt);
+          // Original signup case wins: adding 'abhishek' when the account
+          // is 'Abhishek' must not create a second, case-variant member.
+          const account = await this.state.storage.get<Account>(`user:${tgt.toLowerCase()}`);
+          if (!account) return json({ error: 'User not found' }, 404);
+          const memberName = account.username;
+          if (!group.members.some((m) => m.toLowerCase() === memberName.toLowerCase())) group.members.push(memberName);
         }
         else if (action === 'promote' && tgt) {
           if (isBanned(group, tgt)) return json({ error: 'This user is banned from the group — unban first' }, 403);
-          if (!group.admins.includes(tgt)) group.admins.push(tgt);
-          if (!group.members.includes(tgt)) group.members.push(tgt);
+          const account = await this.state.storage.get<Account>(`user:${tgt.toLowerCase()}`);
+          if (!account && !canonical) return json({ error: 'User not found' }, 404);
+          const memberName = account?.username || tgt;
+          if (!group.admins.some((a) => a.toLowerCase() === memberName.toLowerCase())) group.admins.push(memberName);
+          if (!group.members.some((m) => m.toLowerCase() === memberName.toLowerCase())) group.members.push(memberName);
         }
         else if (action === 'demote' && tgt) group.admins = group.admins.filter((a) => a !== tgt);
         else if (action === 'remove' && tgt) {
@@ -903,9 +912,6 @@ export class AuthDurableObject {
       .filter((g) => !isBanned(g, username) && (g.visibility !== 'private' || (g.members || []).includes(username) || g.createdBy === username))
       .map((g) => viewGroup(g, username))
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    if (!groups.some((g) => g.id === 'TEAM12')) {
-      groups.unshift({ id: 'TEAM12', name: 'TEAM12', createdBy: 'Manager 12', members: [], admins: [], topics: [], inviteCode: undefined, memberCount: 0, roomCode: 'TEAM12' });
-    }
     return groups;
   }
 
