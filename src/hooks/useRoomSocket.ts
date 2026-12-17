@@ -316,36 +316,28 @@ export function useRoomSocket({
     return next;
   }, []);
 
-  // Download one stored attachment into its message. Failure is
-  // visible state (attachmentLoadFailed + pendingAttachment kept for
-  // retry), never a silent empty bubble. Room-switch safe.
-  const loadStoredAttachment = useCallback(
-    (messageId: string, att: { name: string; size: number; type: string; ref: string; chunks: number }, code: string) => {
-      updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId
-        ? { ...i, pendingAttachment: att, attachmentLoadFailed: false } : i));
-      void getStoredAttachment(code, att.ref, att.chunks).then((dataUrl) => {
-        if (roomCodeRef.current !== code) return;
-        updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId && !i.isDeleted
-          ? { ...i, attachment: { name: att.name, size: att.size, type: att.type, dataUrl }, pendingAttachment: undefined, attachmentLoadFailed: false } : i));
-      }).catch(() => {
-        if (roomCodeRef.current !== code) return;
-        updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId && !i.attachment && !i.isDeleted
-          ? { ...i, pendingAttachment: att, attachmentLoadFailed: true } : i));
-      });
-    },
-    [updateTimeline]
-  );
 
-  const retryAttachmentLoad = useCallback(
-    (messageId: string) => {
-      const message = timelineRef.current.find(
-        (item): item is TimelineItem & ChatMessage => item.kind === 'message' && item.id === messageId
-      );
-      if (!message?.pendingAttachment || message.attachment) return;
-      loadStoredAttachment(messageId, message.pendingAttachment, roomCodeRef.current);
-    },
-    [loadStoredAttachment]
-  );
+  // Stored attachment download with visible state: a failure marks the
+  // bubble (name/size + Retry) instead of silently leaving it empty.
+  const loadStoredAttachment = useCallback((messageId: string, att: { name: string; size: number; type: string; ref: string; chunks: number }, code: string) => {
+    updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId && !i.attachment
+      ? { ...i, pendingAttachment: att, attachmentLoadFailed: false } : i));
+    void getStoredAttachment(code, att.ref, att.chunks).then((dataUrl) => {
+      if (roomCodeRef.current !== code) return;
+      updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId
+        ? { ...i, attachment: { name: att.name, size: att.size, type: att.type, dataUrl }, pendingAttachment: undefined, attachmentLoadFailed: false } : i));
+    }).catch(() => {
+      if (roomCodeRef.current !== code) return;
+      updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId
+        ? { ...i, pendingAttachment: att, attachmentLoadFailed: true } : i));
+    });
+  }, [updateTimeline]);
+
+  const retryAttachmentLoad = useCallback((messageId: string) => {
+    const message = timelineRef.current.find((i): i is TimelineItem & ChatMessage => i.kind === 'message' && i.id === messageId);
+    if (!message?.pendingAttachment || message.attachment) return;
+    loadStoredAttachment(messageId, message.pendingAttachment, roomCodeRef.current);
+  }, [loadStoredAttachment]);
 
   const setTimeline = useCallback(
     (next: TimelineItem[]) => {
@@ -1389,7 +1381,7 @@ export function useRoomSocket({
               // senderName is the verified username on stored copies.
               if ((item.senderName || '').toLowerCase() !== frame.senderName.toLowerCase() && !item.isOwn) return item;
               if (frame.deleted) {
-                return { ...item, isDeleted: true, text: undefined, attachment: undefined, pendingAttachment: undefined, attachmentLoadFailed: false, replyTo: undefined, reactions: {}, isPinned: false };
+                return { ...item, isDeleted: true, text: undefined, attachment: undefined, replyTo: undefined, reactions: {}, isPinned: false };
               }
               return item.isDeleted ? item : { ...item, text: frame.text, isEdited: true };
             })
@@ -1695,23 +1687,23 @@ export function useRoomSocket({
         messageType: (m.attachment ? 'file' : 'text') as 'file' | 'text',
         isVoiceNote: m.isVoiceNote, voiceDurationSec: m.voiceDurationSec,
         isEdited: m.isEdited === true, isDeleted: m.deleted === true,
+        pendingAttachment: m.attachment || undefined,
         timestamp: m.timestamp,
         // displayName here is the account username; also accept the
         // ephemeral participantId for same-tab stored posts.
         isOwn: Boolean(displayNameRef.current) && m.senderName.toLowerCase() === displayNameRef.current.toLowerCase(),
         status: 'sent' as const,
         reactions: {},
-        pendingAttachment: m.deleted ? undefined : m.attachment || undefined,
       }));
     if (fresh.length > 0) {
       updateTimeline((prev) => [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp));
       for (const m of history) {
-        if (!m.attachment || m.deleted || existingIds.has(m.messageId)) continue;
+        if (!m.attachment || existingIds.has(m.messageId)) continue;
         loadStoredAttachment(m.messageId, m.attachment, code);
       }
     }
     return fresh.length;
-  }, [loadStoredAttachment, participantId, updateTimeline]);
+  }, [participantId, updateTimeline, loadStoredAttachment]);
 
   // Scroll-load: fetch the next older page. The cursor comes from the
   // server response (not visible messages), so pages of encrypted-only
