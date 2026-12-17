@@ -27,7 +27,7 @@ export function useFocusTrap<T extends HTMLElement>(active = true) {
     // Move focus in, but never steal it from an autofocused field the
     // dialog itself already focused.
     if (!root.contains(document.activeElement)) {
-      const first = root.querySelector<HTMLElement>('[data-autofocus]') ?? focusables(root)[0];
+      const first = (root.matches('[data-autofocus]') ? root : root.querySelector<HTMLElement>('[data-autofocus]')) ?? focusables(root)[0];
       (first ?? root).focus({ preventScroll: true });
     }
     const onKey = (e: KeyboardEvent) => {
@@ -37,9 +37,9 @@ export function useFocusTrap<T extends HTMLElement>(active = true) {
       const first = items[0];
       const last = items[items.length - 1];
       const current = document.activeElement;
-      if (e.shiftKey && (current === first || !root.contains(current))) {
+      if (e.shiftKey && (current === first || current === root || !root.contains(current))) {
         e.preventDefault(); last.focus({ preventScroll: true });
-      } else if (!e.shiftKey && (current === last || !root.contains(current))) {
+      } else if (!e.shiftKey && (current === last || current === root || !root.contains(current))) {
         e.preventDefault(); first.focus({ preventScroll: true });
       }
     };

@@ -29,7 +29,7 @@ import {
   RoomMode,
 } from '../types/protocol.ts';
 import { AadMetadata } from '../crypto/types.ts';
-import { getWebSocketUrl, getRoomHistory, postStoredMessage, getStoredAttachment } from '../services/api.ts';
+import { getWebSocketUrl, getRoomHistory, postStoredMessage, getStoredAttachment, deleteStoredMessage, editStoredMessage } from '../services/api.ts';
 import { safeGet } from '../utils/storage.ts';
 import { useCryptoSession } from './useCryptoSession.ts';
 // Defined here (not imported from a UI component) to keep the hook layer
@@ -184,6 +184,18 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
         isVoiceNote: raw.isVoiceNote === true,
         voiceDurationSec: isNum(raw.voiceDurationSec) ? raw.voiceDurationSec : undefined,
       };
+    case 'stored-message-update':
+      if (!isStr(raw.messageId, 128) || !isStr(raw.senderName, 64)) return null;
+      if (raw.deleted !== true && !isStr(raw.text, 10_000)) return null;
+      return {
+        type: 'stored-message-update',
+        messageId: raw.messageId,
+        senderName: raw.senderName,
+        deleted: raw.deleted === true,
+        text: isStr(raw.text, 10_000) ? raw.text : undefined,
+        isEdited: raw.isEdited === true,
+        expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined,
+      };
     case 'poll-update':
       if (!isStr(raw.pollId, 128) || !Array.isArray(raw.votes)) return null;
       return {
@@ -303,37 +315,6 @@ export function useRoomSocket({
     setTimelineState(next);
     return next;
   }, []);
-
-  // Download one stored attachment into its message. Failure is
-  // visible state (attachmentLoadFailed + pendingAttachment kept for
-  // retry), never a silent empty bubble. Room-switch safe.
-  const loadStoredAttachment = useCallback(
-    (messageId: string, att: { name: string; size: number; type: string; ref: string; chunks: number }, code: string) => {
-      updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId
-        ? { ...i, pendingAttachment: att, attachmentLoadFailed: false } : i));
-      void getStoredAttachment(code, att.ref, att.chunks).then((dataUrl) => {
-        if (roomCodeRef.current !== code) return;
-        updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId
-          ? { ...i, attachment: { name: att.name, size: att.size, type: att.type, dataUrl }, pendingAttachment: undefined, attachmentLoadFailed: false } : i));
-      }).catch(() => {
-        if (roomCodeRef.current !== code) return;
-        updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId && !i.attachment
-          ? { ...i, pendingAttachment: att, attachmentLoadFailed: true } : i));
-      });
-    },
-    [updateTimeline]
-  );
-
-  const retryAttachmentLoad = useCallback(
-    (messageId: string) => {
-      const message = timelineRef.current.find(
-        (item): item is TimelineItem & ChatMessage => item.kind === 'message' && item.id === messageId
-      );
-      if (!message?.pendingAttachment || message.attachment) return;
-      loadStoredAttachment(messageId, message.pendingAttachment, roomCodeRef.current);
-    },
-    [loadStoredAttachment]
-  );
 
   const setTimeline = useCallback(
     (next: TimelineItem[]) => {
@@ -1360,12 +1341,33 @@ export function useRoomSocket({
             kind: 'message' as const, id: frame.messageId, senderId: frame.senderId,
             senderName: frame.senderName || 'Unknown', text: frame.text || undefined,
             messageType: (frame.attachment ? 'file' : 'text') as 'file' | 'text', timestamp: frame.timestamp,
-            isOwn: false, status: 'sent' as const, reactions: {},
+            isOwn: Boolean(displayNameRef.current) && (frame.senderName || '').toLowerCase() === displayNameRef.current.toLowerCase(), status: 'sent' as const, reactions: {},
             isVoiceNote: frame.isVoiceNote, voiceDurationSec: frame.voiceDurationSec,
-            pendingAttachment: frame.attachment || undefined,
           };
           updateTimeline((prev) => [...prev, baseItem].sort((a, b) => a.timestamp - b.timestamp));
-          if (frame.attachment) loadStoredAttachment(frame.messageId, frame.attachment, roomCode);
+          if (frame.attachment) {
+            const att = frame.attachment;
+            void getStoredAttachment(roomCode, att.ref, att.chunks).then((dataUrl) => {
+              updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === frame.messageId
+                ? { ...i, attachment: { name: att.name, size: att.size, type: att.type, dataUrl } } : i));
+            }).catch(() => undefined);
+          }
+          return;
+        }
+        case 'stored-message-update': {
+          updateExpiresAt(frame.expiresAt);
+          updateTimeline((prev) =>
+            prev.map((item) => {
+              if (item.kind !== 'message' || item.id !== frame.messageId) return item;
+              // Only the original sender may change a stored message;
+              // senderName is the verified username on stored copies.
+              if ((item.senderName || '').toLowerCase() !== frame.senderName.toLowerCase() && !item.isOwn) return item;
+              if (frame.deleted) {
+                return { ...item, isDeleted: true, text: undefined, attachment: undefined, replyTo: undefined, reactions: {}, isPinned: false };
+              }
+              return item.isDeleted ? item : { ...item, text: frame.text, isEdited: true };
+            })
+          );
           return;
         }
         case 'poll-update': {
@@ -1657,7 +1659,7 @@ export function useRoomSocket({
   const ingestHistoryPage = useCallback((history: Awaited<ReturnType<typeof getRoomHistory>>['messages'], code: string): number => {
     const existingIds = new Set(timelineRef.current.filter((i) => i.kind === 'message').map((i) => i.id));
     const fresh: TimelineItem[] = history
-      .filter((m) => (m.plainText || m.attachment) && !existingIds.has(m.messageId))
+      .filter((m) => (m.plainText || m.attachment || m.deleted) && !existingIds.has(m.messageId))
       .map((m) => ({
         kind: 'message' as const,
         id: m.messageId,
@@ -1666,23 +1668,28 @@ export function useRoomSocket({
         text: (m.plainText as string) || undefined,
         messageType: (m.attachment ? 'file' : 'text') as 'file' | 'text',
         isVoiceNote: m.isVoiceNote, voiceDurationSec: m.voiceDurationSec,
+        isEdited: m.isEdited === true, isDeleted: m.deleted === true,
         timestamp: m.timestamp,
         // displayName here is the account username; also accept the
         // ephemeral participantId for same-tab stored posts.
         isOwn: Boolean(displayNameRef.current) && m.senderName.toLowerCase() === displayNameRef.current.toLowerCase(),
         status: 'sent' as const,
         reactions: {},
-        pendingAttachment: m.attachment || undefined,
       }));
     if (fresh.length > 0) {
       updateTimeline((prev) => [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp));
       for (const m of history) {
         if (!m.attachment || existingIds.has(m.messageId)) continue;
-        loadStoredAttachment(m.messageId, m.attachment, code);
+        const att = m.attachment;
+        void getStoredAttachment(code, att.ref, att.chunks).then((dataUrl) => {
+          if (roomCodeRef.current !== code) return;
+          updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === m.messageId
+            ? { ...i, attachment: { name: att.name, size: att.size, type: att.type, dataUrl } } : i));
+        }).catch(() => undefined);
       }
     }
     return fresh.length;
-  }, [loadStoredAttachment, participantId, updateTimeline]);
+  }, [participantId, updateTimeline]);
 
   // Scroll-load: fetch the next older page. The cursor comes from the
   // server response (not visible messages), so pages of encrypted-only
@@ -2019,7 +2026,7 @@ export function useRoomSocket({
       const target = timelineRef.current.find((item) => item.kind === 'message' && item.id === messageId);
       // History copies carry senderId=username, live copies the
       // ephemeral participantId — isOwn covers both (menu uses it too).
-      if (!target || target.kind !== 'message' || !(target.senderId === participantId || target.isOwn) || target.isDeleted) return;
+      if (!target || target.kind !== 'message' || !(target.senderId === participantId || target.isOwn || (displayNameRef.current && target.senderName.toLowerCase() === displayNameRef.current.toLowerCase())) || target.isDeleted) return;
       const previousText = target.text;
       const wasEdited = target.isEdited;
       updateTimeline((prev) =>
@@ -2029,17 +2036,23 @@ export function useRoomSocket({
             : item
         )
       );
-      await dispatchAction({ version: 2, kind: 'edit', messageId, newText: trimmed }, () =>
+      const rollback = () =>
         updateTimeline((prev) =>
           prev.map((item) =>
             item.kind === 'message' && item.id === messageId && item.text === trimmed
               ? { ...item, text: previousText, isEdited: wasEdited }
               : item
           )
-        )
-      );
+        );
+      if (storedChat) {
+        // Server-side edit: survives reload, reaches offline members.
+        try { await editStoredMessage(roomCode, messageId, trimmed); }
+        catch { rollback(); showError('Edit save nahi hua. Connection check karke dobara try karo.'); }
+        return;
+      }
+      await dispatchAction({ version: 2, kind: 'edit', messageId, newText: trimmed }, rollback);
     },
-    [dispatchAction, participantId, updateTimeline]
+    [dispatchAction, participantId, roomCode, showError, storedChat, updateTimeline]
   );
 
   const sendDelete = useCallback(
@@ -2049,7 +2062,7 @@ export function useRoomSocket({
         return;
       }
       const target = timelineRef.current.find((item) => item.kind === 'message' && item.id === messageId);
-      if (!target || target.kind !== 'message' || !(target.senderId === participantId || target.isOwn)) return;
+      if (!target || target.kind !== 'message' || !(target.senderId === participantId || target.isOwn || (displayNameRef.current && target.senderName.toLowerCase() === displayNameRef.current.toLowerCase()))) return;
       const previousItem = target;
       updateTimeline((prev) =>
         prev.map((item) =>
@@ -2058,19 +2071,23 @@ export function useRoomSocket({
             : item
         )
       );
-      await dispatchAction(
-        { version: 2, kind: 'delete', messageId, deleteType: 'everyone' },
-        () =>
-          updateTimeline((prev) =>
-            prev.map((item) =>
-              item.kind === 'message' && item.id === messageId && item.isDeleted
-                ? previousItem
-                : item
-            )
+      const rollback = () =>
+        updateTimeline((prev) =>
+          prev.map((item) =>
+            item.kind === 'message' && item.id === messageId && item.isDeleted
+              ? previousItem
+              : item
           )
-      );
+        );
+      if (storedChat) {
+        // Server tombstone: deleted for everyone, reload par wapas nahi.
+        try { await deleteStoredMessage(roomCode, messageId); }
+        catch { rollback(); showError('Delete save nahi hua. Connection check karke dobara try karo.'); }
+        return;
+      }
+      await dispatchAction({ version: 2, kind: 'delete', messageId, deleteType: 'everyone' }, rollback);
     },
-    [dispatchAction, participantId, updateTimeline]
+    [dispatchAction, participantId, roomCode, showError, storedChat, updateTimeline]
   );
 
   const sendPin = useCallback(
@@ -2239,7 +2256,6 @@ export function useRoomSocket({
     disappearingTtlMs,
     sendMessage,
     retrySendMessage,
-    retryAttachmentLoad,
     sendReaction,
     sendEdit,
     sendDelete,
