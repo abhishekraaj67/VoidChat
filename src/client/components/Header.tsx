@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bell, BellOff, Bookmark, Info, LogOut, MoreVertical, Phone, Search } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, Bookmark, Eraser, Info, LogOut, MoreVertical, Phone, Search, Trash2 } from 'lucide-react';
 import { getChatInitials } from '../../utils/format.ts';
 
 interface HeaderProps {
@@ -15,6 +15,8 @@ interface HeaderProps {
   onLeave: () => void;
   onBack?: () => void;
   onOpenInfo?: () => void;
+  onClearHistory?: () => void;
+  onDeleteChat?: () => void;
   embedded?: boolean;
   // Legacy props accepted so callers do not break; never rendered.
   [key: string]: unknown;
@@ -23,7 +25,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   roomCode, chatTitle, chatSubtitle, chatKind = 'chat', isGroup,
   participantCount, onToggleSearch, onStartCall, canCall = false,
-  onLeave, onBack, onOpenInfo, embedded = false,
+  onLeave, onBack, onOpenInfo, onClearHistory, onDeleteChat, embedded = false,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [muted, setMuted] = useState<boolean>(() => {
@@ -103,6 +105,18 @@ export const Header: React.FC<HeaderProps> = ({
                 {muted ? <Bell className="w-5 h-5 text-[#8B9BAB]" /> : <BellOff className="w-5 h-5 text-[#8B9BAB]" />}
                 {muted ? 'Unmute' : 'Mute'}
               </button>
+              {onClearHistory && (
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onClearHistory(); }}
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-[15px] text-white hover:bg-[#202B36] cursor-pointer text-left">
+                  <Eraser className="w-5 h-5 text-[#8B9BAB]" /> Clear history
+                </button>
+              )}
+              {onDeleteChat && (
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onDeleteChat(); }}
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-[15px] text-rose-400 hover:bg-[#202B36] cursor-pointer text-left">
+                  <Trash2 className="w-5 h-5" /> Delete chat
+                </button>
+              )}
               <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onLeave(); }}
                 className="w-full flex items-center gap-3 px-4 py-2.5 text-[15px] text-rose-400 hover:bg-[#202B36] cursor-pointer text-left">
                 <LogOut className="w-5 h-5" /> {leaveLabel}

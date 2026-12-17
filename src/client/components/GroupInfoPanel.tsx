@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { listGroups, manageGroup, ChatGroup } from '../../services/api.ts';
+import { clearChatHistory, listGroups, manageGroup, ChatGroup } from '../../services/api.ts';
 import { TimelineItem } from '../../types/protocol.ts';
 import { VoiceNotePlayer } from './VoiceNotePlayer.tsx';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
@@ -21,6 +21,9 @@ interface GroupInfoPanelProps {
   loadingOlderHistory?: boolean;
   onLoadOlder?: () => void;
   onClose: () => void;
+  /** After leaving the group / clearing history from this panel. */
+  onLeftGroup?: () => void;
+  onHistoryCleared?: () => void;
 }
 
 /** Telegram Info & Shared Media panel: members, admins, permissions, topics, invite link, Media/Files/Links/Voice tabs. */
@@ -36,6 +39,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   loadingOlderHistory = false,
   onLoadOlder,
   onClose,
+  onLeftGroup,
+  onHistoryCleared,
 }) => {
   const trapRef = useFocusTrap<HTMLDivElement>();
   const [group, setGroup] = useState<ChatGroup | null>(null);
@@ -192,13 +197,14 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                       )}
                     </div>
                   ))}
+                  <h4 className="font-medium text-sm mt-3 mb-1">Add member</h4>
                   {isAdmin ? (
-                    <div className="flex gap-2 mt-2">
-                      <input value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="Add member username (admin only)" aria-label="Add member username" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                    <div className="flex gap-2">
+                      <input value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="Username" aria-label="Add member username" className="flex-1 min-w-0 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
                       <button type="button" disabled={actBusy} className="bg-[#3390EC] rounded-xl px-3 cursor-pointer disabled:opacity-50" onClick={() => { const name = addName.trim(); if (name) void act('add', name).then((ok) => { if (ok) setAddName(''); }); }}>Add</button>
                     </div>
                   ) : (
-                    <p className="text-xs text-[#8B9BAB] mt-2">Only admins can add members and view the invite link.</p>
+                    <p className="text-xs text-[#8B9BAB]">Only admins can add members and view the invite link. Ask an admin to add someone.</p>
                   )}
                   {isAdmin && (group.banned || []).length > 0 && (
                     <div className="mt-3">
@@ -259,6 +265,18 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                     {group?.visibility !== 'private' && <p className="text-xs text-[#8B9BAB] mt-1">This group is public — anyone (except banned users) can join from the group list. Only admins can see the invite link. Make it private to require the link; the old link will reset automatically.</p>}
                   </div>
                 )}
+                <div className="border-t border-black/30 pt-3 space-y-2">
+                  {isAdmin && (
+                    <button type="button" disabled={actBusy} className="block w-full text-left text-[15px] text-rose-400 cursor-pointer disabled:opacity-50"
+                      onClick={() => setConfirm({ title: 'Clear history?', description: 'All messages and files in this group will be deleted for everyone. This cannot be undone.', confirmLabel: 'Clear history', run: () => { void clearChatHistory(roomCode).then(() => { setNote('History cleared ✓'); onHistoryCleared?.(); }).catch((e) => setNote(e instanceof Error ? e.message : 'Failed')); } })}>
+                      Clear history
+                    </button>
+                  )}
+                  <button type="button" disabled={actBusy} className="block w-full text-left text-[15px] text-rose-400 cursor-pointer disabled:opacity-50"
+                    onClick={() => setConfirm({ title: 'Leave group?', description: group.createdBy === username ? 'You are the owner — ownership will pass to the next admin or member. You will stop receiving messages from this group.' : 'You will stop receiving messages from this group. An admin can add you back.', confirmLabel: 'Leave group', run: () => { void act('leave').then((ok) => { if (ok) { onClose(); onLeftGroup?.(); } }); } })}>
+                    Leave group
+                  </button>
+                </div>
               </>
             )}
             </>

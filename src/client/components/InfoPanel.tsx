@@ -80,6 +80,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.0',
+    date: '17 December 2026',
+    notes: [
+      'Leave group: any member can leave from Group info; ownership passes to the next admin or member',
+      'Clear history and Delete chat with confirmation: personal and Saved chats from the chat menu, groups from Group info (admins only)',
+      'Add member section is clearly labelled in Group info; remaining Hinglish error messages are now English',
+    ],
+  },
+  {
     version: '1.1.10',
     date: '17 December 2026',
     notes: [

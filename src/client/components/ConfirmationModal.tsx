@@ -33,11 +33,11 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
         onClick={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
         <h2 id="confirm-title" className="text-[17px] font-semibold">{title}</h2>
         <p className="text-[15px] text-[#8B9BAB] mt-2 leading-relaxed">{description}</p>
-        <div className="flex items-center justify-end gap-2 mt-5">
+        <div className="flex flex-wrap items-center justify-end gap-2 mt-5">
           <button ref={cancelRef} data-autofocus type="button" onClick={onClose}
-            className="px-4 py-2 rounded-lg text-[15px] font-medium text-[#6AB3F3] hover:bg-[#202B36] cursor-pointer">{cancelLabel}</button>
+            className="px-4 py-2 rounded-lg text-[15px] font-medium text-[#6AB3F3] hover:bg-[#202B36] cursor-pointer max-w-full truncate">{cancelLabel}</button>
           <button type="button" onClick={() => { onConfirm(); onClose(); }}
-            className="px-4 py-2 rounded-lg text-[15px] font-medium text-rose-400 hover:bg-[#202B36] cursor-pointer">{confirmLabel}</button>
+            className="px-4 py-2 rounded-lg text-[15px] font-medium text-rose-400 hover:bg-[#202B36] cursor-pointer max-w-full truncate">{confirmLabel}</button>
         </div>
       </div>
     </div>
