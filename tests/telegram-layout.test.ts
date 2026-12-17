@@ -32,7 +32,7 @@ describe('Telegram Desktop layout, no old-brand remnants', () => {
   it('lists require auth; no test-name filtering in production', () => {
     const w = read('worker/auth-do.ts');
     expect(w).not.toContain('isTestName');
-    expect(w).toContain('TEAM12');
+    expect(w).not.toContain("groups.unshift({ id: 'TEAM12'");
   });
   it('leave dialog simple', () => {
     const p = read('src/client/pages/ChatRoomPage.tsx');
