@@ -84,7 +84,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       if (!alive) return;
       setEmojiStatus(p.emojiStatus); setBlockedUsers(p.blocked || []);
       try { if (p.emojiStatus) localStorage.setItem(emojiCacheKey, p.emojiStatus); else localStorage.removeItem(emojiCacheKey); } catch { /* cache only */ }
-    }).catch(() => undefined);
+    }).catch(() => { if (alive) setError('Profile could not load — your blocked list may be out of date.'); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [username]);
@@ -103,6 +103,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [users, setUsers] = useState<string[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
   const [storyView, setStoryView] = useState<Story | null>(null);
+  const [storyPhotoError, setStoryPhotoError] = useState(false);
   const [storyComposeOpen, setStoryComposeOpen] = useState(false);
   const [storyText, setStoryText] = useState('');
   const [storyBusy, setStoryBusy] = useState(false);
@@ -186,7 +187,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const rowLongPress = useLongPress({ onLongPress: (key) => setRowMenu(key) });
   useBackClose(rowMenu !== null, () => setRowMenu(null));
 
-  useEffect(() => { listStories().then(setStories).catch(() => setError('Stories could not load — pull to retry.')); }, []);
+  useEffect(() => { listStories().then(setStories).catch(() => setError('Stories could not load — reopen the app to retry.')); }, []);
   useEffect(() => {
     let alive = true;
     setLoading(true); setLoadError(false);
@@ -678,11 +679,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="flex gap-2 mt-3 overflow-x-auto">
                   {stories.map((st) => (
                     <button key={st.id} type="button" onClick={() => {
-                        setStoryView(st);
+                        setStoryView(st); setStoryPhotoError(false);
                         if (st.hasPhoto && !st.photo) {
                           getStory(st.id).then((full) => {
                             if (full) setStoryView((cur) => (cur && cur.id === full.id ? full : cur));
-                          }).catch(() => undefined);
+                            else setStoryPhotoError(true);
+                          }).catch(() => setStoryPhotoError(true));
                         }
                       }} className="shrink-0 text-center cursor-pointer" title={st.username}>
                       <span className="tc-avatar w-11 h-11 rounded-full border-2 border-[#3390EC] bg-[#242F3D] text-white flex items-center justify-center text-xs font-bold overflow-hidden">
@@ -694,7 +696,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               )}
             </div>
             <div className="py-1.5">
-              {drawerItem(<CircleUserRound className="w-[22px] h-[22px]" />, 'My Profile', () => { setDrawerOpen(false); setProfileOpen(true); getProfile().then(setMyProfile).catch(() => undefined); })}
+              {drawerItem(<CircleUserRound className="w-[22px] h-[22px]" />, 'My Profile', () => { setDrawerOpen(false); setProfileOpen(true); getProfile().then(setMyProfile).catch(() => setError('Profile could not load — try again.')); })}
               {drawerItem(<Pencil className="w-[22px] h-[22px]" />, 'New Chat', () => { setDrawerOpen(false); setNewChatOpen(true); })}
               {drawerItem(<Users className="w-[22px] h-[22px]" />, 'New Group', () => { setCreating('group'); setDrawerOpen(false); })}
               {drawerItem(<Megaphone className="w-[22px] h-[22px]" />, 'New Channel', () => { setCreating('channel'); setDrawerOpen(false); })}
@@ -736,7 +738,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="text-sm font-semibold">{storyView.username} <span className="text-[#8B9BAB] font-normal">{new Date(storyView.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>
             {storyView.photo
               ? <img src={storyView.photo} alt="" loading="lazy" className="mt-4 rounded-xl object-cover flex-1 min-h-0" />
-              : storyView.hasPhoto && <p className="mt-4 text-sm text-[#8B9BAB]">Loading photo…</p>}
+              : storyView.hasPhoto && <p role={storyPhotoError ? 'alert' : undefined} className="mt-4 text-sm text-[#8B9BAB]">{storyPhotoError ? 'Photo could not load — close and try again.' : 'Loading photo…'}</p>}
             <p className="m-auto text-2xl text-center whitespace-pre-wrap">{storyView.text}</p>
             <button type="button" onClick={() => setStoryView(null)} className="bg-[#3390EC] rounded-full py-2 cursor-pointer">Close</button>
           </div>

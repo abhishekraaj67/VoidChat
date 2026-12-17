@@ -312,10 +312,20 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   // never overwrite or close the modal the user has since opened.
   const forwardGen = useRef(0);
   const forwardTimer = useRef<number | undefined>(undefined);
+  const noteTimer = useRef<number | undefined>(undefined);
+  // Status notes (forwarded / poll failed) are transient: they used to
+  // stick above the composer forever, even after a later success.
+  const showNote = useCallback((text: string) => {
+    window.clearTimeout(noteTimer.current);
+    setForwardNote(text);
+    if (text) noteTimer.current = window.setTimeout(() => setForwardNote(''), 5000);
+  }, []);
   const closeForward = useCallback(() => {
     if (forwardBusy) return; // busy forward owns the modal until it settles
     forwardGen.current += 1;
     window.clearTimeout(forwardTimer.current);
+    window.clearTimeout(noteTimer.current);
+    setForwardNote('');
     setForwardMsg(null);
   }, [forwardBusy]);
   const handleForward = useCallback((msg: ChatMessage) => {
@@ -356,12 +366,12 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       }
       await postStoredMessage(code, { messageId: forwardIntentRef.current.messageId, senderId: participantId, senderName: displayName, text: `[[FWD:${forwardMsg.senderName}]] ${forwardMsg.text}`, timestamp: Date.now() });
       if (gen !== forwardGen.current) return;
-      setForwardNote(`Forwarded to ${t.label.replace(/^\S+ /, '')} ✓`);
+      showNote(`Forwarded to ${t.label.replace(/^\S+ /, '')} ✓`);
       forwardTimer.current = window.setTimeout(() => { if (gen === forwardGen.current) setForwardMsg(null); }, 900);
     } catch {
       if (gen === forwardGen.current) setForwardNote('Forward failed — you may not be a member of that chat.');
     } finally { setForwardBusy(false); }
-  }, [forwardMsg, forwardBusy, displayName, participantId]);
+  }, [forwardMsg, forwardBusy, displayName, participantId, showNote]);
   // Stable request id per poll intent: retrying the same poll within a
   // minute reuses it, so the server dedupes instead of double-posting.
   const pollIntentRef = useRef<{ key: string; requestId: string; at: number }>({ key: '', requestId: '', at: 0 });
@@ -372,8 +382,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       pollIntentRef.current = { key, at: Date.now(), requestId: globalThis.crypto?.randomUUID?.() || `poll-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` };
     }
     createPoll(roomCode, question, options, displayName, participantId, pollIntentRef.current.requestId)
-      .catch(() => setForwardNote('Poll could not be created — try again.'));
-  }, [roomCode, displayName, participantId]);
+      .then(() => showNote(''))
+      .catch(() => showNote('Poll could not be created — try again.'));
+  }, [roomCode, displayName, participantId, showNote]);
 
   const handleOpenViewOnce = (imageUrl: string, senderName: string, messageId: string) => {
     const message = timeline.find((item) => item.kind === 'message' && item.id === messageId);

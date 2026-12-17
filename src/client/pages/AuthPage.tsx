@@ -33,7 +33,13 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
       else safeRemove('local', 'voidchat-token');
       onAuth(data.username, data.token);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      // Timeout/network failures arrive as raw browser text ("signal
+      // timed out", "Failed to fetch") — never show those to the user.
+      // Server errors (wrong password, lockout) keep their message.
+      const name = err instanceof Error ? err.name : '';
+      setError(name === 'TimeoutError' || name === 'AbortError' || err instanceof TypeError
+        ? 'Connection timed out — check your connection and try again.'
+        : err instanceof Error ? err.message : 'Failed');
     } finally { setBusy(false); }
   };
 
