@@ -80,6 +80,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.1.8',
+    date: '17 December 2026',
+    notes: [
+      'New account privacy fix: nayi ID par ab kisi aur ke public groups/channels home list me nahi dikhenge — sirf aapki khud ki chats aur Saved Messages dikhengi; public groups/channels sirf Search karne par Discover me aayenge',
+      'Naya group banate waqt Private mode by default ON rahega',
+    ],
+  },
+  {
     version: '1.1.7',
     date: '17 December 2026',
     notes: [

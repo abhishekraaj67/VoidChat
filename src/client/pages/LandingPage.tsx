@@ -101,7 +101,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [groups, setGroups] = useState<ChatGroup[]>([]);
   const [channels, setChannels] = useState<ChatChannel[]>([]);
   const [creating, setCreating] = useState<'group' | 'channel' | null>(null);
-  const [newPrivate, setNewPrivate] = useState(false);
+  const [newPrivate, setNewPrivate] = useState(true);
   const [createBusy, setCreateBusy] = useState(false);
   // Back closes the top overlay instead of leaving the app.
   useBackClose(drawerOpen, () => setDrawerOpen(false));
@@ -171,8 +171,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   }, [activeRoomCode]);
   useEffect(() => {
     let alive = true;
+    const trimmed = query.trim();
+    if (!trimmed) { setUsers([]); return; }
     const t = setTimeout(() => {
-      listUsers(query.trim())
+      listUsers(trimmed)
         .then((u) => { if (alive) setUsers(u.filter((x) => x.toLowerCase() !== username.toLowerCase())); })
         .catch(() => undefined);
     }, 200);
@@ -228,8 +230,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     (folder === 'contacts' && e.kind === 'personal');
   const byPinned = (a: Entry, b: Entry) =>
     Number(listState.pinned.includes(b.key)) - Number(listState.pinned.includes(a.key)) || (b.time || 0) - (a.time || 0);
-  const visible = entries.filter((e) => (searching || e.joined) && inFolder(e) && !listState.archived.includes(e.key)).sort(byPinned);
-  const discover = searching ? [] : entries.filter((e) => !e.joined && inFolder(e) && !listState.archived.includes(e.key)).sort(byPinned);
+  const visible = entries.filter((e) => e.joined && inFolder(e) && !listState.archived.includes(e.key)).sort(byPinned);
+  const discover = searching ? entries.filter((e) => !e.joined && inFolder(e) && !listState.archived.includes(e.key)).sort(byPinned) : [];
   const archived = entries.filter((e) => listState.archived.includes(e.key)).sort(byPinned);
   const countFor = (f: Folder) => entries.filter((e) => e.joined && !listState.archived.includes(e.key) &&
     (f === 'all' || (f === 'unread' && e.unread > 0) ||

@@ -58,10 +58,11 @@ describe('UI guards', () => {
   it('encryption verify banner only outside stored chats', () => {
     expect(read('src/client/pages/ChatRoomPage.tsx')).toContain('!storedChat && crypto.unverifiedPeerIds.length > 0');
   });
-  it('chat list: joined only + Discover section, people only in search', () => {
+  it('chat list: joined only on home, Discover only in search, people only in search', () => {
     const s = read('src/client/pages/LandingPage.tsx');
     expect(s).toContain('Discover');
-    expect(s).toContain('(searching || e.joined)');
+    expect(s).toContain('entries.filter((e) => e.joined &&');
+    expect(s).toContain('const discover = searching ?');
     expect(s).toContain('voidchat-opened-personal-');
   });
   it('composer: schedule/silent behind clock options, not in the bar', () => {
