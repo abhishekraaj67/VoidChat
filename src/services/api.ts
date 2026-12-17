@@ -456,6 +456,11 @@ export async function editStoredMessage(roomCode: string, messageId: string, tex
   });
 }
 
+/** Clear history / delete chat: server wipes stored messages + files. */
+export async function clearChatHistory(roomCode: string): Promise<void> {
+  await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/clear-history`, { method: 'POST', body: JSON.stringify({}) });
+}
+
 export async function getStoredAttachment(roomCode: string, ref: string, chunks: number): Promise<string> {
   const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/attachment?ref=${encodeURIComponent(ref)}&chunks=${chunks}`, { method: 'GET' }) as { dataUrl?: string };
   if (!data.dataUrl) throw new Error('Attachment missing');
