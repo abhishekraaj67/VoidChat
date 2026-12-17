@@ -47,7 +47,7 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
         </div>
         <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username" aria-label="Username" autoComplete="username" required
           className="w-full bg-[#242F3D] rounded-xl px-4 py-3.5 outline-none ring-1 ring-transparent focus:ring-[#3390EC] transition-shadow placeholder:text-[#8B9BAB]" />
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={mode === 'signup' ? 'Password (min 10 characters)' : 'Password'} aria-label="Password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required
+        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={mode === 'signup' ? 'Password (min 6 characters)' : 'Password'} aria-label="Password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required
           className="w-full bg-[#242F3D] rounded-xl px-4 py-3.5 outline-none ring-1 ring-transparent focus:ring-[#3390EC] transition-shadow placeholder:text-[#8B9BAB]" />
         {need2fa && <input value={code} onChange={(e) => setCode(e.target.value)}
           placeholder={useRecovery ? 'Recovery code (XXXX-XXXX-XXXX)' : '2FA code (6 digits)'}

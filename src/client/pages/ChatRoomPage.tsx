@@ -13,7 +13,8 @@ import { useRoomSocket } from '../../hooks/useRoomSocket.ts';
 import { useTabNotifications } from '../../hooks/useTabNotifications.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
 import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
-import { AlertCircle, RefreshCw } from 'lucide-react';
+import { AlertCircle, RefreshCw, Phone, PhoneOff, Mic, MicOff } from 'lucide-react';
+import { formatCallDuration } from '../../utils/format.ts';
 import { createPoll, listGroups, listChannels, listUsers, openPersonal, postStoredMessage } from '../../services/api.ts';
 
 interface ChatRoomPageProps {
@@ -367,8 +368,16 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     onLeave();
   };
 
+  // Voice call minimize (Abhishek 2026-12-17, Telegram jaisa): back
+  // dabane par call band nahi hogi — chhoti hokar chat par wapas,
+  // call chalti rahegi. Bar tap = full call screen wapas.
+  const [callMinimized, setCallMinimized] = useState(false);
+  const callActive = callState !== 'idle' && callState !== 'ended';
+  useEffect(() => { if (!callActive) setCallMinimized(false); }, [callActive]);
+  const callPeerName = participants.find((p) => p.id !== participantId)?.displayName || 'Peer';
+
   // Back closes the top overlay instead of leaving the chat.
-  // Voice call is intentionally not registered (behaviour undecided).
+  useBackClose(callActive && !callMinimized, () => setCallMinimized(true));
   useBackClose(groupInfoOpen, () => setGroupInfoOpen(false));
   useBackClose(!!forwardMsg, closeForward);
   useBackClose(!!viewOnceData, handleCloseViewOnce);
@@ -380,7 +389,8 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault(); setIsSearchOpen((v) => !v); if (isSearchOpen) setSearchQuery('');
       } else if (e.key === 'Escape') {
-        if (isLeaveConfirmOpen) setIsLeaveConfirmOpen(false);
+        if (callActive && !callMinimized) setCallMinimized(true);
+        else if (isLeaveConfirmOpen) setIsLeaveConfirmOpen(false);
         else if (viewOnceData) handleCloseViewOnce();
         else if (isSearchOpen) { setIsSearchOpen(false); setSearchQuery(''); }
         else if (forwardMsg) closeForward();
@@ -390,7 +400,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isLeaveConfirmOpen, isSearchOpen, viewOnceData, replyingTo, editingMessage, forwardMsg, closeForward]);
+  }, [callActive, callMinimized, isLeaveConfirmOpen, isSearchOpen, viewOnceData, replyingTo, editingMessage, forwardMsg, closeForward]);
 
   const isInputDisabled = status !== 'connected' || !isReadyToSend || roomExpired;
   let disabledReason: string | undefined;
@@ -438,9 +448,46 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           onStartCall={chatKind === 'chat' && roomMode === 'private' ? startCall : undefined}
           canCall={roomMode === 'private' && participants.length === 2 && status === 'connected'}
           onLeave={handleLeave}
-          onBack={() => { leaveRoom(); onLeave(); }}
+          onBack={() => {
+            if (callActive && !callMinimized) { setCallMinimized(true); return; }
+            if (callActive && !window.confirm('Call chal rahi hai — chat chhodne se call kat jayegi. Leave karein?')) return;
+            leaveRoom(); onLeave();
+          }}
           onOpenInfo={() => setGroupInfoOpen(true)}
         />
+
+        {/* Minimized call bar: tap = full call screen, call chalti hai */}
+        {callActive && callMinimized && (
+          <div
+            role="button" tabIndex={0} aria-label={`Call with ${callPeerName}, tap to expand`}
+            className="bg-emerald-600 text-white px-4 py-2 flex items-center gap-3 text-sm cursor-pointer select-none"
+            onClick={() => setCallMinimized(false)}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setCallMinimized(false); } }}
+          >
+            <Phone className="w-4 h-4 shrink-0" />
+            <span className="font-medium truncate">{callPeerName}</span>
+            <span className="text-emerald-100 text-xs">
+              {callState === 'incoming' ? 'Incoming call…' : callState === 'calling' ? 'Calling…' : formatCallDuration(callDuration)}
+            </span>
+            <span className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+              {callState === 'incoming' ? (
+                <>
+                  <button type="button" aria-label="Accept call" className="bg-white/20 hover:bg-white/30 rounded-full p-1.5 cursor-pointer" onClick={acceptCall}><Phone className="w-4 h-4" /></button>
+                  <button type="button" aria-label="Reject call" className="bg-rose-600 hover:bg-rose-500 rounded-full p-1.5 cursor-pointer" onClick={rejectCall}><PhoneOff className="w-4 h-4" /></button>
+                </>
+              ) : (
+                <>
+                  {callState === 'connected' && (
+                    <button type="button" aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'} className="bg-white/20 hover:bg-white/30 rounded-full p-1.5 cursor-pointer" onClick={toggleMute}>
+                      {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                    </button>
+                  )}
+                  <button type="button" aria-label="End call" className="bg-rose-600 hover:bg-rose-500 rounded-full p-1.5 cursor-pointer" onClick={endCall}><PhoneOff className="w-4 h-4" /></button>
+                </>
+              )}
+            </span>
+          </div>
+        )}
 
         {/* Local Blocked Banner */}
         {blockedParticipantIds.size > 0 && (
@@ -630,7 +677,8 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           remoteStream={remoteStream}
           isMuted={isMuted}
           callDuration={callDuration}
-          peerName={participants.find((p) => p.id !== participantId)?.displayName || 'Peer'}
+          peerName={callPeerName}
+          minimized={callMinimized}
           onAccept={acceptCall}
           onReject={rejectCall}
           onEndCall={endCall}
