@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { makeAuth, req } from './do-fake.ts';
 const PW = 'long-enough-password';
-describe('v1.2.6 re-auth precompute + search bar', () => {
+describe('v1.2.7 re-auth precompute + search bar', () => {
   it('parallel wrong re-auth all 401, correct still works, revoked session cannot commit', async () => {
     const { auth, signup } = await makeAuth();
     const alice = await signup('alice');
@@ -25,6 +25,6 @@ describe('v1.2.6 re-auth precompute + search bar', () => {
     expect(a).toContain('snapshotIterations');
     const s = readFileSync('src/client/components/SearchBar.tsx','utf8');
     expect(s).toContain('whitespace-nowrap'); expect(s).toContain('>Load older</span>');
-    expect(readFileSync('src/version.ts','utf8')).toContain('1.2.6');
+    expect(readFileSync('src/version.ts','utf8')).toContain('1.2.7');
   });
 });
