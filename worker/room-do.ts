@@ -20,7 +20,7 @@ import {
   isRoomMode,
   maxParticipantsForMode,
 } from '../src/types/protocol.ts';
-import { validateClientMessage } from './validation.ts';
+import { validateClientMessage, validateStoredAttachment } from './validation.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 import { DurableObjectState } from './types.ts';
 
@@ -53,6 +53,7 @@ interface ParticipantSession {
   ws: CFWebSocket | WebSocket;
   rateLimiter: SlidingWindowRateLimiter;
   lastTypingBroadcast: number;
+  lastTypingStopBroadcast: number;
   lastSeenAt: number;
 }
 
@@ -158,6 +159,8 @@ export class RoomDurableObject {
     await this.state.storage.delete('polls');
     const msgs = await this.state.storage.list({ prefix: 'msg:' });
     for (const k of msgs.keys()) await this.state.storage.delete(k);
+    const atts = await this.state.storage.list({ prefix: 'att:' });
+    for (const k of atts.keys()) await this.state.storage.delete(k);
   }
 
   constructor(state: DurableObjectState, env: Record<string, unknown>) {
@@ -220,11 +223,37 @@ export class RoomDurableObject {
       // Existing personal/saved room created before allowedUsers existed:
       // bind it now instead of leaving it open.
       if (this.isInitialized() && !this.isExpired() && (body.persistent === true || allowedUsers?.length) && (!this.allowedUsers || !this.persistent)) {
-        if (allowedUsers?.length && !this.allowedUsers) this.allowedUsers = allowedUsers;
+        if (allowedUsers?.length && this.allowedUsers) {
+          const sameSet = [...this.allowedUsers].sort().join(':') === [...allowedUsers].sort().join(':');
+          if (!sameSet) {
+            return new Response(JSON.stringify({ error: 'Room bound to other users', conflict: true }), { status: 409, headers: { 'Content-Type': 'application/json' } });
+          }
+        } else if (allowedUsers?.length && !this.allowedUsers) {
+          // Adopting an unbound (legacy/squatted) room as a private
+          // personal/saved chat: planted history and live anonymous
+          // sessions must not carry into the private chat.
+          await this.clearStoredHistory();
+          this.allowedUsers = allowedUsers;
+          if (isRoomMode(body.mode)) this.mode = body.mode;
+          for (const [sWs, s] of [...this.sessions.entries()]) {
+            if (!this.userAllowed(s.verifiedUsername || null)) {
+              this.sessions.delete(sWs);
+              try { sWs.close(4003, 'Unauthorized'); } catch { /* already gone */ }
+            }
+          }
+        }
         this.persistent = true;
         await this.persistMeta();
         await this.state.storage.deleteAlarm().catch(() => undefined);
         return new Response(JSON.stringify({ success: true, bound: true }), { headers: { 'Content-Type': 'application/json' } });
+      }
+
+      // Already bound to a different pair (hash collision / wrong
+      // bind): conflict, so personal/saved open fails instead of
+      // handing out someone else's room as a plain re-open 409.
+      if (this.isInitialized() && !this.isExpired() && allowedUsers?.length && this.allowedUsers
+        && [...this.allowedUsers].sort().join(':') !== [...allowedUsers].sort().join(':')) {
+        return new Response(JSON.stringify({ error: 'Room bound to other users', conflict: true }), { status: 409, headers: { 'Content-Type': 'application/json' } });
       }
 
       // A generated code can collide with a live room. Never overwrite that
@@ -368,7 +397,15 @@ export class RoomDurableObject {
       // Cloud storage: file/voice/photo stored server-side in chunks so it
       // delivers with nobody online (Telegram cloud model).
       const att = (b.attachment && typeof b.attachment === 'object') ? b.attachment as Record<string, unknown> : null;
-      const attData = att && typeof att.dataUrl === 'string' && att.dataUrl.startsWith('data:') && att.dataUrl.length <= 5_500_000 ? att.dataUrl : null;
+      // Attachment present but invalid = hard 400/413, never silently
+      // store text-only or an unchecked payload (direct-API bypass).
+      let attChecked: { name: string; size: number; type: string } | null = null;
+      if (att) {
+        const v = validateStoredAttachment(att);
+        if (!v.ok) return new Response(JSON.stringify({ error: v.error }), { status: v.status, headers: { 'Content-Type': 'application/json' } });
+        attChecked = v;
+      }
+      const attData = att && attChecked && typeof att.dataUrl === 'string' ? att.dataUrl : null;
       if (!text && !attData) {
         return new Response(JSON.stringify({ error: 'Text or file required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
@@ -398,9 +435,9 @@ export class RoomDurableObject {
           await this.state.storage.put(`att:${ref}:${i}`, attData.slice(i * CHUNK, (i + 1) * CHUNK));
         }
         attachmentMeta = {
-          name: typeof att.name === 'string' ? att.name.slice(0, 200) : 'file',
-          size: typeof att.size === 'number' ? att.size : 0,
-          type: typeof att.type === 'string' ? att.type.slice(0, 100) : 'application/octet-stream',
+          name: attChecked?.name || 'file',
+          size: attChecked?.size || 0,
+          type: attChecked?.type || 'application/octet-stream',
           ref, chunks,
         };
       }
@@ -517,18 +554,23 @@ export class RoomDurableObject {
         const poll = polls[pollId];
         if (!poll || option < 0 || option >= poll.options.length) return null;
         const prev = poll.voters[username];
-        if (prev !== undefined && prev !== option) poll.votes[prev] = Math.max(0, poll.votes[prev] - 1);
-        if (prev !== option) { poll.votes[option] += 1; poll.version = (poll.version || 0) + 1; }
+        // Same option again = no-op: no write, no version bump, and
+        // the caller skips touch/broadcast (changed flag below).
+        if (prev === option) return { poll, changed: false };
+        if (prev !== undefined) poll.votes[prev] = Math.max(0, poll.votes[prev] - 1);
+        poll.votes[option] += 1; poll.version = (poll.version || 0) + 1;
         poll.voters[username] = option;
         polls[pollId] = poll;
         await this.state.storage.put('polls', polls);
-        return poll;
+        return { poll, changed: true };
       });
-      const poll = result;
-      if (!poll) return new Response(JSON.stringify({ error: 'Invalid vote' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      if (!result) return new Response(JSON.stringify({ error: 'Invalid vote' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      const { poll, changed } = result;
       const totalVotes = poll.votes.reduce((a, v) => a + v, 0);
-      await this.touchActivity();
-      this.broadcast({ type: 'poll-update', pollId, votes: poll.votes, totalVotes, version: poll.version || 0 });
+      if (changed) {
+        await this.touchActivity();
+        this.broadcast({ type: 'poll-update', pollId, votes: poll.votes, totalVotes, version: poll.version || 0 });
+      }
       return new Response(JSON.stringify({ poll, totalVotes }), { headers: { 'Content-Type': 'application/json' } });
     }
 
@@ -785,6 +827,15 @@ export class RoomDurableObject {
 
     const existingSession = this.sessions.get(ws);
     if (existingSession) existingSession.lastSeenAt = Date.now();
+    // Defence in depth: a live socket that is not (or no longer) an
+    // allowed user of this private chat gets evicted on its next
+    // frame — closes bind-race and revocation gaps for live sockets.
+    if (existingSession && this.allowedUsers && !this.userAllowed(existingSession.verifiedUsername || null)) {
+      this.sessions.delete(ws);
+      this.sendTo(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'This is a private chat. Login with the right account to join.' });
+      try { ws.close(4003, 'Unauthorized'); } catch { /* ignore */ }
+      return false;
+    }
     this.pruneStaleSessions(ws);
 
     switch (msg.type) {
@@ -874,13 +925,22 @@ export class RoomDurableObject {
           }
         }
 
-        // Verified: now a reconnect may replace its zombie socket.
-        // (Before auth this let anyone kick a victim by participantId.)
-        for (const [oldWs, s] of this.sessions.entries()) {
-          if (s.participant.id === msg.participantId && oldWs !== ws) {
-            try { oldWs.close(1000, 'Reconnected from new socket'); } catch { /* ignore */ }
-            this.sessions.delete(oldWs);
-          }
+        // A reconnect may replace its own zombie socket only when the
+        // verified account matches the existing session's account.
+        // participantId alone is client-chosen and public in
+        // room-state, so id match must never kick another user.
+        const clash = [...this.sessions.entries()]
+          .filter(([oldWs, s]) => oldWs !== ws && s.participant.id === msg.participantId);
+        const sameUser = Boolean(verifiedUsername) && clash.every(
+          ([, s]) => (s.verifiedUsername || '').toLowerCase() === verifiedUsername.toLowerCase());
+        if (clash.length && !sameUser) {
+          this.sendTo(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'That participantId belongs to another connection.' });
+          ws.close(4003, 'Unauthorized');
+          return false;
+        }
+        for (const [oldWs] of clash) {
+          try { oldWs.close(1000, 'Reconnected from new socket'); } catch { /* ignore */ }
+          this.sessions.delete(oldWs);
         }
 
         // Enforce this room's participant limit (2 private / 10 group)
@@ -897,7 +957,8 @@ export class RoomDurableObject {
 
         const participant: Participant = {
           id: msg.participantId,
-          displayName: msg.displayName,
+          // Verified joins cannot spoof another name live.
+          displayName: verifiedUsername || msg.displayName,
           joinedAt: Date.now(),
         };
 
@@ -913,6 +974,7 @@ export class RoomDurableObject {
             maxRequests: 30 * (maxParticipantsForMode(this.mode) - 1),
           }),
           lastTypingBroadcast: 0,
+          lastTypingStopBroadcast: 0,
           lastSeenAt: Date.now(),
         };
 
@@ -1117,6 +1179,12 @@ export class RoomDurableObject {
           return false;
         }
         if (msg.isTyping) session.lastTypingBroadcast = now;
+        // Stop frames fan out too: cap them (legit client sends one;
+        // receivers auto-clear in 3.5s, so a dropped flood stop is safe).
+        if (!msg.isTyping) {
+          if (now - session.lastTypingStopBroadcast < 500) return false;
+          session.lastTypingStopBroadcast = now;
+        }
 
         this.broadcastExcept(ws, {
           type: 'typing',

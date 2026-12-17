@@ -276,8 +276,13 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ roomCode, mode: 'private', allowedUsers: [me, other], persistent: true }),
       }));
-      if (!initRes.ok && initRes.status !== 409) {
-        return new Response(JSON.stringify({ error: 'Could not open chat. Please retry.' }), { status: 503, headers });
+      if (!initRes.ok) {
+        // Plain 409 = already bound to this pair (re-open, success).
+        // conflict:true = bound to other users — never hand it out.
+        const initBody = initRes.status === 409 ? (await initRes.json().catch(() => ({}))) as { conflict?: boolean } : {};
+        if (initRes.status !== 409 || initBody.conflict) {
+          return new Response(JSON.stringify({ error: 'Could not open chat. Please retry.' }), { status: 503, headers });
+        }
       }
       return new Response(JSON.stringify({ roomCode, mode: 'private' }), { headers });
     }
@@ -327,8 +332,13 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ roomCode, mode: 'group', allowedUsers: [me], persistent: true }),
       }));
-      if (!initRes.ok && initRes.status !== 409) {
-        return new Response(JSON.stringify({ error: 'Could not open Saved Messages. Please retry.' }), { status: 503, headers });
+      if (!initRes.ok) {
+        // Plain 409 = already bound to this pair (re-open, success).
+        // conflict:true = bound to other users — never hand it out.
+        const initBody = initRes.status === 409 ? (await initRes.json().catch(() => ({}))) as { conflict?: boolean } : {};
+        if (initRes.status !== 409 || initBody.conflict) {
+          return new Response(JSON.stringify({ error: 'Could not open Saved Messages. Please retry.' }), { status: 503, headers });
+        }
       }
       return new Response(JSON.stringify({ roomCode, mode: 'group' }), { headers });
     }

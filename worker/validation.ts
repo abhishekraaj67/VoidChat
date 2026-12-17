@@ -24,6 +24,7 @@ export const ALLOWED_ATTACHMENT_MIME_TYPES = [
   'image/gif',
   'application/pdf',
   'text/plain',
+  'audio/mpeg',
   'audio/webm',
   'audio/ogg',
   'audio/mp4',
@@ -398,4 +399,37 @@ export function validateClientMessage(raw: unknown): ValidationResult<ClientMess
     default:
       return { valid: false, error: `Unknown message type: ${String(msg.type)}` };
   }
+}
+
+/** Strict server-side check for a stored /post attachment data URL.
+ *  Client gates are bypassable by direct API calls, so /post must
+ *  re-verify: allowlisted MIME, base64 payload, decoded size cap,
+ *  and a size claim that matches the payload. */
+export function validateStoredAttachment(
+  att: Record<string, unknown>,
+): { ok: true; name: string; size: number; type: string } | { ok: false; status: number; error: string } {
+  const dataUrl = typeof att.dataUrl === 'string' ? att.dataUrl : '';
+  const m = /^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl);
+  if (!m) return { ok: false, status: 400, error: 'Attachment must be a base64 data URL' };
+  const mime = m[1].toLowerCase();
+  if (!ALLOWED_ATTACHMENT_MIME_TYPES.includes(mime)) {
+    return { ok: false, status: 400, error: 'Attachment type not allowed' };
+  }
+  const claimed = typeof att.type === 'string' ? att.type.toLowerCase() : '';
+  const equivalent = (mime === 'audio/mp4' && claimed === 'video/mp4') || (mime === 'video/mp4' && claimed === 'audio/mp4');
+  if (claimed && claimed !== mime && !equivalent) {
+    return { ok: false, status: 400, error: 'Attachment type mismatch' };
+  }
+  const b64 = m[2];
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  const decoded = Math.floor(b64.length / 4) * 3 - padding;
+  if (decoded <= 0) return { ok: false, status: 400, error: 'Attachment is empty' };
+  if (decoded > MAX_ATTACHMENT_SIZE_BYTES) return { ok: false, status: 413, error: 'Attachment too large (max 3 MB)' };
+  const size = typeof att.size === 'number' ? att.size : NaN;
+  if (!Number.isFinite(size) || Math.abs(decoded - size) > 2048) {
+    return { ok: false, status: 400, error: 'Attachment size mismatch' };
+  }
+  const name = (typeof att.name === 'string' ? att.name : 'file')
+    .replace(/[\u0000-\u001f\u007f/\\]/g, '_').slice(0, 180) || 'file';
+  return { ok: true, name, size: decoded, type: mime };
 }

@@ -624,7 +624,10 @@ export class AuthDurableObject {
       if (action === 'topic' && !isMember) return json({ error: 'Members only' }, 403);
       if (action === 'topic') {
         if (!target) return json({ error: 'Topic name required' }, 400);
-        if (!group.topics.includes(target.slice(0, 60))) group.topics.push(target.slice(0, 60));
+        const topic = target.slice(0, 60);
+        const existsTopic = group.topics.some((t) => t.toLowerCase() === topic.toLowerCase());
+        if (!existsTopic && group.topics.length >= 50) return json({ error: 'Topic limit reached (50)' }, 400);
+        if (!existsTopic) group.topics.push(topic);
       } else {
         if (!isAdmin) return json({ error: 'Admin only' }, 403);
         const targetIsAdmin = group.admins.includes(tgt) || group.createdBy === tgt;
