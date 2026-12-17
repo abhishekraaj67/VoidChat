@@ -357,14 +357,19 @@ export async function openPersonal(_me: string, other: string): Promise<string> 
   return requireRoomCode(await apiJson('/api/personal', { method: 'POST', body: JSON.stringify({ other }) }));
 }
 export async function openGroup(group: ChatGroup, _username?: string): Promise<string> {
+  // Discovery rows carry no roomCode (non-member view strips it); the
+  // join response is where the real code comes from.
+  let roomCode = group.roomCode;
   try {
-    await apiJson('/api/groups/join', { method: 'POST', body: JSON.stringify({ id: group.id, inviteCode: group.inviteCode }) });
+    const data = await apiJson('/api/groups/join', { method: 'POST', body: JSON.stringify({ id: group.id, inviteCode: group.inviteCode }) });
+    const joined = asGroup(isRecord(data) ? data.group : undefined);
+    if (joined?.roomCode) roomCode = joined.roomCode;
   } catch (err) {
     // Join failure is only non-fatal when we already hold the room code
     // (already a member); otherwise surface it instead of opening blind.
-    if (!group.roomCode) throw err;
+    if (!roomCode) throw err;
   }
-  return requireRoomCode(await apiJson('/api/group-open', { method: 'POST', body: JSON.stringify({ roomCode: group.roomCode }) }));
+  return requireRoomCode(await apiJson('/api/group-open', { method: 'POST', body: JSON.stringify({ roomCode }) }));
 }
 
 /** Phase 2: channels (broadcast) + Saved Messages. */
@@ -381,12 +386,15 @@ export async function createChannel(name: string, _createdBy?: string, opts?: { 
   return channel;
 }
 export async function openChannel(channel: ChatChannel, _username?: string): Promise<string> {
+  let roomCode = channel.roomCode;
   try {
-    await apiJson('/api/channels/subscribe', { method: 'POST', body: JSON.stringify({ id: channel.id }) });
+    const data = await apiJson('/api/channels/subscribe', { method: 'POST', body: JSON.stringify({ id: channel.id }) });
+    const joined = asChannel(isRecord(data) ? data.channel : undefined);
+    if (joined?.roomCode) roomCode = joined.roomCode;
   } catch (err) {
-    if (!channel.roomCode) throw err;
+    if (!roomCode) throw err;
   }
-  return requireRoomCode(await apiJson('/api/channel-open', { method: 'POST', body: JSON.stringify({ roomCode: channel.roomCode }) }));
+  return requireRoomCode(await apiJson('/api/channel-open', { method: 'POST', body: JSON.stringify({ roomCode }) }));
 }
 export async function openSavedMessages(_me?: string): Promise<string> {
   return requireRoomCode(await apiJson('/api/saved', { method: 'POST', body: '{}' }));
