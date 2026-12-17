@@ -16,7 +16,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
 import { AlertCircle, RefreshCw, Phone, PhoneOff, Mic, MicOff } from 'lucide-react';
 import { formatCallDuration } from '../../utils/format.ts';
-import { createPoll, listGroups, listChannels, listUsers, openPersonal, postStoredMessage } from '../../services/api.ts';
+import { clearChatHistory, createPoll, listGroups, listChannels, listUsers, openPersonal, postStoredMessage } from '../../services/api.ts';
 import { recordInboxPreview, clearInboxUnread, previewTextFor } from '../../utils/inbox-preview.ts';
 
 interface ChatRoomPageProps {
@@ -49,6 +49,8 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   const storedChat = storedChatProp || chatKind === 'channel' || chatKind === 'saved';
   // Modal & Drawer State
   const [isLeaveConfirmOpen, setIsLeaveConfirmOpen] = useState(false);
+  const [dangerConfirm, setDangerConfirm] = useState<{ title: string; description: string; confirmLabel: string; run: () => void } | null>(null);
+  const [dangerNote, setDangerNote] = useState('');
 
 
   // Search State
@@ -408,6 +410,22 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     setIsLeaveConfirmOpen(true);
   };
 
+  // Clear history / Delete chat (Telegram pattern, confirm first).
+  // Group/channel clear lives in Group info (admin/owner only there);
+  // header items are for personal + Saved chats.
+  const confirmClearHistory = () => setDangerConfirm({
+    title: 'Clear history?',
+    description: 'All messages and files in this chat will be deleted for everyone. This cannot be undone.',
+    confirmLabel: 'Clear history',
+    run: () => { void clearChatHistory(roomCode).then(() => setDangerNote('History cleared ✓')).catch((e) => setDangerNote(e instanceof Error ? e.message : 'Failed')); },
+  });
+  const confirmDeleteChat = () => setDangerConfirm({
+    title: 'Delete chat?',
+    description: 'This chat and its history will be deleted for everyone. This cannot be undone.',
+    confirmLabel: 'Delete chat',
+    run: () => { void clearChatHistory(roomCode).then(() => { leaveRoom(); onLeave(); }).catch((e) => setDangerNote(e instanceof Error ? e.message : 'Failed')); },
+  });
+
   const handleConfirmLeave = () => {
     setIsLeaveConfirmOpen(false);
     leaveRoom();
@@ -507,7 +525,10 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             leaveRoom(); onLeave();
           }}
           onOpenInfo={() => setGroupInfoOpen(true)}
+          onClearHistory={roomMode === 'private' || chatKind === 'saved' ? confirmClearHistory : undefined}
+          onDeleteChat={roomMode === 'private' ? confirmDeleteChat : undefined}
         />
+        {dangerNote && <p role="status" className="px-4 py-1.5 text-[13px] text-[#8B9BAB] bg-[#17212B]">{dangerNote}</p>}
 
         {/* Minimized call bar: tap = full call screen, call chalti hai */}
         {callActive && callMinimized && (
@@ -643,6 +664,8 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
               loadingOlderHistory={loadingOlderHistory}
               onLoadOlder={() => void loadOlderHistory()}
               onClose={() => setGroupInfoOpen(false)}
+              onLeftGroup={() => { leaveRoom(); onLeave(); }}
+              onHistoryCleared={() => setDangerNote('History cleared ✓')}
             />
           )}
           <ChatArea
@@ -742,6 +765,17 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           onReject={rejectCall}
           onEndCall={endCall}
           onToggleMute={toggleMute}
+        />
+
+        <ConfirmationModal
+          isOpen={!!dangerConfirm}
+          title={dangerConfirm?.title || ''}
+          description={dangerConfirm?.description || ''}
+          confirmLabel={dangerConfirm?.confirmLabel || 'Confirm'}
+          cancelLabel="Cancel"
+          variant="danger"
+          onConfirm={() => dangerConfirm?.run()}
+          onClose={() => setDangerConfirm(null)}
         />
 
         {/* Leave confirmation */}
