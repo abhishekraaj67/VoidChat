@@ -702,9 +702,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         {/* Leave confirmation */}
         <ConfirmationModal
           isOpen={isLeaveConfirmOpen}
-          title="Close chat?"
+          title={callActive ? 'Leave chat?' : 'Close chat?'}
           description={callActive ? 'Call chal rahi hai — chat chhodne se call kat jayegi. Leave karein?' : 'Return to your chat list? You will stay a member of this chat.'}
-          confirmLabel="Close"
+          confirmLabel={callActive ? 'Leave' : 'Close'}
           cancelLabel="Cancel"
           variant="danger"
           onConfirm={handleConfirmLeave}
