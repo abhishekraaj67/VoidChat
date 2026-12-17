@@ -6,7 +6,7 @@ function safeDecode(v: string): string { try { return decodeURIComponent(v); } c
 
 interface Account { username: string; salt: string; hash: string; createdAt: number;
   iterations?: number; lastTotpCounter?: number;
-  displayName?: string; bio?: string; photo?: string;
+  displayName?: string; bio?: string; photo?: string; emojiStatus?: string;
   privacy?: { lastSeen: string; photo: string }; blocked?: string[];
   totpSecret?: string; totpEnabled?: boolean;
   pendingTotpSecret?: string; pendingTotpExpiresAt?: number;
@@ -330,12 +330,18 @@ export class AuthDurableObject {
       const me = sessInfo.me;
       const key = `user:${me.username.toLowerCase()}`;
       if (url.pathname === '/profile' && request.method === 'GET') {
-        return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', privacy: me.privacy || { lastSeen: 'everyone', photo: 'everyone' }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled), recoveryCodesRemaining: me.recoveryCodeHashes?.length ?? 0 } });
+        return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', emojiStatus: me.emojiStatus || '', privacy: me.privacy || { lastSeen: 'everyone', photo: 'everyone' }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled), recoveryCodesRemaining: me.recoveryCodeHashes?.length ?? 0 } });
       }
       if (url.pathname === '/profile' && request.method === 'POST') {
         const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         if (typeof b.displayName === 'string') me.displayName = b.displayName.trim().slice(0, 60) || me.username;
         if (typeof b.bio === 'string') me.bio = b.bio.trim().slice(0, 160);
+        // Emoji status syncs across the owner's devices. Allowlist only:
+        // arbitrary strings must never land in the account record.
+        if (typeof b.emojiStatus === 'string') {
+          const EMOJI_STATUS = ['\u{1F600}','\u{1F525}','\u{1F4BB}','\u{1F3AE}','\u{1F3A7}','\u{2708}\u{FE0F}','\u{2615}','\u{1F4A4}','\u{1F680}'];
+          me.emojiStatus = EMOJI_STATUS.includes(b.emojiStatus) ? b.emojiStatus : '';
+        }
         if (isSafeImageDataUri(b.photo, 300000)) me.photo = b.photo;
         if (b.privacy && typeof b.privacy === 'object') {
           const pv = b.privacy as Record<string, unknown>;
