@@ -516,9 +516,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="flex gap-2">
               <input autoFocus value={newName} onChange={(e) => { setNewName(e.target.value); createRequestRef.current = ''; }}
                 placeholder={creating === 'group' ? 'Group name' : 'Channel name'}
-                className="flex-1 bg-[#242F3D] rounded-full px-4 py-2.5 outline-none text-sm placeholder:text-[#8B9BAB]" />
-              <button type="submit" disabled={createBusy} className="bg-[#3390EC] hover:brightness-95 disabled:opacity-50 text-white font-medium text-sm rounded-full px-4 cursor-pointer">Create</button>
-              <button type="button" onClick={() => { setCreating(null); createRequestRef.current = ''; }} className="text-[#8B9BAB] text-sm px-2 cursor-pointer">Cancel</button>
+                className="flex-1 min-w-0 bg-[#242F3D] rounded-full px-4 py-2.5 outline-none text-sm placeholder:text-[#8B9BAB]" />
+              <button type="submit" disabled={createBusy} className="shrink-0 whitespace-nowrap bg-[#3390EC] hover:brightness-95 disabled:opacity-50 text-white font-medium text-sm rounded-full px-4 cursor-pointer">Create</button>
+              <button type="button" onClick={() => { setCreating(null); createRequestRef.current = ''; }} className="shrink-0 whitespace-nowrap text-[#8B9BAB] text-sm px-2 cursor-pointer">Cancel</button>
             </div>
             {creating === 'group' && (
               <label className="flex items-center gap-2 text-sm text-[#8B9BAB] mt-2 px-1 cursor-pointer">
@@ -635,7 +635,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div ref={profileTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="My profile" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 pt-4 pb-2">
               <h2 className="font-semibold text-base">Info</h2>
-              <button type="button" aria-label="Close profile" onClick={() => setProfileOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
+              <button type="button" aria-label="Close profile" onClick={() => setProfileOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
             <div className="px-5 pb-5 flex flex-col items-center text-center">
               {myProfile?.photo ? (
@@ -682,7 +682,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm p-5 shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <h2 className="font-semibold text-base">Add Story</h2>
-              <button type="button" aria-label="Close add story" onClick={() => setStoryComposeOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
+              <button type="button" aria-label="Close add story" onClick={() => setStoryComposeOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
             <form onSubmit={submitStory} className="space-y-3">
               <textarea
