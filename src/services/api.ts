@@ -438,7 +438,7 @@ export async function listPolls(roomCode: string): Promise<ChatPoll[]> {
 }
 
 /** Phase 4: profile / privacy / blocked / sessions / 2FA. */
-export interface Profile { username: string; displayName: string; bio: string; photo: string; privacy: { lastSeen: string; photo: string }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number }
+export interface Profile { username: string; displayName: string; bio: string; photo: string; emojiStatus: string; privacy: { lastSeen: string; photo: string }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number }
 export async function getProfile(): Promise<Profile> {
   const data = await apiJson('/api/profile');
   const p = isRecord(data) ? data.profile : undefined;
@@ -450,6 +450,7 @@ export async function getProfile(): Promise<Profile> {
     displayName: typeof p.displayName === 'string' ? p.displayName : p.username,
     bio: typeof p.bio === 'string' ? p.bio : '',
     photo: typeof p.photo === 'string' ? p.photo : '',
+    emojiStatus: typeof p.emojiStatus === 'string' ? p.emojiStatus : '',
     privacy: isRecord(p.privacy)
       ? {
           lastSeen: typeof p.privacy.lastSeen === 'string' ? p.privacy.lastSeen : 'everyone',
