@@ -225,7 +225,7 @@ export async function ensureRoom(code: string): Promise<void> {
   }
 }
 
-export interface HistoryEntry { messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number }
+export interface HistoryEntry { messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean }
 export interface HistoryPage { messages: HistoryEntry[]; hasMore: boolean; nextCursor: string | null }
 
 /** Stored chat history (word-to-word), newest page first via cursor:
@@ -257,7 +257,7 @@ export async function getRoomHistory(code: string, opts?: { limit?: number; befo
     typeof (m as {messageId?: unknown}).messageId === 'string' &&
     typeof (m as {senderId?: unknown}).senderId === 'string' &&
     typeof (m as {senderName?: unknown}).senderName === 'string' &&
-    typeof (m as {plainText?: unknown}).plainText === 'string' &&
+    (typeof (m as {plainText?: unknown}).plainText === 'string' || (m as {deleted?: unknown}).deleted === true) &&
     isFiniteNumber((m as {timestamp?: unknown}).timestamp))
     .map((m) => ({ ...m, timestamp: m.storedAt && Math.abs(m.storedAt - m.timestamp) > 30 * 24 * 3600_000 ? m.storedAt : m.timestamp }));
   return {
@@ -405,6 +405,18 @@ export async function postStoredMessage(roomCode: string, body: { messageId: str
   await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/post`, {
     method: 'POST',
     body: JSON.stringify({ messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec }),
+  });
+}
+
+/** Stored delete-for-everyone / edit: server tombstone/edit, survives reload. */
+export async function deleteStoredMessage(roomCode: string, messageId: string): Promise<void> {
+  await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/delete-message`, {
+    method: 'POST', body: JSON.stringify({ messageId }),
+  });
+}
+export async function editStoredMessage(roomCode: string, messageId: string, text: string): Promise<void> {
+  await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/edit-message`, {
+    method: 'POST', body: JSON.stringify({ messageId, text }),
   });
 }
 
