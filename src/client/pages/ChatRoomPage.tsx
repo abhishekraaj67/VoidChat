@@ -507,7 +507,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           </div>
         )}
 
-        {crypto.unverifiedPeerIds.length > 0 && (
+        {!storedChat && crypto.unverifiedPeerIds.length > 0 && (
           <div className="bg-amber-950/40 border-b border-amber-800/40 px-4 py-1.5 flex items-center justify-between text-xs text-amber-300">
             <span>Encryption key verify nahi hui hai is session me.</span>
             <button type="button" onClick={() => setGroupInfoOpen(true)} className="text-[#3390EC] hover:underline cursor-pointer">Verify</button>

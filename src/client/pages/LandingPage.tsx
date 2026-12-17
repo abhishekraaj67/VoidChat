@@ -27,7 +27,7 @@ interface LandingPageProps {
 
 type Folder = 'all' | 'unread' | 'personal' | 'channels' | 'groups' | 'contacts';
 type Kind = 'saved' | 'personal' | 'group' | 'channel';
-interface Entry { key: string; kind: Kind; name: string; preview: string; roomCode?: string; time?: number; unread: number; open: () => void }
+interface Entry { key: string; kind: Kind; name: string; preview: string; roomCode?: string; time?: number; unread: number; joined?: boolean; open: () => void }
 interface ListState { pinned: string[]; archived: string[]; muted: string[] }
 
 const COLORS = ['#3390EC', '#E5A76B', '#7BC862', '#A695E7', '#E17076', '#65AADD', '#EE7AAE', '#6EC9CB'];
@@ -56,12 +56,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // is only a per-user cache so another account on this browser never
   // inherits it. Server value wins on load.
   const emojiCacheKey = `voidchat-emoji-status-${username.toLowerCase()}`;
+  const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
+  const openedKey = `voidchat-opened-personal-${username.toLowerCase()}`;
+  const [openedPersonal, setOpenedPersonal] = useState<string[]>(() => {
+    try { const v = JSON.parse(safeGet('local', openedKey) || '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; } catch { return []; }
+  });
+  const openPersonalTracked = (u: string) => {
+    setOpenedPersonal((cur) => {
+      if (cur.some((x) => x.toLowerCase() === u.toLowerCase())) return cur;
+      const next = [u, ...cur].slice(0, 200);
+      safeSet('local', openedKey, JSON.stringify(next));
+      return next;
+    });
+    onOpenPersonal(u);
+  };
   const [emojiStatus, setEmojiStatus] = useState(() => { try { return localStorage.getItem(emojiCacheKey) || ''; } catch { return ''; } });
   useEffect(() => {
     let alive = true;
     getProfile().then((p) => {
       if (!alive) return;
-      setEmojiStatus(p.emojiStatus);
+      setEmojiStatus(p.emojiStatus); setBlockedUsers(p.blocked || []);
       try { if (p.emojiStatus) localStorage.setItem(emojiCacheKey, p.emojiStatus); else localStorage.removeItem(emojiCacheKey); } catch { /* cache only */ }
     }).catch(() => undefined);
     return () => { alive = false; };
@@ -162,25 +176,43 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const q = query.trim().toLowerCase();
   const searching = q.length > 0;
   const entries = useMemo<Entry[]>(() => {
+    const me = username.toLowerCase();
+    const blocked = new Set(blockedUsers.map((u) => u.toLowerCase()));
     const all: Entry[] = [
-      { key: 'saved', kind: 'saved', name: 'Saved Messages', preview: 'Your saved messages', unread: 0, open: onOpenSaved },
-      ...channels.map((c): Entry => ({
-        key: `channel:${c.id}`, kind: 'channel', name: c.name,
-        preview: `${c.subscriberCount ?? c.subscribers.length} subscribers`, roomCode: c.roomCode,
-        time: (c as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenChannel(c),
-      })),
-      ...groups.map((g): Entry => ({
-        key: `group:${g.id}`, kind: 'group', name: g.name,
-        preview: `${g.visibility === 'private' ? '🔒 ' : ''}${(g.memberCount ?? g.members.length) ? `${g.memberCount ?? g.members.length} members` : 'Tap to open'}`, roomCode: g.roomCode,
-        time: (g as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenGroup(g),
-      })),
-      ...users.filter((u) => !u.endsWith('_bot')).map((u): Entry => ({
-        key: `personal:${u.toLowerCase()}`, kind: 'personal', name: u,
-        preview: 'Tap to chat', unread: 0, open: () => onOpenPersonal(u),
-      })),
+      { key: 'saved', kind: 'saved', name: 'Saved Messages', preview: 'Your saved messages', unread: 0, joined: true, open: onOpenSaved },
+      ...channels.map((c): Entry => {
+        const joined = Boolean(c.roomCode) || c.subscribers.some((u) => u.toLowerCase() === me);
+        return {
+          key: `channel:${c.id}`, kind: 'channel', name: c.name, joined,
+          preview: joined ? `${c.subscriberCount ?? c.subscribers.length} subscribers` : `Discover · ${c.subscriberCount ?? c.subscribers.length} subscribers`, roomCode: c.roomCode,
+          time: (c as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenChannel(c),
+        };
+      }),
+      ...groups.map((g): Entry => {
+        const joined = Boolean(g.roomCode) || g.members.some((u) => u.toLowerCase() === me);
+        return {
+          key: `group:${g.id}`, kind: 'group', name: g.name, joined,
+          preview: `${g.visibility === 'private' ? '🔒 ' : ''}${joined ? '' : 'Discover · '}${(g.memberCount ?? g.members.length) ? `${g.memberCount ?? g.members.length} members` : 'Tap to open'}`, roomCode: g.roomCode,
+          time: (g as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenGroup(g),
+        };
+      }),
+      ...(!searching ? openedPersonal.filter((u) => u.toLowerCase() !== me).map((u): Entry => ({
+        key: `personal:${u.toLowerCase()}`, kind: 'personal', name: u, joined: true,
+        preview: blocked.has(u.toLowerCase()) ? 'Blocked' : 'Tap to chat', unread: 0,
+        open: () => { if (blocked.has(u.toLowerCase())) { setError(`${u} is blocked. Unblock them in Settings to chat.`); return; } openPersonalTracked(u); },
+      })) : []),
+      // People appear only as search results — a fresh account must not
+      // see every user (or every public chat) as if it were its chats.
+      ...(searching ? users.filter((u) => !u.endsWith('_bot'))
+        .sort((a, b) => Number(b.toLowerCase() === q) - Number(a.toLowerCase() === q) || a.localeCompare(b))
+        .map((u): Entry => ({
+          key: `personal:${u.toLowerCase()}`, kind: 'personal', name: u, joined: true,
+          preview: blocked.has(u.toLowerCase()) ? 'Blocked' : 'Tap to chat', unread: 0,
+          open: () => { if (blocked.has(u.toLowerCase())) { setError(`${u} is blocked. Unblock them in Settings to chat.`); return; } openPersonalTracked(u); },
+        })) : []),
     ];
     return all.filter((e) => !searching || e.name.toLowerCase().includes(q));
-  }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q]);
+  }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q, username, blockedUsers, openedPersonal]);
 
   const inFolder = (e: Entry) => searching || folder === 'all' ||
     (folder === 'unread' && e.unread > 0) ||
@@ -190,9 +222,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     (folder === 'contacts' && e.kind === 'personal');
   const byPinned = (a: Entry, b: Entry) =>
     Number(listState.pinned.includes(b.key)) - Number(listState.pinned.includes(a.key)) || (b.time || 0) - (a.time || 0);
-  const visible = entries.filter((e) => inFolder(e) && !listState.archived.includes(e.key)).sort(byPinned);
+  const visible = entries.filter((e) => (searching || e.joined) && inFolder(e) && !listState.archived.includes(e.key)).sort(byPinned);
+  const discover = searching ? [] : entries.filter((e) => !e.joined && inFolder(e) && !listState.archived.includes(e.key)).sort(byPinned);
   const archived = entries.filter((e) => listState.archived.includes(e.key)).sort(byPinned);
-  const countFor = (f: Folder) => entries.filter((e) => !listState.archived.includes(e.key) &&
+  const countFor = (f: Folder) => entries.filter((e) => e.joined && !listState.archived.includes(e.key) &&
     (f === 'all' || (f === 'unread' && e.unread > 0) ||
      (f === 'personal' && (e.kind === 'personal' || e.kind === 'saved')) ||
      (f === 'channels' && e.kind === 'channel') || (f === 'groups' && e.kind === 'group') ||
@@ -408,6 +441,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           )}
           {!loading && visible.map(row)}
+          {!loading && discover.length > 0 && (<><p className="px-4 pt-4 pb-1 text-xs font-semibold uppercase tracking-wide text-[#8B9BAB]">Discover</p>{discover.map(row)}</>)}
           {!loading && visible.length === 0 && (
             <div className="px-6 py-10 text-center">
               <p className="text-[15px] font-medium">{searching ? 'No results found' : 'No chats here yet'}</p>
