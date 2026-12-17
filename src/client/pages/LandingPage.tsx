@@ -112,6 +112,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [personQuery, setPersonQuery] = useState('');
   const [personResults, setPersonResults] = useState<string[]>([]);
+  const [personSearchError, setPersonSearchError] = useState(false);
+  const [memberSearchError, setMemberSearchError] = useState(false);
+  const [usersSearchError, setUsersSearchError] = useState(false);
   const [memberQuery, setMemberQuery] = useState('');
   const [memberResults, setMemberResults] = useState<string[]>([]);
   const [pickedMembers, setPickedMembers] = useState<string[]>([]);
@@ -212,11 +215,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   useEffect(() => {
     let alive = true;
     const trimmed = query.trim();
-    if (!trimmed) { setUsers([]); return; }
+    if (!trimmed) { setUsers([]); setUsersSearchError(false); return; }
     const t = setTimeout(() => {
       listUsers(trimmed)
-        .then((u) => { if (alive) setUsers(u.filter((x) => x.toLowerCase() !== username.toLowerCase())); })
-        .catch(() => undefined);
+        .then((u) => { if (alive) { setUsers(u.filter((x) => x.toLowerCase() !== username.toLowerCase())); setUsersSearchError(false); } })
+        .catch(() => { if (alive) { setUsers([]); setUsersSearchError(true); } });
     }, 200);
     return () => { alive = false; clearTimeout(t); };
   }, [query, username]);
@@ -225,11 +228,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   useEffect(() => {
     let alive = true;
     const trimmed = personQuery.trim();
-    if (!newChatOpen || !trimmed) { setPersonResults([]); return; }
+    if (!newChatOpen || !trimmed) { setPersonResults([]); setPersonSearchError(false); return; }
     const t = setTimeout(() => {
       listUsers(trimmed)
-        .then((u) => { if (alive) setPersonResults(u.filter((x) => x.toLowerCase() !== username.toLowerCase() && !x.endsWith('_bot'))); })
-        .catch(() => undefined);
+        .then((u) => { if (alive) { setPersonResults(u.filter((x) => x.toLowerCase() !== username.toLowerCase() && !x.endsWith('_bot'))); setPersonSearchError(false); } })
+        .catch(() => { if (alive) { setPersonResults([]); setPersonSearchError(true); } });
     }, 200);
     return () => { alive = false; clearTimeout(t); };
   }, [personQuery, newChatOpen, username]);
@@ -237,11 +240,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   useEffect(() => {
     let alive = true;
     const trimmed = memberQuery.trim();
-    if (creating !== 'group' || !trimmed) { setMemberResults([]); return; }
+    if (creating !== 'group' || !trimmed) { setMemberResults([]); setMemberSearchError(false); return; }
     const t = setTimeout(() => {
       listUsers(trimmed)
-        .then((u) => { if (alive) setMemberResults(u.filter((x) => x.toLowerCase() !== username.toLowerCase() && !x.endsWith('_bot'))); })
-        .catch(() => undefined);
+        .then((u) => { if (alive) { setMemberResults(u.filter((x) => x.toLowerCase() !== username.toLowerCase() && !x.endsWith('_bot'))); setMemberSearchError(false); } })
+        .catch(() => { if (alive) { setMemberResults([]); setMemberSearchError(true); } });
     }, 200);
     return () => { alive = false; clearTimeout(t); };
   }, [memberQuery, creating, username]);
@@ -570,7 +573,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           {!loading && visible.length === 0 && (
             <div className="px-6 py-10 text-center">
               <p className="text-[15px] font-medium">{searching ? 'No results found' : 'No chats here yet'}</p>
-              <p className="mt-1 text-sm text-[#8B9BAB]">{searching ? 'Try another name.' : 'Start a group or search for a person above.'}</p>
+              <p className="mt-1 text-sm text-[#8B9BAB]">{usersSearchError ? 'People search failed — check your connection and try again.' : searching ? 'Try another name.' : 'Start a group or search for a person above.'}</p>
               {!searching && <button type="button" onClick={() => setCreating('group')} className="mt-4 rounded-full bg-[#3390EC] hover:brightness-95 px-5 py-2.5 text-sm font-medium text-white cursor-pointer">New group</button>}
             </div>
           )}
@@ -604,6 +607,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <input value={memberQuery} onChange={(e) => setMemberQuery(e.target.value)}
                   placeholder="Search username to add" aria-label="Search username to add as member"
                   className="mt-1.5 w-full bg-[#242F3D] rounded-full px-4 py-2 outline-none text-sm placeholder:text-[#8B9BAB]" />
+                {memberSearchError && <p role="alert" className="text-xs text-red-400 mt-1.5">Search failed — check your connection and try again.</p>}
                 {memberResults.length > 0 && (
                   <div className="mt-1.5 max-h-40 overflow-y-auto rounded-xl bg-[#0E1621]/60 p-1">
                     {memberResults.map((u) => {
@@ -845,7 +849,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </button>
                 );
               })}
-              {personQuery.trim() && personResults.length === 0 && (
+              {personSearchError ? (
+                <p role="alert" className="px-2 py-3 text-sm text-red-400">Search failed — check your connection and try again.</p>
+              ) : personQuery.trim() && personResults.length === 0 && (
                 <p className="px-2 py-3 text-sm text-[#8B9BAB]">No person found with that username.</p>
               )}
               {!personQuery.trim() && (
