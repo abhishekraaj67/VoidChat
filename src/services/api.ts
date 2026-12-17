@@ -475,6 +475,10 @@ export async function changePassword(currentPassword: string, newPassword: strin
   return { revoked: isRecord(data) && isFiniteNumber(data.revoked) ? data.revoked : 0 };
 }
 export async function revokeSessions(): Promise<void> { await apiJson('/api/sessions/revoke', { method: 'POST', body: '{}' }); }
+export async function revokeOtherSessions(password: string): Promise<{revoked:number}> {
+  const data = await apiJson('/api/sessions/revoke-others', { method: 'POST', body: JSON.stringify({ password }) });
+  return { revoked: isRecord(data) && isFiniteNumber(data.revoked) ? data.revoked : 0 };
+}
 export async function setup2fa(password: string, code?: string): Promise<{secret:string;otpauth:string}> {
   const data = await apiJson('/api/2fa/setup', { method: 'POST', body: JSON.stringify({ password, ...(code ? { code } : {}) }) });
   if (!isRecord(data) || typeof data.secret !== 'string' || typeof data.otpauth !== 'string') {
