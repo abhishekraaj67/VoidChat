@@ -79,6 +79,18 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.1.2',
+    date: '17 December 2026',
+    notes: [
+      'Chat list ab sirf aapki joined chats dikhati hai — public groups/channels alag Discover section me, naye account me dusro ki chats nahi',
+      'Dusre ka message left, apna right — account badalne par bhi sahi side',
+      'Username search: exact username sabse upar, tap karte hi personal chat; blocked user se chat nahi khulti',
+      'Chat bar saaf: attach, message, emoji, mic/send — schedule aur silent ab clock icon ke andar',
+      'Stored group/personal chat me encryption-verify banner nahi aayega',
+      'Ek hi naam case badal kar dusra account ya dusra group member nahi ban sakta',
+    ],
+  },
+  {
     version: '1.1.1',
     date: '17 December 2026',
     notes: [

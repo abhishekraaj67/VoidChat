@@ -92,6 +92,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const [panel, setPanel] = useState<null | 'emoji' | 'sticker' | 'gif' | 'poll'>(null);
   const [silent, setSilent] = useState(false);
   const [scheduleMin, setScheduleMin] = useState(0);
+  const [sendOptionsOpen, setSendOptionsOpen] = useState(false);
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState('');
   const [scheduledNote, setScheduledNote] = useState('');
@@ -671,6 +672,25 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           </div>
         )}
 
+        {sendOptionsOpen && (
+          <div className="mb-1.5 flex items-center gap-3 bg-[#17212B] rounded-2xl px-3 py-2 text-sm text-[#8B9BAB] border border-black/40">
+            <label className={`flex items-center gap-1.5 ${scheduleMin > 0 ? 'text-[#3390EC]' : ''}`} title="Schedule send">
+              <Clock3 className="w-[18px] h-[18px]" /> Schedule
+              <select value={scheduleMin} disabled={disabled || Boolean(stagedFile) || Boolean(editingMessage)}
+                onChange={(e) => setScheduleMin(Number(e.target.value))} aria-label="Schedule send"
+                className="bg-[#242F3D] rounded-full px-2 py-1 text-xs text-white outline-none cursor-pointer disabled:opacity-40 [&>option]:bg-[#17212B]">
+                <option value={0}>Now</option>
+                <option value={1}>in 1 min</option>
+                <option value={5}>in 5 min</option>
+                <option value={15}>in 15 min</option>
+                <option value={60}>in 1 hour</option>
+              </select>
+            </label>
+            <button type="button" onClick={() => setSilent((v) => !v)} disabled={disabled} aria-label={silent ? 'Silent on' : 'Send silently'} aria-pressed={silent}
+              className={`flex items-center gap-1.5 cursor-pointer ${silent ? 'text-[#3390EC]' : 'hover:text-white'}`}><BellOff className="w-[18px] h-[18px]" /> Silent</button>
+            <button type="button" onClick={() => setSendOptionsOpen(false)} aria-label="Close send options" className="ml-auto hover:text-white cursor-pointer px-1">✕</button>
+          </div>
+        )}
         {scheduledNote && <div className="mb-1 text-[11px] text-[#8B9BAB]">🕐 {scheduledNote}</div>}
         {panel && (
           <div className="mb-2 bg-[#17212B] rounded-2xl p-3 text-white border border-black/40 shadow-xl">
@@ -777,21 +797,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               className="flex-1 min-w-0 bg-transparent text-white text-base leading-[21px] placeholder-[#8B9BAB] focus:outline-none resize-none px-1 py-2 min-h-[40px] max-h-[160px] self-center disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Message"
             />
 
-            <label className={`flex items-center gap-0.5 shrink-0 ${scheduleMin > 0 ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`} title="Schedule send">
-              <Clock3 className="w-[18px] h-[18px]" />
-              <select value={scheduleMin} disabled={disabled || Boolean(stagedFile) || Boolean(editingMessage)}
-                onChange={(e) => setScheduleMin(Number(e.target.value))} aria-label="Schedule send"
-                className="bg-transparent text-xs outline-none cursor-pointer disabled:opacity-40 [&>option]:bg-[#17212B]">
-                <option value={0}>Now</option>
-                <option value={1}>1 min</option>
-                <option value={5}>5 min</option>
-                <option value={15}>15 min</option>
-                <option value={60}>1 hour</option>
-              </select>
-            </label>
-            <button type="button" onClick={() => setSilent((v) => !v)} disabled={disabled} aria-label={silent ? 'Silent on' : 'Send silently'} aria-pressed={silent} title={silent ? 'Silent on' : 'Send silently'}
-              className={`w-10 h-10 flex items-center justify-center rounded-full hover:bg-[#202B36] cursor-pointer shrink-0 ${silent ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`}><BellOff className="w-[22px] h-[22px]" /></button>
-            <button type="button" onClick={() => setPanel(panel ? null : 'emoji')} disabled={disabled} aria-label="Emoji, sticker, GIF and poll panel" aria-expanded={Boolean(panel)}
+            <button type="button" onClick={() => setSendOptionsOpen((v) => !v)} disabled={disabled}
+              aria-label="Schedule or send silently" aria-expanded={sendOptionsOpen} title="Schedule / silent send"
+              className={`w-10 h-10 flex items-center justify-center rounded-full hover:bg-[#202B36] cursor-pointer shrink-0 ${scheduleMin > 0 || silent ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`}><Clock3 className="w-[22px] h-[22px]" /></button>
+<button type="button" onClick={() => setPanel(panel ? null : 'emoji')} disabled={disabled} aria-label="Emoji, sticker, GIF and poll panel" aria-expanded={Boolean(panel)}
               className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] cursor-pointer shrink-0" title="Emoji / sticker / GIF / poll"><Smile className="w-[22px] h-[22px]" /></button>
             <div className="flex items-center gap-1.5 pb-0.5">
               {text.length > 500 && (

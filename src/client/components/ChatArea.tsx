@@ -336,7 +336,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
         const msg = item as ChatMessage;
         const isChannel = chatKind === 'channel';
-        const isOwn = !isChannel && (msg.senderId === currentUserId || (Boolean(currentUserName) && msg.senderName.toLowerCase() === currentUserName.toLowerCase()));
+        // Own = authenticated username only. senderId is a per-device
+        // participantId that survives account switches on the same
+        // browser, so it made the previous account's messages look own.
+        const isOwn = !isChannel && (currentUserName ? msg.senderName.toLowerCase() === currentUserName.toLowerCase() : msg.senderId === currentUserId);
         const prevTs = index > 0 ? timeline[index - 1].timestamp : 0;
         const newDay = !prevTs || dayLabel(prevTs) !== dayLabel(msg.timestamp) || new Date(prevTs).getDate() !== new Date(msg.timestamp).getDate();
         const nextItem = index < timeline.length - 1 ? timeline[index + 1] : null;
@@ -653,7 +656,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   )}
 
                   {!isConsecutive && !emojiOnly && (isChannel || !isOwn) && (
-                    <div className="text-[13px] font-medium leading-4 mb-0.5" style={{ color: isChannel ? '#6AB3F3' : senderColor(msg.senderName) }}>{isChannel ? (chatTitle || msg.senderName) : msg.senderName}</div>
+                    <div className="text-[13px] font-medium leading-4 mb-0.5 truncate max-w-full" title={msg.senderName} style={{ color: isChannel ? '#6AB3F3' : senderColor(msg.senderName) }}>{isChannel ? (chatTitle || msg.senderName) : msg.senderName}</div>
                   )}
                   {/* Message Text: word-break:normal prevents breaking short words character-by-character; overflow-wrap:anywhere safely wraps long URLs */}
                   <div className={`[overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap selection:bg-[#3390EC]/30 font-sans ${emojiOnly ? 'text-[44px] leading-[1.15]' : ''}`}>
