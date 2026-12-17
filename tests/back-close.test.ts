@@ -38,8 +38,13 @@ describe('modal back-close', () => {
       'useBackClose(isLeaveConfirmOpen',
     ]) expect(chat).toContain(reg);
   });
-  it('voice call back behaviour is not silently registered', () => {
-    expect(chat).not.toContain('useBackClose(callState');
-    expect(hook).toContain('Voice-call back behaviour is deliberately NOT registered');
+  it('voice call back minimizes (Telegram jaisa), audio stays mounted', () => {
+    expect(chat).toContain('useBackClose(callActive && !callMinimized');
+    expect(chat).toContain('setCallMinimized(true)');
+    expect(hook).toContain('back minimizes');
+    const modal = read('src/client/components/VoiceCallModal.tsx');
+    // Minimized hides the modal only — the <audio> element must not
+    // remount or remote voice dies while the call looks connected.
+    expect(modal).toContain("minimized ? 'hidden'");
   });
 });
