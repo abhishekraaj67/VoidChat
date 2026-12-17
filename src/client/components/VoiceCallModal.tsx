@@ -36,7 +36,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   // Trap only while the full-screen call dialog is shown; minimized to
   // the in-chat bar, focus must be free to use the chat.
-  const trapRef = useFocusTrap<HTMLDivElement>(callState !== 'idle' && !minimized);
+  const trapRef = useFocusTrap<HTMLDivElement>(!minimized && callState !== 'idle');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(incomingCallRingtone.isEnabled());
 
   // Ringtone lifecycle: start only on incoming call, stop on any other state or unmount
@@ -89,9 +89,9 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       tabIndex={-1}
       data-autofocus
       className={minimized ? 'hidden' : "fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fade-in select-none"}
-      role={minimized ? undefined : 'dialog'}
-      aria-modal={minimized ? undefined : true}
+      role="dialog"
       aria-hidden={minimized || undefined}
+      aria-modal={minimized ? undefined : true}
       aria-label="Encrypted Voice Call"
     >
       {/* Remote audio player */}

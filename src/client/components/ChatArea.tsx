@@ -445,50 +445,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 IMPORTANT: No min-w-0 here — that would starve the bubble of natural content width inside a flex column,
                 causing short words like 'hi' or 'hello' to wrap character-by-character. */}
             <div className={`relative w-fit ${isChannel ? 'max-w-[92%] sm:max-w-[85%] min-w-[240px]' : 'max-w-[85%] sm:max-w-[75%]'}`}>
-              {/* STORED ATTACHMENT STILL DOWNLOADING / FAILED */}
-              {msg.pendingAttachment && !attachment ? (
-                <div
-                  id={`chat-attachment-pending-${msg.id}`}
-                  className={`rounded-2xl text-sm leading-relaxed w-full p-3 sm:p-3.5 bg-[#182533] text-[#FFFFFF] shadow-sm border ${msg.attachmentLoadFailed ? 'border-rose-400/50' : 'border-[#242F3D]'}`}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-lg bg-[#242F3D] border border-[#242F3D] flex items-center justify-center shrink-0">
-                      {getFileIcon(msg.pendingAttachment.name, msg.pendingAttachment.type)}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs sm:text-sm font-semibold text-[#FFFFFF] truncate" title={msg.pendingAttachment.name}>
-                        {msg.pendingAttachment.name}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-[#8B9BAB]">{formatFileSize(msg.pendingAttachment.size)}</div>
-                    </div>
-                  </div>
-                  {msg.attachmentLoadFailed ? (
-                    <div className="mt-2.5 flex items-center gap-2 text-xs" role="alert">
-                      <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                      <span className="text-rose-400 font-medium">Attachment load nahi hua.</span>
-                      {onRetryAttachment && (
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); onRetryAttachment(msg.id); }}
-                          className="ml-auto shrink-0 rounded-lg bg-[#242F3D] hover:bg-[#2B3A4D] border border-[#3390EC]/40 px-2.5 py-1.5 text-xs font-semibold text-[#6AB3F3] cursor-pointer"
-                        >
-                          Retry
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="mt-2.5 flex items-center gap-2 text-xs text-[#8B9BAB]" aria-live="polite">
-                      <Clock className="w-3.5 h-3.5 animate-pulse shrink-0" />
-                      <span>Attachment load ho raha hai…</span>
-                    </div>
-                  )}
-                  {msg.text && (
-                    <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs sm:text-sm text-[#FFFFFF] [overflow-wrap:anywhere] whitespace-pre-wrap">
-                      {renderFormattedMessageText(msg.text, searchQuery)}
-                    </div>
-                  )}
-                </div>
-              ) : msg.isVoiceNote && attachment?.dataUrl ? (
+              {/* VOICE NOTE PLAYER */}
+              {msg.isVoiceNote && attachment?.dataUrl ? (
                 <div id={`chat-voicenote-${msg.id}`} className="space-y-1">
                   <VoiceNotePlayer
                     dataUrl={attachment.dataUrl}
@@ -584,6 +542,29 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       </span>
                     )}
                   </div>
+                </div>
+              ) : msg.pendingAttachment && !attachment ? (
+                /* Stored attachment still downloading / failed: name+size
+                   stay visible, failure offers Retry (never empty bubble). */
+                <div className="rounded-2xl text-sm w-full p-3 sm:p-3.5 bg-[#182533] border border-[#242F3D] text-[#FFFFFF]" role="alert" aria-live={msg.attachmentLoadFailed ? 'assertive' : 'polite'}>
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-[#242F3D] flex items-center justify-center shrink-0">
+                      {getFileIcon(msg.pendingAttachment.name, msg.pendingAttachment.type)}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs sm:text-sm font-semibold truncate" title={msg.pendingAttachment.name}>{msg.pendingAttachment.name}</div>
+                      <div className="text-[11px] text-[#8B9BAB]">{formatFileSize(msg.pendingAttachment.size)}</div>
+                    </div>
+                  </div>
+                  {msg.attachmentLoadFailed ? (
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-red-400">Attachment load nahi hua.</span>
+                      <button type="button" onClick={() => onRetryAttachment && onRetryAttachment(msg.id)} className="px-2.5 py-1.5 rounded-lg bg-[#242F3D] border border-[#3390EC]/30 text-xs text-[#3390EC] cursor-pointer shrink-0">Retry</button>
+                    </div>
+                  ) : (
+                    <div className="mt-2 text-xs text-[#8B9BAB]" aria-live="polite">Attachment load ho raha hai…</div>
+                  )}
+                  {msg.text && <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs sm:text-sm whitespace-pre-wrap">{renderFormattedMessageText(msg.text, searchQuery)}</div>}
                 </div>
               ) : isFile && attachment ? (
                 /* Encrypted File Attachment Card */
@@ -703,7 +684,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   )}
 
                   {!isConsecutive && !emojiOnly && (isChannel || !isOwn) && (
-                    <div className="tc-sender-name text-[13px] font-medium leading-4 mb-0.5 truncate max-w-full" title={msg.senderName} style={{ '--sender': isChannel ? '#6AB3F3' : senderColor(msg.senderName) } as React.CSSProperties}>{isChannel ? (chatTitle || msg.senderName) : msg.senderName}</div>
+                    <div className="text-[13px] font-medium leading-4 mb-0.5 truncate max-w-full" title={msg.senderName} style={{ color: isChannel ? '#6AB3F3' : senderColor(msg.senderName) }}>{isChannel ? (chatTitle || msg.senderName) : msg.senderName}</div>
                   )}
                   {/* Message Text: word-break:normal prevents breaking short words character-by-character; overflow-wrap:anywhere safely wraps long URLs */}
                   <div className={`[overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap selection:bg-[#3390EC]/30 font-sans ${emojiOnly ? 'text-[44px] leading-[1.15]' : ''}`}>
