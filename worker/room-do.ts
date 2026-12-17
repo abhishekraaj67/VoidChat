@@ -162,6 +162,90 @@ export class RoomDurableObject {
     return merged.slice(-1000);
   }
 
+
+  /** Stored delete/edit: mutate the chatlog entry in place (tombstone for
+   *  delete, so a retried /post with the same id cannot resurrect it and
+   *  attachment chunks are dropped). Owner-only: senderName/senderId must
+   *  match the verified username. Returns a status for the HTTP layer. */
+  private async mutateStoredMessage(
+    username: string,
+    messageId: string,
+    action: 'delete' | 'edit',
+    newText: string,
+  ): Promise<{ status: number; error?: string }> {
+    return this.enqueueWrite(async () => {
+      const owner = (e: Record<string, unknown>) => {
+        const name = typeof e.senderName === 'string' && e.senderName ? e.senderName : null;
+        // senderName is the verified username on stored paths; senderId
+        // is client-chosen, so it only counts for legacy nameless rows.
+        return (name ?? String(e.senderId ?? '')).toLowerCase() === username.toLowerCase();
+      };
+      const apply = async (e: Record<string, unknown>): Promise<{ status: number; error?: string } | null> => {
+        if (e.deleted === true) {
+          return action === 'delete' ? { status: 200 } : { status: 410, error: 'Message was deleted' };
+        }
+        if (action === 'edit') {
+          if (typeof e.plainText === 'string' && e.plainText.startsWith('[[POLL:')) {
+            return { status: 400, error: 'Polls cannot be edited' };
+          }
+          e.plainText = newText;
+          e.isEdited = true;
+          e.editedAt = Date.now();
+        } else {
+          const att = e.attachment as { ref?: string; chunks?: number } | null | undefined;
+          if (att && typeof att.ref === 'string' && typeof att.chunks === 'number') {
+            const keys = Array.from({ length: Math.min(att.chunks, 64) }, (_, i) => `att:${att.ref}:${i}`);
+            if (keys.length) await this.state.storage.delete(keys);
+          }
+          e.deleted = true;
+          e.deletedAt = Date.now();
+          e.plainText = null;
+          e.attachment = null;
+          e.iv = null;
+          e.ciphertext = null;
+          e.isVoiceNote = false;
+          delete e.voiceDurationSec;
+        }
+        return null; // mutated, caller persists
+      };
+      // Mutate EVERY copy (WS fan-out stored one entry per recipient,
+      // legacy array may duplicate a msg: entry and wins the merge) —
+      // leaving one plainText copy would resurrect the message.
+      let sawForeign = false;
+      let mutated = false;
+      let early: { status: number; error?: string } | null = null;
+      const index = await this.ensureMsgIndex();
+      for (const [dedupe, key] of index.entries()) {
+        if (!dedupe.endsWith(`:${messageId}`)) continue;
+        const entry = await this.state.storage.get<Record<string, unknown>>(key);
+        if (!entry || String(entry.messageId) !== messageId) continue;
+        if (!owner(entry)) { sawForeign = true; continue; }
+        const r = await apply(entry);
+        if (r) { early = early ?? r; continue; }
+        await this.state.storage.put(key, entry);
+        mutated = true;
+      }
+      const legacy = await this.state.storage.get<Record<string, unknown>[]>('chatlog');
+      if (legacy?.length) {
+        let legacyMutated = false;
+        for (const entry of legacy) {
+          if (String(entry.messageId) !== messageId) continue;
+          if (!owner(entry)) { sawForeign = true; continue; }
+          const r = await apply(entry);
+          if (r) { early = early ?? r; continue; }
+          legacyMutated = true;
+          mutated = true;
+        }
+        if (legacyMutated) await this.state.storage.put('chatlog', legacy);
+      }
+      if (mutated) return { status: 200 };
+      if (early) return early;
+      return sawForeign
+        ? { status: 403, error: 'Only the sender can change this message' }
+        : { status: 404, error: 'Message not found' };
+    });
+  }
+
   private async clearStoredHistory(): Promise<void> {
     this.msgIndex = null;
     await this.state.storage.delete('chatlog');
@@ -471,6 +555,40 @@ export class RoomDurableObject {
       }
       this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined, expiresAt: this.expiresAt() });
       return new Response(JSON.stringify({ ok: true, messageId, timestamp, attachment: attachmentMeta }), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+
+    if ((url.pathname === '/delete-message' || url.pathname === '/edit-message') && request.method === 'POST') {
+      // Stored delete-for-everyone / edit (Telegram cloud model): the
+      // chatlog entry itself changes, so the change survives reload and
+      // reaches members who were offline. Live sockets get a broadcast.
+      if (!this.isInitialized() || this.isExpired()) {
+        return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+      }
+      const username = (request.headers.get('X-Username') || '').slice(0, 60);
+      if (!username) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      if (!this.userAllowed(username)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown };
+      const messageId = typeof b.messageId === 'string' ? b.messageId.slice(0, 120) : '';
+      if (!/^[A-Za-z0-9_-]{1,120}$/.test(messageId)) {
+        return new Response(JSON.stringify({ error: 'Bad message id' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      const action = url.pathname === '/delete-message' ? 'delete' as const : 'edit' as const;
+      const newText = typeof b.text === 'string' ? b.text.trim().slice(0, 2000) : '';
+      if (action === 'edit' && !newText) {
+        return new Response(JSON.stringify({ error: 'Text required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      const result = await this.mutateStoredMessage(username, messageId, action, newText);
+      if (result.status !== 200) {
+        return new Response(JSON.stringify({ error: result.error || 'Could not update message' }), { status: result.status, headers: { 'Content-Type': 'application/json' } });
+      }
+      await this.touchActivity();
+      this.broadcast({
+        type: 'stored-message-update', messageId, senderName: username,
+        ...(action === 'delete' ? { deleted: true } : { text: newText, isEdited: true }),
+        expiresAt: this.expiresAt(),
+      });
+      return new Response(JSON.stringify({ ok: true, messageId }), { headers: { 'Content-Type': 'application/json' } });
     }
 
     if (url.pathname === '/attachment') {

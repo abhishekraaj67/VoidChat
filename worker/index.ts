@@ -461,7 +461,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     }
 
     // Match /api/rooms/:code or /api/rooms/:code/(ws|info)
-    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|attachment))?$/);
+    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|attachment|delete-message|edit-message))?$/);
     if (match) {
       const rawCode = match[1];
       const action = match[2] || 'info';
@@ -532,7 +532,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         return new Response(JSON.stringify({ error: 'Could not create room. Please retry.' }), { status: 503, headers });
       }
 
-      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'attachment') {
+      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'attachment' || action === 'delete-message' || action === 'edit-message') {
         const auth = await verifyAuth(request, env);
         if (!auth) {
           const headers = new Headers({ 'Content-Type': 'application/json' });
