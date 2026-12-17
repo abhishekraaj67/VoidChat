@@ -80,6 +80,16 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.1.7',
+    date: '17 December 2026',
+    notes: [
+      'Attachment download fail ho to naam/size ke sath Retry card — khali bubble nahi',
+      'Call chalte hue chat chhodne par confirm box, focus call dialog ke andar hi rahega',
+      'Avatar aur sender naam ke rang light/dark dono me saaf padhne layak',
+      'Delete hue message ka attachment ab load nahi hoga',
+    ],
+  },
+  {
     version: '1.1.6',
     date: '17 December 2026',
     notes: [

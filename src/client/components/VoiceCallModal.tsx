@@ -36,7 +36,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   // Trap only while the full-screen call dialog is shown; minimized to
   // the in-chat bar, focus must be free to use the chat.
-  const trapRef = useFocusTrap<HTMLDivElement>(!minimized && callState !== 'idle');
+  const trapRef = useFocusTrap<HTMLDivElement>(callState !== 'idle' && !minimized);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(incomingCallRingtone.isEnabled());
 
   // Ringtone lifecycle: start only on incoming call, stop on any other state or unmount
