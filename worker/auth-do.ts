@@ -324,7 +324,7 @@ export class AuthDurableObject {
       return json({ allowed: false, canPost: false, known: false, username });
     }
     // Phase 4: profile / privacy / blocked / sessions / 2FA (token required)
-    if (url.pathname === '/profile' || url.pathname === '/sessions' || url.pathname.startsWith('/2fa') || url.pathname === '/sessions/revoke' || url.pathname === '/auth/change-password') {
+    if (url.pathname === '/profile' || url.pathname === '/sessions' || url.pathname.startsWith('/2fa') || url.pathname === '/sessions/revoke' || url.pathname === '/sessions/revoke-others' || url.pathname === '/auth/change-password') {
       const sessInfo = await authSession();
       if (!sessInfo) return json({ error: 'Login required' }, 401);
       const me = sessInfo.me;
@@ -387,6 +387,22 @@ export class AuthDurableObject {
         const all = await this.state.storage.list<{ username: string }>({ prefix: 'session:' });
         let revoked = 0;
         for (const [k, v] of all.entries()) if (v.username === me.username) { await this.state.storage.delete(k); revoked += 1; }
+        return json({ ok: true, revoked });
+      }
+      if (url.pathname === '/sessions/revoke-others' && request.method === 'POST') {
+        // Compromise response without signing yourself out. Password
+        // required: a stolen session must not evict the owner's devices
+        // and keep itself as the only session.
+        const b = (await request.json().catch(() => ({}))) as { password?: unknown };
+        if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to terminate other sessions' }, 401);
+        const all = await this.state.storage.list<{ username: string; createdAt: number; expiresAt?: number }>({ prefix: 'session:' });
+        let revoked = 0;
+        for (const [k, v] of all.entries()) {
+          if (v.username !== me.username || k === sessInfo.sessionKey) continue;
+          const expiresAt = v.expiresAt ?? ((v.createdAt || 0) + SESSION_TTL_MS);
+          await this.state.storage.delete(k);
+          if (Date.now() <= expiresAt) revoked += 1; // expired ones were already dead
+        }
         return json({ ok: true, revoked });
       }
       if (url.pathname === '/2fa/setup' && request.method === 'POST') {
@@ -558,6 +574,7 @@ export class AuthDurableObject {
       if (!group) return json({ error: 'Group not found' }, 404);
       group.admins = group.admins || [group.createdBy];
       group.topics = group.topics || [];
+      let rotateOldCode: string | undefined;
       const isAdmin = group.admins.includes(me.username) || group.createdBy === me.username;
       const isMember = group.members.includes(me.username) || isAdmin;
       if ((action === 'topic' || action === 'add') && !isMember) return json({ error: 'Members only' }, 403);
@@ -574,9 +591,25 @@ export class AuthDurableObject {
         else if (action === 'remove' && target) { group.members = group.members.filter((m) => m !== target); group.admins = group.admins.filter((a) => a !== target); }
         else if (action === 'permission') group.onlyAdminsPost = Boolean(b.value);
         else if (action === 'visibility') (group as unknown as GroupRecord).visibility = b.value ? 'private' : 'public';
+        else if (action === 'rotate-invite') {
+          // Removed members keep the old invite link; rotating kills it.
+          // Write order is crash-safe: new index first, record second,
+          // old index delete last (lookup guard makes a stale index dead).
+          const rec = group as unknown as GroupRecord;
+          let fresh = '';
+          for (let attempt = 0; attempt < 5 && !fresh; attempt++) {
+            const candidate = randomCode('', 10);
+            if (candidate !== rec.inviteCode && !(await this.state.storage.get(`invite:${candidate}`))) fresh = candidate;
+          }
+          if (!fresh) return json({ error: 'Could not rotate invite. Retry.' }, 503);
+          await this.state.storage.put(`invite:${fresh}`, id);
+          rotateOldCode = rec.inviteCode;
+          rec.inviteCode = fresh;
+        }
         else return json({ error: 'Unknown action' }, 400);
       }
       await this.state.storage.put(`group:${id}`, group);
+      if (rotateOldCode) await this.state.storage.delete(`invite:${rotateOldCode}`);
       return json({ group });
     }
     if (url.pathname === '/groups/invite' && request.method === 'GET') {
@@ -595,7 +628,7 @@ export class AuthDurableObject {
         await this.state.storage.put('meta:invite-index-v1', 1);
         group = [...all.values()].find((g) => g.inviteCode === code);
       }
-      if (!group) return json({ error: 'Invite not found' }, 404);
+      if (!group || group.inviteCode !== code) return json({ error: 'Invite not found' }, 404);
       // Invite lookup is pre-join: member/admin lists stay private.
       // roomCode is kept — the client needs it to open after joining.
       return json({ group: { ...group, members: [], admins: [], topics: [], inviteCode: undefined, memberCount: group.members.length } });
