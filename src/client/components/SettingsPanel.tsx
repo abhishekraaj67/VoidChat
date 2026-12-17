@@ -6,11 +6,13 @@ import {
 import { getProfile, updateProfile, listSessions, revokeSessions, revokeOtherSessions, setup2fa, enable2fa, disable2fa, regenerateRecoveryCodes, changePassword, logout, Profile } from '../../services/api.ts';
 import { APP_VERSION } from '../../version.ts';
 import { safeGet, safeSet, purgeUserStorage } from '../../utils/storage.ts';
+import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 
 type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password';
 
 /** Telegram Desktop style Settings modal with categorized sub-screens. */
 export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const trapRef = useFocusTrap<HTMLDivElement>();
   const [section, setSection] = useState<SettingsSection>('menu');
   const [profile, setProfile] = useState<Profile | null>(null);
   const [sessions, setSessions] = useState<Array<{ id: string; createdAt: number; current?: boolean }>>([]);
@@ -126,7 +128,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={titles[section]} className="bg-[#17212B] text-white rounded-2xl w-full max-w-[380px] max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+      <div ref={trapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={titles[section]} className="bg-[#17212B] text-white rounded-2xl w-full max-w-[380px] max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 py-3.5 border-b border-black/30 shrink-0">
           {section !== 'menu' && (
             <button type="button" aria-label="Back" onClick={() => { setSection('menu'); setNote(''); }}

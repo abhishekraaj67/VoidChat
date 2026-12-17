@@ -1,6 +1,7 @@
 
 import React, { useEffect } from 'react';
 import { Lock, X, ShieldAlert, EyeOff } from 'lucide-react';
+import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 
 interface ViewOnceModalProps {
   isOpen: boolean;
@@ -16,6 +17,7 @@ export const ViewOnceModal: React.FC<ViewOnceModalProps> = ({
   imageUrl,
   senderName,
 }) => {
+  const trapRef = useFocusTrap<HTMLDivElement>(isOpen);
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -45,7 +47,7 @@ export const ViewOnceModal: React.FC<ViewOnceModalProps> = ({
 
   return (
     <div
-      id="view-once-modal" role="dialog" aria-modal="true" aria-label={`View once photo from ${senderName}`}
+      ref={trapRef} tabIndex={-1} id="view-once-modal" role="dialog" aria-modal="true" aria-label={`View once photo from ${senderName}`}
       className="fixed inset-0 z-50 bg-[#0E1621]/95 backdrop-blur-xl flex flex-col justify-between p-4 sm:p-6 select-none animate-in fade-in duration-200"
       onContextMenu={(e) => e.preventDefault()}
     >

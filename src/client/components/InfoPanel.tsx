@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { ArrowLeft, Sparkles, CircleHelp, ShieldCheck, History, BookOpen, ChevronRight } from 'lucide-react';
 import { APP_VERSION } from '../../version.ts';
+import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 
 /**
  * Help & About: Features / FAQ / Privacy Policy / Update Log / Guide.
@@ -78,6 +79,15 @@ const PRIVACY: string[] = [
 ];
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
+  {
+    version: '1.1.4',
+    date: '17 December 2026',
+    notes: [
+      'Keyboard focus ab modal ke andar rehta hai (Settings, Group info, Help, confirm, view-once) — Tab dabane par peeche wali chat me nahi jata, band karne par focus wapas wahi jahan se khula tha',
+      'Stories halki: list me sirf naam/text aata hai, photo story kholne par hi load hoti hai — chat list tez khulegi',
+      'Server safai: purane expired login sessions, lock counters aur duplicate-create records apne aap saaf hote hain',
+    ],
+  },
   {
     version: '1.1.3',
     date: '17 December 2026',
@@ -160,6 +170,7 @@ export const InfoPanel: React.FC<{
   onSection: (s: InfoSection) => void;
   onClose: () => void;
 }> = ({ section, onSection, onClose }) => {
+  const trapRef = useFocusTrap<HTMLDivElement>();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -180,7 +191,7 @@ export const InfoPanel: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={TITLES[section]}
+      <div ref={trapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={TITLES[section]}
         className="bg-[#17212B] text-white rounded-2xl w-full max-w-[480px] max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl border border-black/40"
         onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 py-3.5 border-b border-black/30 shrink-0">

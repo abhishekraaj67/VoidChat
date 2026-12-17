@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 
 interface ConfirmationModalProps {
   isOpen: boolean;
@@ -16,22 +17,22 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
   isOpen, title, description, confirmLabel, cancelLabel = 'Cancel', onConfirm, onClose,
 }) => {
   const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const trapRef = useFocusTrap<HTMLDivElement>(isOpen);
   useEffect(() => {
     if (!isOpen) return;
-    const t = setTimeout(() => cancelRef.current?.focus(), 50);
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
-    return () => { clearTimeout(t); window.removeEventListener('keydown', onKey); };
+    return () => { window.removeEventListener('keydown', onKey); };
   }, [isOpen, onClose]);
   if (!isOpen) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose} role="presentation">
-      <div className="w-full max-w-xs bg-[#17212B] rounded-2xl shadow-2xl p-5 text-white"
+      <div ref={trapRef} tabIndex={-1} className="w-full max-w-xs bg-[#17212B] rounded-2xl shadow-2xl p-5 text-white"
         onClick={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
         <h2 id="confirm-title" className="text-[17px] font-semibold">{title}</h2>
         <p className="text-[15px] text-[#8B9BAB] mt-2 leading-relaxed">{description}</p>
         <div className="flex items-center justify-end gap-2 mt-5">
-          <button ref={cancelRef} type="button" onClick={onClose}
+          <button ref={cancelRef} data-autofocus type="button" onClick={onClose}
             className="px-4 py-2 rounded-lg text-[15px] font-medium text-[#6AB3F3] hover:bg-[#202B36] cursor-pointer">{cancelLabel}</button>
           <button type="button" onClick={() => { onConfirm(); onClose(); }}
             className="px-4 py-2 rounded-lg text-[15px] font-medium text-rose-400 hover:bg-[#202B36] cursor-pointer">{confirmLabel}</button>

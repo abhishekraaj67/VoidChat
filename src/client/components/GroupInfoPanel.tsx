@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { listGroups, manageGroup, ChatGroup } from '../../services/api.ts';
 import { TimelineItem } from '../../types/protocol.ts';
 import { VoiceNotePlayer } from './VoiceNotePlayer.tsx';
+import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 
 type InfoTab = 'info' | 'media' | 'files' | 'links' | 'voice';
 
@@ -35,6 +36,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   onLoadOlder,
   onClose,
 }) => {
+  const trapRef = useFocusTrap<HTMLDivElement>();
   const [group, setGroup] = useState<ChatGroup | null>(null);
   const [tab, setTab] = useState<InfoTab>('info');
   const [addName, setAddName] = useState('');
@@ -84,7 +86,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={heading} className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+      <div ref={trapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={heading} className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center px-5 pt-4 pb-3 border-b border-black/30">
           <h2 className="font-semibold text-lg truncate">{heading}</h2>
           <button type="button" aria-label="Close info" onClick={onClose} className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
