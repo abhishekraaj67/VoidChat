@@ -258,9 +258,28 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   const [forwardTargets, setForwardTargets] = useState<Array<{ label: string; roomCode?: string; user?: string }>>([]);
   const [forwardNote, setForwardNote] = useState('');
   const [forwardBusy, setForwardBusy] = useState(false);
+  const [forwardLoad, setForwardLoad] = useState<'loading' | 'ready' | 'partial' | 'error'>('loading');
+  // Generation token: a slow list/forward from a previous modal must
+  // never overwrite or close the modal the user has since opened.
+  const forwardGen = useRef(0);
+  const forwardTimer = useRef<number | undefined>(undefined);
+  const closeForward = useCallback(() => {
+    if (forwardBusy) return; // busy forward owns the modal until it settles
+    forwardGen.current += 1;
+    window.clearTimeout(forwardTimer.current);
+    setForwardMsg(null);
+  }, [forwardBusy]);
   const handleForward = useCallback((msg: ChatMessage) => {
-    setForwardMsg(msg); setForwardNote(''); setForwardTargets([]);
-    Promise.all([listGroups().catch(() => []), listChannels().catch(() => []), listUsers().catch(() => [])]).then(([gs, cs, us]) => {
+    const gen = ++forwardGen.current;
+    window.clearTimeout(forwardTimer.current);
+    setForwardMsg(msg); setForwardNote(''); setForwardTargets([]); setForwardLoad('loading');
+    if (!msg.text) setForwardNote('Only text messages can be forwarded right now.');
+    const track = <T,>(p: Promise<T[]>) => p.then((v) => ({ v, ok: true })).catch(() => ({ v: [] as T[], ok: false }));
+    Promise.all([track(listGroups()), track(listChannels()), track(listUsers())]).then(([g, c, u]) => {
+      if (gen !== forwardGen.current) return;
+      const gs = g.v; const cs = c.v; const us = u.v;
+      const failed = [g, c, u].filter((r) => !r.ok).length;
+      setForwardLoad(failed === 3 ? 'error' : failed > 0 ? 'partial' : 'ready');
       const me = displayName.toLowerCase();
       setForwardTargets([
         // Only chats the user actually belongs to (roomCode is only
@@ -271,17 +290,27 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       ]);
     });
   }, [displayName]);
+  // Stable id per (message, target) intent: a retry after a lost
+  // response reuses it and the server dedupes instead of duplicating.
+  const forwardIntentRef = useRef<{ key: string; messageId: string }>({ key: '', messageId: '' });
   const doForward = useCallback(async (t: { label: string; roomCode?: string; user?: string }) => {
-    if (!forwardMsg?.text || forwardBusy) return;
+    if (forwardBusy) return;
+    if (!forwardMsg?.text) { setForwardNote('Only text messages can be forwarded right now.'); return; }
+    const gen = forwardGen.current;
     setForwardBusy(true); setForwardNote('');
     try {
       const code = t.roomCode || (t.user ? await openPersonal(displayName, t.user) : '');
       if (!code) throw new Error('no target');
-      await postStoredMessage(code, { messageId: `fwd-${Date.now()}`, senderId: participantId, senderName: displayName, text: `[[FWD:${forwardMsg.senderName}]] ${forwardMsg.text}`, timestamp: Date.now() });
+      const key = `${forwardMsg.id}|${code}`;
+      if (forwardIntentRef.current.key !== key) {
+        forwardIntentRef.current = { key, messageId: `fwd-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`}` };
+      }
+      await postStoredMessage(code, { messageId: forwardIntentRef.current.messageId, senderId: participantId, senderName: displayName, text: `[[FWD:${forwardMsg.senderName}]] ${forwardMsg.text}`, timestamp: Date.now() });
+      if (gen !== forwardGen.current) return;
       setForwardNote(`Forwarded to ${t.label.replace(/^\S+ /, '')} ✓`);
-      setTimeout(() => setForwardMsg(null), 900);
+      forwardTimer.current = window.setTimeout(() => { if (gen === forwardGen.current) setForwardMsg(null); }, 900);
     } catch {
-      setForwardNote('Forward failed — you may not be a member of that chat.');
+      if (gen === forwardGen.current) setForwardNote('Forward failed — you may not be a member of that chat.');
     } finally { setForwardBusy(false); }
   }, [forwardMsg, forwardBusy, displayName, participantId]);
   // Stable request id per poll intent: retrying the same poll within a
@@ -341,7 +370,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   // Back closes the top overlay instead of leaving the chat.
   // Voice call is intentionally not registered (behaviour undecided).
   useBackClose(groupInfoOpen, () => setGroupInfoOpen(false));
-  useBackClose(!!forwardMsg, () => setForwardMsg(null));
+  useBackClose(!!forwardMsg, closeForward);
   useBackClose(!!viewOnceData, handleCloseViewOnce);
   useBackClose(isLeaveConfirmOpen, () => setIsLeaveConfirmOpen(false));
 
@@ -354,14 +383,14 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         if (isLeaveConfirmOpen) setIsLeaveConfirmOpen(false);
         else if (viewOnceData) handleCloseViewOnce();
         else if (isSearchOpen) { setIsSearchOpen(false); setSearchQuery(''); }
-        else if (forwardMsg) setForwardMsg(null);
+        else if (forwardMsg) closeForward();
         else if (replyingTo) setReplyingTo(null);
         else if (editingMessage) setEditingMessage(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isLeaveConfirmOpen, isSearchOpen, viewOnceData, replyingTo, editingMessage, forwardMsg]);
+  }, [isLeaveConfirmOpen, isSearchOpen, viewOnceData, replyingTo, editingMessage, forwardMsg, closeForward]);
 
   const isInputDisabled = status !== 'connected' || !isReadyToSend || roomExpired;
   let disabledReason: string | undefined;
@@ -559,11 +588,18 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         </main>
 
         {forwardMsg && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setForwardMsg(null)}>
+          <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={closeForward}>
             <div role="dialog" aria-modal="true" aria-label="Forward message" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm max-h-[70vh] overflow-auto p-4" onClick={(e) => e.stopPropagation()}>
               <div className="font-semibold mb-1">Forward to…</div>
               <p className="text-xs text-amber-400/90 mb-2">Forwarded text is stored in that chat's history (not end-to-end encrypted there).</p>
-              {forwardTargets.length === 0 && <div className="text-sm text-[#8B9BAB]">Loading chats…</div>}
+              {forwardLoad === 'loading' && <div className="text-sm text-[#8B9BAB]">Loading chats…</div>}
+              {forwardLoad === 'error' && (
+                <div className="text-sm text-[#8B9BAB]">Could not load your chats.{' '}
+                  <button type="button" className="text-[#6AB3F3] hover:underline cursor-pointer" onClick={() => handleForward(forwardMsg)}>Retry</button>
+                </div>
+              )}
+              {forwardLoad === 'partial' && <div className="text-sm text-amber-400/90 mb-1">Some chats could not be loaded — the list may be incomplete.</div>}
+              {forwardLoad === 'ready' && forwardTargets.length === 0 && <div className="text-sm text-[#8B9BAB]">No chats to forward to yet.</div>}
               {forwardTargets.map((t, i) => (
                 <button key={i} type="button" disabled={forwardBusy} onClick={() => void doForward(t)} className="block w-full text-left px-3 py-2 rounded-lg hover:bg-white/10 cursor-pointer disabled:opacity-50">{t.label}</button>
               ))}
