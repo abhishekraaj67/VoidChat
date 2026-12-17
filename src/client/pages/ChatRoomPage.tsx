@@ -543,9 +543,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
 
           {forwardNote && !forwardMsg && <p role="status" className="px-4 py-1 text-xs text-[#6AB3F3] bg-[#17212B]">{forwardNote}</p>}
           <MessageInput
-            onSendMessage={(text, file, replyTo, viewOnce, voice, dur) => {
-              sendMessage(text, file, replyTo, viewOnce, voice, dur);
-            }}
+            onSendMessage={(text, file, replyTo, viewOnce, voice, dur, opts) => sendMessage(text, file, replyTo, viewOnce, voice, dur, opts)}
             onTyping={sendTyping}
             disabled={isInputDisabled}
             disabledReason={disabledReason}

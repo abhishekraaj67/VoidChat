@@ -12,6 +12,7 @@ import { SettingsPanel } from '../components/SettingsPanel.tsx';
 import { APP_VERSION } from '../../version.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
 import { useLongPress } from '../../hooks/useLongPress.ts';
+import { safeGet, safeSet, parseListState } from '../../utils/storage.ts';
 
 interface LandingPageProps {
   username: string;
@@ -48,7 +49,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [myProfile, setMyProfile] = useState<Profile | null>(null);
-  const [night, setNight] = useState(() => (localStorage.getItem('voidchat-theme') || 'dark') === 'dark');
+  const [night, setNight] = useState(() => (safeGet('local', 'voidchat-theme') || 'dark') === 'dark');
   // Emoji status syncs via the profile API (own devices); localStorage
   // is only a per-user cache so another account on this browser never
   // inherits it. Server value wins on load.
@@ -101,22 +102,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [rowMenu, setRowMenu] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const storageKey = `voidchat-list-${username.toLowerCase()}`;
-  const [listState, setListState] = useState<ListState>(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem(storageKey) || '{}') as Partial<ListState>;
-      return { pinned: raw.pinned || [], archived: raw.archived || [], muted: raw.muted || [] };
-    } catch { return { pinned: [], archived: [], muted: [] }; }
-  });
+  // Shape-validated: corrupt stored JSON ({"pinned":123}) used to
+  // crash the list at render via pinned.includes on a non-array.
+  const [listState, setListState] = useState<ListState>(() => parseListState(safeGet('local', storageKey)));
   const saveListState = (next: ListState) => {
     setListState(next);
-    try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* ignore */ }
+    safeSet('local', storageKey, JSON.stringify(next));
   };
   const toggleIn = (field: keyof ListState, key: string, roomCode?: string) => {
     const has = listState[field].includes(key);
     saveListState({ ...listState, [field]: has ? listState[field].filter((k) => k !== key) : [...listState[field], key] });
     // One mute system: the roomCode key is what Header + notifications read.
     if (field === 'muted' && roomCode) {
-      try { localStorage.setItem(`voidchat-muted-${roomCode}`, has ? '0' : '1'); } catch { /* ignore */ }
+      safeSet('local', `voidchat-muted-${roomCode}`, has ? '0' : '1');
     }
     setRowMenu(null);
   };
@@ -125,7 +123,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const rowLongPress = useLongPress({ onLongPress: (key) => setRowMenu(key) });
   useBackClose(rowMenu !== null, () => setRowMenu(null));
 
-  useEffect(() => { listStories().then(setStories).catch(() => undefined); }, []);
+  useEffect(() => { listStories().then(setStories).catch(() => setError('Stories could not load — pull to retry.')); }, []);
   useEffect(() => {
     let alive = true;
     setLoading(true); setLoadError(false);
@@ -221,10 +219,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const toggleNight = () => {
     // Read fresh: SettingsPanel can change the theme while this page
     // stays mounted, so the mount-time `night` state may be stale.
-    const current = (localStorage.getItem('voidchat-theme') || 'dark') === 'dark';
+    const current = (safeGet('local', 'voidchat-theme') || 'dark') === 'dark';
     const next = !current; setNight(next);
     const theme = next ? 'dark' : 'light';
-    localStorage.setItem('voidchat-theme', theme);
+    safeSet('local', 'voidchat-theme', theme);
     document.documentElement.dataset.theme = theme;
   };
 
@@ -495,7 +493,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="font-semibold text-[#8B9BAB]">VoidChat</div>
                 <div className="text-xs text-[#5D7285]">Version {APP_VERSION} – About</div>
               </div>
-              <button type="button" onClick={() => { void logout().then(() => { localStorage.removeItem('voidchat-token'); localStorage.removeItem('voidchat-user'); window.location.reload(); }); }}
+              <button type="button" onClick={() => { void logout().finally(() => window.location.reload()); }}
                 className="text-rose-400 hover:underline cursor-pointer text-xs">Log Out</button>
             </div>
           </div>

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { normalizeRoomCode, isValidRoomCode } from '../../utils/room-code.ts';
 import { ensureRoom, getRoomInfo } from '../../services/api.ts';
+import { safeGet } from '../../utils/storage.ts';
 
 interface Props {
   onBack: () => void;
@@ -22,7 +23,7 @@ export const JoinRoomPage: React.FC<Props> = ({ onBack, onJoinRoom, initialRoomC
         if (cancelled) return;
         const max = info.maxParticipants ?? 10;
         if (info.isFull || info.participantCount >= max) { setError('This group is full.'); return; }
-        onJoinRoom(code, localStorage.getItem('voidchat-user') || 'Guest');
+        onJoinRoom(code, safeGet('local', 'voidchat-user') || 'Guest');
       } catch {
         if (!cancelled) setError('Could not open this chat. Please check your connection.');
       }

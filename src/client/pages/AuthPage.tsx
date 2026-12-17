@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { getApiBaseUrl, isNativeMobileApp } from '../../services/api';
+import { safeSet, safeRemove } from '../../utils/storage.ts';
 
 export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => void }> = ({ onAuth }) => {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
@@ -21,13 +22,15 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { if (data.need2fa) setNeed2fa(true); throw new Error(data.error || 'Failed'); }
-      localStorage.setItem('voidchat-user', data.username);
-      // Web: session lives in an HttpOnly cookie, never localStorage.
+      // Cookie session is already set server-side; a storage throw
+      // (private mode/quota) must not turn a good login into an error.
+      safeSet('local', 'voidchat-user', data.username);
+      // Web: session lives in an HttpOnly cookie, never in web storage.
       // Capacitor native shell cannot use cross-origin cookies, so it
       // keeps the Bearer token.
       const native = isNativeMobileApp();
-      if (native) localStorage.setItem('voidchat-token', data.token);
-      else localStorage.removeItem('voidchat-token');
+      if (native) safeSet('local', 'voidchat-token', data.token);
+      else safeRemove('local', 'voidchat-token');
       onAuth(data.username, data.token);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed');
