@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { listGroups, manageGroup, ChatGroup } from '../../services/api.ts';
 import { TimelineItem } from '../../types/protocol.ts';
 import { VoiceNotePlayer } from './VoiceNotePlayer.tsx';
@@ -49,9 +49,17 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const act = (action: string, target?: string, value?: boolean) => {
-    if (!group) return;
-    manageGroup(group.id, action, target, value).then(setGroup).catch((e) => setNote(e instanceof Error ? e.message : 'Failed'));
+  // Serialized: parallel actions used to apply whole-object responses
+  // out of order, resurrecting stale member/admin/visibility state.
+  const [actBusy, setActBusy] = useState(false);
+  const actBusyRef = useRef(false);
+  const act = (action: string, target?: string, value?: boolean, doneNote?: string): Promise<boolean> => {
+    if (!group || actBusyRef.current) return Promise.resolve(false);
+    actBusyRef.current = true; setActBusy(true);
+    return manageGroup(group.id, action, target, value)
+      .then((g) => { setGroup(g); if (doneNote) setNote(doneNote); return true; })
+      .catch((e) => { setNote(e instanceof Error ? e.message : 'Failed'); return false; })
+      .finally(() => { actBusyRef.current = false; setActBusy(false); });
   };
 
   const shared = useMemo(() => {
@@ -169,25 +177,25 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                       {isAdmin && m !== username && (
                         <span className="ml-auto flex gap-2 text-xs">
                           {(group.admins || []).includes(m)
-                            ? <button type="button" className="text-[#8B9BAB] cursor-pointer" onClick={() => act('demote', m)}>Demote</button>
-                            : <button type="button" className="text-[#3390EC] cursor-pointer" onClick={() => act('promote', m)}>Make admin</button>}
-                          <button type="button" className="text-red-400 cursor-pointer" onClick={() => act('remove', m)}>Remove</button>
+                            ? <button type="button" disabled={actBusy} className="text-[#8B9BAB] cursor-pointer disabled:opacity-50" onClick={() => act('demote', m)}>Demote</button>
+                            : <button type="button" disabled={actBusy} className="text-[#3390EC] cursor-pointer disabled:opacity-50" onClick={() => act('promote', m)}>Make admin</button>}
+                          <button type="button" disabled={actBusy} className="text-red-400 cursor-pointer disabled:opacity-50" onClick={() => act('remove', m)}>Remove</button>
                         </span>
                       )}
                     </div>
                   ))}
                   <div className="flex gap-2 mt-2">
-                    <input value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="Add member username" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                    <button type="button" className="bg-[#3390EC] rounded-xl px-3 cursor-pointer" onClick={() => { if (addName.trim()) { act('add', addName.trim()); setAddName(''); } }}>Add</button>
+                    <input value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="Add member username" aria-label="Add member username" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                    <button type="button" disabled={actBusy} className="bg-[#3390EC] rounded-xl px-3 cursor-pointer disabled:opacity-50" onClick={() => { const name = addName.trim(); if (name) void act('add', name).then((ok) => { if (ok) setAddName(''); }); }}>Add</button>
                   </div>
                 </div>
                 <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={Boolean(group.onlyAdminsPost)} disabled={!isAdmin}
+                  <input type="checkbox" checked={Boolean(group.onlyAdminsPost)} disabled={!isAdmin || actBusy}
                     onChange={(e) => act('permission', undefined, e.target.checked)} />
                   Only admins can post {!isAdmin && <span className="text-[#8B9BAB]">(admin only setting)</span>}
                 </label>
                 <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={group.visibility === 'private'} disabled={!isAdmin}
+                  <input type="checkbox" checked={group.visibility === 'private'} disabled={!isAdmin || actBusy}
                     onChange={(e) => act('visibility', undefined, e.target.checked)} />
                   Private group (invite link only) {!isAdmin && <span className="text-[#8B9BAB]">(admin only setting)</span>}
                 </label>
@@ -198,8 +206,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                     {(group.topics || []).length === 0 && <span className="text-sm text-[#8B9BAB]">No topics yet</span>}
                   </div>
                   <div className="flex gap-2 mt-2">
-                    <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="New topic" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                    <button type="button" className="bg-[#242F3D] rounded-xl px-3 cursor-pointer" onClick={() => { if (topic.trim()) { act('topic', topic.trim()); setTopic(''); } }}>Create topic</button>
+                    <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="New topic" aria-label="New topic" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                    <button type="button" disabled={actBusy} className="bg-[#242F3D] rounded-xl px-3 cursor-pointer disabled:opacity-50" onClick={() => { const t = topic.trim(); if (t) void act('topic', t).then((ok) => { if (ok) setTopic(''); }); }}>Create topic</button>
                   </div>
                 </div>
                 {(invite || isAdmin) && (
@@ -207,26 +215,26 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                     <h3 className="font-medium mb-1">Invite link</h3>
                     {invite ? (
                       <div className="flex gap-2">
-                        <input readOnly value={invite} className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-xs outline-none" />
+                        <input readOnly value={invite} aria-label="Invite link" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-xs outline-none" />
                         <button type="button" className="bg-[#3390EC] rounded-xl px-3 text-sm cursor-pointer"
                           onClick={() => { void navigator.clipboard?.writeText(invite).then(() => setNote('Invite link copied ✓')).catch(() => setNote('Copy failed — select the link and copy manually.')); }}>Copy</button>
                         {isAdmin && (
-                          <button type="button" className="bg-[#242F3D] rounded-xl px-3 text-sm cursor-pointer"
-                            onClick={() => { if (window.confirm('Reset invite link? The old link will stop working immediately. Anyone who has it will no longer be able to join.')) { act('rotate-invite'); setNote('Invite link reset ✓ — old link no longer works'); } }}>Reset link</button>
+                          <button type="button" disabled={actBusy} className="bg-[#242F3D] rounded-xl px-3 text-sm cursor-pointer disabled:opacity-50"
+                            onClick={() => { if (window.confirm('Reset invite link? The old link will stop working immediately. Anyone who has it will no longer be able to join.')) void act('rotate-invite', undefined, undefined, 'Invite link reset ✓ — old link no longer works'); }}>Reset link</button>
                         )}
                       </div>
                     ) : (
-                      <button type="button" className="bg-[#242F3D] rounded-xl px-3 py-2 text-sm cursor-pointer"
-                        onClick={() => { act('rotate-invite'); setNote('Invite link created ✓'); }}>Create invite link</button>
+                      <button type="button" disabled={actBusy} className="bg-[#242F3D] rounded-xl px-3 py-2 text-sm cursor-pointer disabled:opacity-50"
+                        onClick={() => { void act('rotate-invite', undefined, undefined, 'Invite link created ✓'); }}>Create invite link</button>
                     )}
                     {group?.visibility !== 'private' && <p className="text-xs text-[#8B9BAB] mt-1">This group is public — anyone can join from the group list, invite or not. Make it private to require the link.</p>}
                   </div>
                 )}
-                {note && <p className="text-sm text-[#8B9BAB]">{note}</p>}
               </>
             )}
             </>
           )}
+          {note && <p role="status" className="text-sm text-[#8B9BAB]">{note}</p>}
 
           {tab === 'media' && (
             shared.media.length === 0 ? <p className="text-sm text-[#8B9BAB]">{hasMoreHistory ? 'No shared photos in loaded messages yet.' : 'No shared photos yet.'}</p> : (

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, UserCircle2, Lock, MessageSquare, MonitorSmartphone,
   ShieldCheck, Globe, LogOut, Camera, ChevronRight,
@@ -35,9 +35,30 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     }
   };
 
+  // One security action at a time: a double-click must not let the
+  // second (failing) attempt overwrite the first attempt's success
+  // note, and two 2FA setups must not race for the pending secret.
+  const [busyAction, setBusyAction] = useState('');
+  const busyRef = useRef(false);
+  const act = (name: string, fn: () => Promise<void>, failNote: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusyAction(name); setNote('');
+    fn().catch((err) => setNote(err instanceof Error && err.message ? err.message : failNote))
+      .finally(() => { busyRef.current = false; setBusyAction(''); });
+  };
+  const loadSeq = useRef(0);
+  const dirtyRef = useRef(false);
   const load = () => {
-    getProfile().then(setProfile).catch(() => setNote('Login required'));
-    listSessions().then(setSessions).catch(() => setNote('Sessions could not load — reopen Settings to retry.'));
+    const seq = ++loadSeq.current;
+    getProfile().then((p) => {
+      if (seq !== loadSeq.current) return;
+      // Keep unsaved account edits; refresh everything else.
+      setProfile((prev) => (prev && dirtyRef.current
+        ? { ...p, displayName: prev.displayName, bio: prev.bio, photo: prev.photo, privacy: prev.privacy }
+        : p));
+    }).catch(() => { if (seq === loadSeq.current) setNote('Login required'); });
+    listSessions().then((s) => { if (seq === loadSeq.current) setSessions(s); })
+      .catch(() => { if (seq === loadSeq.current) setNote('Sessions could not load — reopen Settings to retry.'); });
   };
 
   useEffect(() => {
@@ -53,12 +74,14 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     setSaving(true); setNote('');
     try {
       await updateProfile({ displayName: profile.displayName, bio: profile.bio, photo: profile.photo, privacy: profile.privacy });
+      dirtyRef.current = false;
       setNote('Saved ✓');
     } catch (err) {
       setNote(err instanceof Error ? `Not saved: ${err.message}` : 'Not saved — check your connection and try again.');
     } finally { setSaving(false); }
   };
 
+  const photoGen = useRef(0);
   const onPhoto = (f: File) => {
     // Server only accepts PNG/JPEG/WebP/GIF data URIs up to ~400 KB.
     if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(f.type)) {
@@ -69,12 +92,15 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
       setNote('Photo is too large (max 300 KB).');
       return;
     }
+    const gen = ++photoGen.current;
     const r = new FileReader();
     r.onload = () => {
+      if (gen !== photoGen.current) return; // a newer photo superseded this read
+      dirtyRef.current = true;
       setProfile((p) => (p ? { ...p, photo: String(r.result) } : p));
       setNote('Photo ready — press Save profile to apply it.');
     };
-    r.onerror = () => setNote('Could not read that photo.');
+    r.onerror = () => { if (gen === photoGen.current) setNote('Could not read that photo.'); };
     r.readAsDataURL(f);
   };
 
@@ -152,6 +178,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 </div>
               </div>
 
+              {note && <p role="status" className="px-5 pb-2 text-sm text-[#6AB3F3]">{note}</p>}
               <div className="px-5 pt-3 border-t border-black/30 space-y-2.5">
                 <button type="button"
                   className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-sm font-medium flex items-center justify-center gap-2 cursor-pointer"
@@ -170,9 +197,9 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => e.target.files?.[0] && onPhoto(e.target.files[0])} /></label>
               </div>
               <label className="block text-xs text-[#8B9BAB]">Display name
-                <input value={profile.displayName} onChange={(e) => setProfile({ ...profile, displayName: e.target.value })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
+                <input value={profile.displayName} onChange={(e) => { dirtyRef.current = true; setProfile({ ...profile, displayName: e.target.value }); }} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
               <label className="block text-xs text-[#8B9BAB]">Bio
-                <input value={profile.bio} onChange={(e) => setProfile({ ...profile, bio: e.target.value })} placeholder="About you" className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
+                <input value={profile.bio} onChange={(e) => { dirtyRef.current = true; setProfile({ ...profile, bio: e.target.value }); }} placeholder="About you" className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
               <button type="button" onClick={save} disabled={saving} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] rounded-xl py-2.5 text-sm font-medium cursor-pointer disabled:opacity-60">{saving ? 'Saving…' : 'Save profile'}</button>
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
             </div>
@@ -180,12 +207,12 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             <div className="p-5 space-y-4">
               <div className="grid grid-cols-2 gap-2 text-xs text-[#8B9BAB]">
                 <label>Last seen
-                  <select value={profile.privacy.lastSeen} onChange={(e) => setProfile({ ...profile, privacy: { ...profile.privacy, lastSeen: e.target.value } })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none">
+                  <select value={profile.privacy.lastSeen} onChange={(e) => { dirtyRef.current = true; setProfile({ ...profile, privacy: { ...profile.privacy, lastSeen: e.target.value } }); }} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none">
                     <option value="everyone">Everyone</option><option value="contacts">Contacts</option><option value="nobody">Nobody</option>
                   </select>
                 </label>
                 <label>Profile photo
-                  <select value={profile.privacy.photo} onChange={(e) => setProfile({ ...profile, privacy: { ...profile.privacy, photo: e.target.value } })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none">
+                  <select value={profile.privacy.photo} onChange={(e) => { dirtyRef.current = true; setProfile({ ...profile, privacy: { ...profile.privacy, photo: e.target.value } }); }} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none">
                     <option value="everyone">Everyone</option><option value="contacts">Contacts</option><option value="nobody">Nobody</option>
                   </select>
                 </label>
@@ -195,11 +222,11 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 <h3 className="text-sm font-medium mb-1">Blocked users</h3>
                 {profile.blocked.map((u) => (
                   <div key={u} className="flex items-center py-1 text-sm"><span>{u}</span>
-                    <button type="button" className="ml-auto text-[#6AB3F3] cursor-pointer" onClick={() => updateProfile({ unblock: u }).then(load).catch(() => setNote('Could not unblock — try again.'))}>Unblock</button></div>
+                    <button type="button" disabled={!!busyAction} className="ml-auto text-[#6AB3F3] cursor-pointer disabled:opacity-50" onClick={() => act('unblock', async () => { await updateProfile({ unblock: u }); load(); }, 'Could not unblock — try again.')}>Unblock</button></div>
                 ))}
                 <div className="flex gap-2 mt-2">
-                  <input value={blockName} onChange={(e) => setBlockName(e.target.value)} placeholder="Username to block" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                  <button type="button" className="bg-[#242F3D] hover:bg-[#202B36] rounded-xl px-3 text-sm cursor-pointer" onClick={() => { if (blockName.trim()) updateProfile({ block: blockName.trim() }).then(() => { setBlockName(''); load(); }).catch(() => setNote('Could not block — check the username.')); }}>Block</button>
+                  <input value={blockName} onChange={(e) => setBlockName(e.target.value)} placeholder="Username to block" aria-label="Username to block" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                  <button type="button" disabled={!!busyAction} className="bg-[#242F3D] hover:bg-[#202B36] rounded-xl px-3 text-sm cursor-pointer disabled:opacity-50" onClick={() => { const name = blockName.trim(); if (name) act('block', async () => { await updateProfile({ block: name }); setBlockName(''); load(); }, 'Could not block — check the username.'); }}>Block</button>
                 </div>
               </div>
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
@@ -234,12 +261,12 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               ))}
               <p className="text-xs text-[#8B9BAB]">Signs out every device except this one. Your password is required so a stolen session cannot lock you out of your own devices.</p>
               <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Your password (required)" autoComplete="current-password" aria-label="Your password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
-              <button type="button" disabled={!pw || sessions.filter((s) => !s.current).length === 0} className="w-full py-2.5 rounded-xl bg-[#242F3D] hover:bg-[#2B5278]/50 text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                onClick={() => revokeOtherSessions(pw).then((r) => { setPw(''); setNote(r.revoked ? `${r.revoked} other session(s) signed out ✓` : 'No other sessions.'); load(); }).catch((err) => setNote(err instanceof Error ? err.message : 'Could not terminate other sessions'))}>
+              <button type="button" disabled={!!busyAction || !pw || sessions.filter((s) => !s.current).length === 0} className="w-full py-2.5 rounded-xl bg-[#242F3D] hover:bg-[#2B5278]/50 text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => act('revoke-others', async () => { const r = await revokeOtherSessions(pw); setPw(''); setNote(r.revoked ? `${r.revoked} other session(s) signed out ✓` : 'No other sessions.'); load(); }, 'Could not terminate other sessions')}>
                 Terminate all other sessions
               </button>
-              <button type="button" className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-sm text-rose-400 cursor-pointer"
-                onClick={() => revokeSessions().then(() => { purgeUserStorage(); window.location.reload(); }).catch(() => setNote('Could not terminate sessions — try again.'))}>
+              <button type="button" disabled={!!busyAction} className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-sm text-rose-400 cursor-pointer disabled:opacity-50"
+                onClick={() => act('revoke-all', async () => { await revokeSessions(); purgeUserStorage(); window.location.reload(); }, 'Could not terminate sessions — try again.')}>
                 Terminate all sessions
               </button>
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
@@ -250,8 +277,8 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Current password" autoComplete="current-password" aria-label="Current password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
               <input type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} placeholder="New password (min 10 characters)" autoComplete="new-password" aria-label="New password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
               <input type="password" value={newPw2} onChange={(e) => setNewPw2(e.target.value)} placeholder="Repeat new password" autoComplete="new-password" aria-label="Repeat new password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
-              <button type="button" disabled={!pw || newPw.length < 10 || newPw !== newPw2} className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                onClick={() => changePassword(pw, newPw).then((r) => { setPw(''); setNewPw(''); setNewPw2(''); setNote(`Password changed ✓${r.revoked ? ` ${r.revoked} other session(s) signed out.` : ''}`); load(); }).catch((err) => setNote(err instanceof Error ? err.message : 'Could not change password'))}>
+              <button type="button" disabled={!!busyAction || !pw || newPw.length < 10 || newPw !== newPw2} className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => act('change-password', async () => { const r = await changePassword(pw, newPw); setPw(''); setNewPw(''); setNewPw2(''); setNote(`Password changed ✓${r.revoked ? ` ${r.revoked} other session(s) signed out.` : ''}`); load(); }, 'Could not change password')}>
                 Change password
               </button>
               {newPw && newPw2 && newPw !== newPw2 && <p className="text-xs text-rose-400">New passwords do not match.</p>}
@@ -269,18 +296,18 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   <p className={`text-xs ${profile.recoveryCodesRemaining === 0 ? 'text-rose-400' : profile.recoveryCodesRemaining <= 2 ? 'text-amber-400' : 'text-[#8B9BAB]'}`}>
                     Recovery codes remaining: {profile.recoveryCodesRemaining}{profile.recoveryCodesRemaining === 0 ? ' — regenerate now, or losing your authenticator locks you out.' : ''}
                   </p>
-                  <button type="button" disabled={!code.trim() || !pw} className="w-full py-2.5 rounded-xl bg-[#242F3D] text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => regenerateRecoveryCodes(code.trim(), pw).then((r) => { setCode(''); setRecoveryCodes(r.recoveryCodes); setSavedCodes(false); setNote('New recovery codes generated — old ones no longer work.'); load(); }).catch(() => setNote('Wrong password or code'))}>Regenerate recovery codes</button>
-                  <button type="button" disabled={!code.trim() || !pw} className="w-full py-2.5 rounded-xl bg-rose-500/15 text-sm text-rose-400 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => disable2fa(code.trim(), pw).then(() => { setCode(''); setPw(''); setNote('2FA disabled'); load(); }).catch(() => setNote('Wrong password or code'))}>Disable 2FA</button>
+                  <button type="button" disabled={!!busyAction || !code.trim() || !pw} className="w-full py-2.5 rounded-xl bg-[#242F3D] text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => act('regen-codes', async () => { const r = await regenerateRecoveryCodes(code.trim(), pw); setCode(''); setRecoveryCodes(r.recoveryCodes); setSavedCodes(false); setNote('New recovery codes generated — old ones no longer work.'); load(); }, 'Wrong password or code')}>Regenerate recovery codes</button>
+                  <button type="button" disabled={!!busyAction || !code.trim() || !pw} className="w-full py-2.5 rounded-xl bg-rose-500/15 text-sm text-rose-400 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => act('disable-2fa', async () => { await disable2fa(code.trim(), pw); setCode(''); setPw(''); setNote('2FA disabled'); load(); }, 'Wrong password or code')}>Disable 2FA</button>
                 </div>
               ) : (
                 <>
-                  {!secret && <button type="button" disabled={!pw} className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => setup2fa(pw).then((d) => setSecret(d.secret)).catch(() => setNote('Wrong password — could not start 2FA setup.'))}>Set up 2FA</button>}
+                  {!secret && <button type="button" disabled={!!busyAction || !pw} className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => act('setup-2fa', async () => { const d = await setup2fa(pw); setSecret(d.secret); }, 'Wrong password — could not start 2FA setup.')}>Set up 2FA</button>}
                   {secret && (
                     <div className="space-y-2.5">
                       <p className="text-xs text-[#8B9BAB] break-all">Add secret to authenticator app: <b className="text-white">{secret}</b></p>
                       <div className="flex gap-2">
                         <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" aria-label="Authenticator code" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                        <button type="button" className="bg-[#3390EC] rounded-xl px-4 text-sm cursor-pointer" onClick={() => enable2fa(code.trim(), pw).then((r) => { setSecret(''); setCode(''); setPw(''); setRecoveryCodes(r.recoveryCodes); setSavedCodes(false); setNote('2FA enabled ✓'); load(); }).catch(() => setNote('Wrong password or code'))}>Enable</button>
+                        <button type="button" disabled={!!busyAction} className="bg-[#3390EC] rounded-xl px-4 text-sm cursor-pointer disabled:opacity-50" onClick={() => act('enable-2fa', async () => { const r = await enable2fa(code.trim(), pw); setSecret(''); setCode(''); setPw(''); setRecoveryCodes(r.recoveryCodes); setSavedCodes(false); setNote('2FA enabled ✓'); load(); }, 'Wrong password or code')}>Enable</button>
                       </div>
                     </div>
                   )}
