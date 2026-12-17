@@ -80,6 +80,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.6',
+    date: '18 December 2026',
+    notes: [
+      'Password checks for sensitive actions (change password, 2FA, sign out other sessions) no longer slow down everyone else using VoidChat',
+      'In-chat search on narrow phones: the search box keeps its width and the Load older button no longer squeezes your typed text',
+    ],
+  },
+  {
     version: '1.2.5',
     date: '18 December 2026',
     notes: [
