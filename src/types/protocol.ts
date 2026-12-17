@@ -202,9 +202,7 @@ export interface ChatMessage {
   senderName: string;
   text?: string;
   attachment?: EncryptedFileAttachment;
-  /** Stored attachment not downloaded yet (name/size known, dataUrl
-      pending). Kept so a failed download can be retried in place
-      instead of leaving an empty bubble. */
+  /** Stored attachment metadata while its data is still downloading. */
   pendingAttachment?: { name: string; size: number; type: string; ref: string; chunks: number };
   attachmentLoadFailed?: boolean;
   messageType?: 'text' | 'file';
