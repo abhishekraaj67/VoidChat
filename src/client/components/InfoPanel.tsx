@@ -79,6 +79,18 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.1.3',
+    date: '17 December 2026',
+    notes: [
+      'Security: dusra member aapki participant ID use karke aapko room se kick ya aapke naam se join nahi kar sakta',
+      'Private chat adoption par purani planted history aur anonymous live connection saaf — personal/Saved chat me bahar wala nahi ghusega',
+      'Attachment server par bhi check: sirf allowed file types, max 3 MB — galat type/size wali file reject',
+      'Failed stored message ka Retry ab sach me dobara bhejta hai (personal/group/channel/Saved)',
+      'Group topics max 50, poll me wahi option dobara dabane par duplicate update nahi, typing flood band',
+      '1 member / 1 subscriber — plural copy fix',
+    ],
+  },
+  {
     version: '1.1.2',
     date: '17 December 2026',
     notes: [
