@@ -16,10 +16,14 @@ export function fakeState() {
         // code passes with false confidence.
         get: async (k: string) => structuredClone(map.get(k)),
         put: async (k: string, v: unknown) => { map.set(k, structuredClone(v)); },
-        delete: async (k: string) => map.delete(k),
+        delete: async (k: string | string[]) =>
+          Array.isArray(k) ? k.filter((x) => map.delete(x)).length : map.delete(k),
         deleteAll: async () => { map.clear(); },
-        list: async (o?: { prefix?: string }) =>
-          new Map([...map.entries()].filter(([k]) => !o?.prefix || k.startsWith(o.prefix))
+        list: async (o?: { prefix?: string; limit?: number; startAfter?: string }) =>
+          new Map([...map.entries()]
+            .filter(([k]) => (!o?.prefix || k.startsWith(o.prefix)) && (!o?.startAfter || k > o.startAfter))
+            .sort(([a], [b]) => (a < b ? -1 : 1))
+            .slice(0, o?.limit ?? Number.POSITIVE_INFINITY)
             .map(([k, v]) => [k, structuredClone(v)] as const)),
         setAlarm: async (t: number) => { alarm = t; },
         getAlarm: async () => alarm,
