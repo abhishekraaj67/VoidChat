@@ -700,7 +700,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   )}
 
                   {!isConsecutive && !emojiOnly && (isChannel || !isOwn) && (
-                    <div className="text-[13px] font-medium leading-4 mb-0.5 truncate max-w-full" title={msg.senderName} style={{ color: isChannel ? '#6AB3F3' : senderColor(msg.senderName) }}>{isChannel ? (chatTitle || msg.senderName) : msg.senderName}</div>
+                    <div className="tc-sender-name text-[13px] font-medium leading-4 mb-0.5 truncate max-w-full" title={msg.senderName} style={{ '--sender': isChannel ? '#6AB3F3' : senderColor(msg.senderName) } as React.CSSProperties}>{isChannel ? (chatTitle || msg.senderName) : msg.senderName}</div>
                   )}
                   {/* Message Text: word-break:normal prevents breaking short words character-by-character; overflow-wrap:anywhere safely wraps long URLs */}
                   <div className={`[overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap selection:bg-[#3390EC]/30 font-sans ${emojiOnly ? 'text-[44px] leading-[1.15]' : ''}`}>

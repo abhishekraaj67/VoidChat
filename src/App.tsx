@@ -77,7 +77,8 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = safeGet('local', 'voidchat-theme') || 'dark';
     const accent = safeGet('local', 'voidchat-accent');
-    if (accent) { document.documentElement.dataset.accent = accent; document.documentElement.style.setProperty('--accent', accent); }
+    // Stored accent is a choice key; index.css maps it to --accent/--accent-solid.
+    if (accent) document.documentElement.dataset.accent = accent;
   }, []);
 
   useEffect(() => {

@@ -3,9 +3,14 @@
 /* ── VoidChat design tokens (one system, Telegram Web-A inspired) ──
    primary #3390EC · chat bg #0E1621 · panel #17212B · hover #202B36
    input/border #242F3D · bubble-in #182533 · bubble-out #2B5278
-   text #FFFFFF · secondary #8B9BAB */
+   text #FFFFFF · secondary #8B9BAB
+   Contrast split (WCAG AA): --accent is text/icon on dark surfaces,
+   --accent-solid is the filled surface under white text (white on
+   #3390EC is only 3.31:1; white on #1877C9 is 4.65:1). One hex
+   cannot pass both directions, so they are separate tokens. */
 :root {
   --accent: #3390EC;
+  --accent-solid: #1877C9;
   --tc-bg: #0E1621;
   --tc-panel: #17212B;
   --tc-hover: #202B36;
@@ -52,11 +57,25 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 @media (prefers-reduced-motion: reduce) {
   .tc-skeleton, .tc-typing-dot, .tc-fade-up { animation: none; }
 }
-/* Accent choice: token-exact so text/border/ring utilities that merely
-   contain the hex are not painted with an accent background. */
-html[data-accent] [class~="bg-[#3390EC]"] { background-color: var(--accent) !important; }
-html[data-accent] [class~="text-[#3390EC]"] { color: var(--accent) !important; }
-html[data-accent] [class~="border-[#3390EC]"] { border-color: var(--accent) !important; }
+/* Accent choice: the stored value is the choice key; each key maps to
+   a dark-surface text tone (--accent, >=4.5:1 on the panel) and a
+   filled tone (--accent-solid, white on it >=4.5:1, and it doubles as
+   the light-theme text tone on white). Token-exact class matching so
+   utilities that merely contain the hex are not repainted. */
+html[data-accent="#3390EC"] { --accent: #3390EC; --accent-solid: #1877C9; }
+html[data-accent="#7c5cff"] { --accent: #A78BFA; --accent-solid: #6D4BD8; }
+html[data-accent="#00b894"] { --accent: #00C9A7; --accent-solid: #00806A; }
+html[data-accent="#e17055"] { --accent: #F08A5D; --accent-solid: #BE4E27; }
+html[data-accent="#e84393"] { --accent: #F06BA8; --accent-solid: #C22E74; }
+[class~="bg-[#3390EC]"] { background-color: var(--accent-solid) !important; color: #FFFFFF !important; }
+[class~="text-[#3390EC]"],
+[class~="hover:text-[#3390EC]"]:hover { color: var(--accent) !important; }
+[class~="border-[#3390EC]"] { border-color: var(--accent) !important; }
+/* Sender/channel name in a bubble: pastel on dark, darkened mix of the
+   same hue on the white light bubble (inline color cannot flip). */
+.tc-sender-name { color: var(--sender, #6AB3F3); }
+/* Link/meta blue: #6AB3F3 on the own bubble #2B5278 is 3.62:1. */
+[class~="text-[#6AB3F3]"] { color: #93C9F8 !important; }
 
 /* ── Light theme ─────────────────────────────────────────────────────
    Components hardcode the dark palette, so light mode is a token-exact
@@ -68,7 +87,7 @@ html[data-accent] [class~="border-[#3390EC]"] { border-color: var(--accent) !imp
 html[data-theme="light"] {
   --tc-bg: #E7EBF0; --tc-panel: #FFFFFF; --tc-hover: #EEF2F5;
   --tc-border: #D9E1E8; --tc-bubble-in: #FFFFFF; --tc-text: #17212B;
-  --tc-secondary: #5D7285; scrollbar-color: #C3CFDA transparent;
+  --tc-secondary: #52687C; scrollbar-color: #C3CFDA transparent;
 }
 html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #C3CFDA; }
 html[data-theme="light"] [class~="bg-[#0E1621]"] { background-color: #E7EBF0 !important; }
@@ -114,7 +133,8 @@ html[data-theme="light"] [class~="border-black/30"] { border-color: rgba(15,27,3
 html[data-theme="light"] [class~="border-black/40"],
 html[data-theme="light"] [class~="border-black/50"] { border-color: rgba(15,27,38,.12) !important; }
 html[data-theme="light"] [class~="ring-white/20"] { --tw-ring-color: rgba(15,27,38,.18) !important; }
-html[data-theme="light"] [class~="placeholder-[#8B9BAB]"]::placeholder { color: #8A9BA8 !important; }
+html[data-theme="light"] [class~="placeholder-[#8B9BAB]"]::placeholder,
+html[data-theme="light"] [class~="placeholder:text-[#8B9BAB]"]::placeholder { color: #52687C !important; }
 /* text flips — the white-on-white drawer bug lived here */
 html[data-theme="light"] .text-white,
 html[data-theme="light"] [class~="text-[#FFFFFF]"],
@@ -125,18 +145,23 @@ html[data-theme="light"] [class~="text-white/85"] { color: rgba(23,33,43,.85) !i
 html[data-theme="light"] [class~="text-white/55"] { color: rgba(23,33,43,.55) !important; }
 html[data-theme="light"] [class~="text-[#8B9BAB]"],
 html[data-theme="light"] [class~="text-[#8B9BAB]/70"],
-html[data-theme="light"] [class~="text-[#8B9BAB]/60"] { color: #5D7285 !important; }
-html[data-theme="light"] [class~="text-[#6AB3F3]"] { color: #168ACD !important; }
+html[data-theme="light"] [class~="text-[#8B9BAB]/60"] { color: #52687C !important; }
+html[data-theme="light"] [class~="text-[#6AB3F3]"] { color: #12679E !important; }
 html[data-theme="light"] [class~="text-[#3390EC]"],
-html[data-theme="light"] [class~="hover:text-[#3390EC]"]:hover { color: #1B7FD4 !important; }
+html[data-theme="light"] [class~="hover:text-[#3390EC]"]:hover { color: var(--accent-solid) !important; }
+html[data-theme="light"] [class~="border-[#3390EC]"] { border-color: var(--accent-solid) !important; }
+html[data-theme="light"] :focus-visible { outline-color: var(--accent-solid); }
+html[data-theme="light"] .tc-sender-name { color: color-mix(in srgb, var(--sender, #6AB3F3) 60%, black); }
+/* Own bubble stays dark blue in both themes: lighten instead. */
+html[data-theme] [class~="bg-[#2B5278]"] .tc-sender-name { color: color-mix(in srgb, var(--sender, #6AB3F3) 40%, white); }
 html[data-theme="light"] .text-rose-400, html[data-theme="light"] .text-rose-300,
 html[data-theme="light"] .text-rose-200, html[data-theme="light"] .text-red-400,
 html[data-theme="light"] [class~="hover:text-rose-300"]:hover,
-html[data-theme="light"] [class~="hover:text-rose-400"]:hover { color: #D92D4B !important; }
+html[data-theme="light"] [class~="hover:text-rose-400"]:hover { color: #C81E3F !important; }
 html[data-theme="light"] .text-amber-400, html[data-theme="light"] .text-amber-300,
-html[data-theme="light"] [class~="hover:text-amber-300"]:hover { color: #B7791F !important; }
-html[data-theme="light"] .text-emerald-400 { color: #0E9F6E !important; }
-html[data-theme="light"] .text-cyan-300, html[data-theme="light"] .text-cyan-400 { color: #0891B2 !important; }
+html[data-theme="light"] [class~="hover:text-amber-300"]:hover { color: #96600F !important; }
+html[data-theme="light"] .text-emerald-400 { color: #0B7A55 !important; }
+html[data-theme="light"] .text-cyan-300, html[data-theme="light"] .text-cyan-400 { color: #0E7490 !important; }
 html[data-theme="light"] .text-slate-400 { color: #64748B !important; }
 /* stay white: accent buttons/badges, own bubble, selected row, avatars */
 html[data-theme="light"] :is([class~="bg-[#3390EC]"], [class~="bg-[#2B5278]"],
@@ -147,7 +172,7 @@ html[data-theme="light"] :is([class~="bg-[#3390EC]"], [class~="bg-[#2B5278]"],
 html[data-theme="light"] [style*="linear-gradient"].text-white,
 html[data-theme="light"] [style*="rgb(51, 144, 236)"].text-white { color: #FFFFFF !important; }
 html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#6AB3F3]"],
-html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#3390EC]"] { color: #6AB3F3 !important; }
+html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#3390EC]"] { color: #93C9F8 !important; }
 html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#8B9BAB]"] { color: #A9C6DE !important; }
 html[data-theme="light"] [class~="bg-[#2B5278]"] .text-rose-400 { color: #FF8FA3 !important; }
 html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="bg-white/15"] { background-color: rgba(255,255,255,.15) !important; }

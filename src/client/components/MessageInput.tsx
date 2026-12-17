@@ -832,7 +832,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                   onClick={handleSend}
                   disabled={!canSend}
                   aria-label={editingMessage ? 'Save edit' : 'Send message'}
-                  className="w-10 h-10 flex items-center justify-center rounded-full bg-[#3390EC] hover:bg-[#2B7CD3] text-white transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-md shrink-0 tc-fade-up"
+                  className="w-10 h-10 flex items-center justify-center rounded-full bg-[#3390EC] hover:brightness-95 text-white transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-md shrink-0 tc-fade-up"
                   title={editingMessage ? 'Save edit' : 'Send message (Enter)'}
                 >
                   {editingMessage ? <Check className="w-5 h-5" /> : <Send className="w-5 h-5 -ml-0.5" />}

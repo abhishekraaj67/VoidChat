@@ -80,6 +80,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.1.6',
+    date: '17 December 2026',
+    notes: [
+      'Padhne me asaan rang: neele button/badge par safed text ab saaf dikhega, light mode me halka grey text aur link gehre hue — dono theme me contrast check pass',
+      'Accent color ke paanchon rang ab dono theme me sahi padhte hain; avatar ke rang bhi gehre hue taaki naam ke akshar saaf dikhen',
+      'Group me bhejne wale ka naam light mode me bhi saaf padhega (pehle halka rang safed par ghul jata tha)',
+    ],
+  },
+  {
     version: '1.1.5',
     date: '17 December 2026',
     notes: [

@@ -31,8 +31,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     setTheme(t); safeSet('local', 'voidchat-theme', t);
     document.documentElement.dataset.theme = t;
     if (accent) {
-      document.documentElement.dataset.accent = accent;
-      document.documentElement.style.setProperty('--accent', accent);
+      document.documentElement.dataset.accent = accent; // CSS maps key -> tones
       safeSet('local', 'voidchat-accent', accent);
     }
   };
@@ -202,7 +201,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 <input value={profile.displayName} onChange={(e) => { dirtyRef.current = true; setProfile({ ...profile, displayName: e.target.value }); }} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
               <label className="block text-xs text-[#8B9BAB]">Bio
                 <input value={profile.bio} onChange={(e) => { dirtyRef.current = true; setProfile({ ...profile, bio: e.target.value }); }} placeholder="About you" className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
-              <button type="button" onClick={save} disabled={saving} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] rounded-xl py-2.5 text-sm font-medium cursor-pointer disabled:opacity-60">{saving ? 'Saving…' : 'Save profile'}</button>
+              <button type="button" onClick={save} disabled={saving} className="w-full bg-[#3390EC] hover:brightness-95 rounded-xl py-2.5 text-sm font-medium cursor-pointer disabled:opacity-60">{saving ? 'Saving…' : 'Save profile'}</button>
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
             </div>
           ) : section === 'privacy' ? (
@@ -219,7 +218,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   </select>
                 </label>
               </div>
-              <button type="button" onClick={save} disabled={saving} className="w-full bg-[#3390EC] hover:bg-[#2B7CD3] rounded-xl py-2.5 text-sm font-medium cursor-pointer disabled:opacity-60">{saving ? 'Saving…' : 'Save privacy'}</button>
+              <button type="button" onClick={save} disabled={saving} className="w-full bg-[#3390EC] hover:brightness-95 rounded-xl py-2.5 text-sm font-medium cursor-pointer disabled:opacity-60">{saving ? 'Saving…' : 'Save privacy'}</button>
               <div className="pt-2 border-t border-black/30">
                 <h3 className="text-sm font-medium mb-1">Blocked users</h3>
                 {profile.blocked.map((u) => (
@@ -245,9 +244,10 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               <div>
                 <h3 className="text-sm font-medium mb-2">Accent Color</h3>
                 <div className="flex gap-2.5">
-                  {['#3390EC', '#7c5cff', '#00b894', '#e17055', '#e84393'].map((c) => (
-                    <button key={c} type="button" aria-label={`Accent ${c}`} onClick={() => applyTheme(theme, c)}
-                      className="w-8 h-8 rounded-full cursor-pointer ring-2 ring-white/20 hover:scale-110 transition-transform" style={{ background: c }} />
+                  {/* [stored key, filled tone shown] — CSS maps key to text/solid tones */}
+                  {([['#3390EC', '#1877C9'], ['#7c5cff', '#6D4BD8'], ['#00b894', '#00806A'], ['#e17055', '#BE4E27'], ['#e84393', '#C22E74']] as const).map(([c, solid]) => (
+                    <button key={c} type="button" aria-label={`Accent ${solid}`} onClick={() => applyTheme(theme, c)}
+                      className="w-8 h-8 rounded-full cursor-pointer ring-2 ring-white/20 hover:scale-110 transition-transform" style={{ background: solid }} />
                   ))}
                 </div>
               </div>
