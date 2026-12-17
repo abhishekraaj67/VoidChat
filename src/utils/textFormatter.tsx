@@ -3,10 +3,15 @@ import React, { useState } from 'react';
 /** Phase 3 spoiler: ||text|| hidden until tap. */
 const Spoiler: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [shown, setShown] = useState(false);
+  if (shown) return <span>{children}</span>;
+  const reveal = () => setShown(true);
   return (
-    <span onClick={(e) => { e.stopPropagation(); setShown(true); }}
-      className={shown ? '' : 'bg-[#8B9BAB] text-transparent rounded px-0.5 cursor-pointer select-none'}
-      title={shown ? undefined : 'Tap to reveal spoiler'}>{children}</span>
+    <span role="button" tabIndex={0} aria-expanded={false}
+      aria-label="Spoiler, activate to reveal"
+      onClick={(e) => { e.stopPropagation(); reveal(); }}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); reveal(); } }}
+      className="bg-[#8B9BAB] text-transparent rounded px-0.5 cursor-pointer select-none"
+      title="Tap to reveal spoiler"><span aria-hidden="true">{children}</span></span>
   );
 };
 
