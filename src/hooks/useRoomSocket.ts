@@ -1995,7 +1995,9 @@ export function useRoomSocket({
       const trimmed = newText.trim().slice(0, MAX_TEXT_LENGTH);
       if (!trimmed) return;
       const target = timelineRef.current.find((item) => item.kind === 'message' && item.id === messageId);
-      if (!target || target.kind !== 'message' || target.senderId !== participantId || target.isDeleted) return;
+      // History copies carry senderId=username, live copies the
+      // ephemeral participantId — isOwn covers both (menu uses it too).
+      if (!target || target.kind !== 'message' || !(target.senderId === participantId || target.isOwn) || target.isDeleted) return;
       const previousText = target.text;
       const wasEdited = target.isEdited;
       updateTimeline((prev) =>
@@ -2025,7 +2027,7 @@ export function useRoomSocket({
         return;
       }
       const target = timelineRef.current.find((item) => item.kind === 'message' && item.id === messageId);
-      if (!target || target.kind !== 'message' || target.senderId !== participantId) return;
+      if (!target || target.kind !== 'message' || !(target.senderId === participantId || target.isOwn)) return;
       const previousItem = target;
       updateTimeline((prev) =>
         prev.map((item) =>
