@@ -271,6 +271,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el.classList.add('ring-2', 'ring-[#3390EC]/60');
       setTimeout(() => el.classList.remove('ring-2', 'ring-[#3390EC]/60'), 1500);
+    } else {
+      // Never a silent dead click (e.g. pinned message filtered out).
+      showNote('Pinned message could not be found in the loaded history — scroll up to load older messages.');
     }
   };
 
