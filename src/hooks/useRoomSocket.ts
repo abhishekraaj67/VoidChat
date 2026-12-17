@@ -196,6 +196,9 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
         isEdited: raw.isEdited === true,
         expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined,
       };
+    case 'history-cleared':
+      if (!isStr(raw.senderName, 64)) return null;
+      return { type: 'history-cleared', senderName: raw.senderName, expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined };
     case 'poll-update':
       if (!isStr(raw.pollId, 128) || !Array.isArray(raw.votes)) return null;
       return {
@@ -1334,7 +1337,7 @@ export function useRoomSocket({
               // Peer key rotated: un-verify (crypto hook) + warn now,
               // before the next send, not silently.
               unverifiedWarnedRef.current.delete(frame.senderId);
-              showError('Safety number badal gaya — fingerprint dobara compare karke verify karo.');
+              showError('Safety number changed — compare the fingerprint again before verifying.');
             }
             if (result !== 'unchanged') {
               await sendKeyExchange(frame.senderId);
@@ -1371,6 +1374,11 @@ export function useRoomSocket({
           updateTimeline((prev) => [...prev, baseItem].sort((a, b) => a.timestamp - b.timestamp));
           if (frame.attachment) loadStoredAttachment(frame.messageId, frame.attachment, roomCode);
           return;
+        }
+        case 'history-cleared': {
+          updateExpiresAt(frame.expiresAt);
+          setTimeline([]);
+          break;
         }
         case 'stored-message-update': {
           updateExpiresAt(frame.expiresAt);
@@ -1906,7 +1914,7 @@ export function useRoomSocket({
       );
       if (unverified.length > 0) {
         for (const id of unverified) unverifiedWarnedRef.current.add(id);
-        showError('Fingerprint verify nahi hua — safety number compare karke verify karo, warna relay MITM kar sakta hai.');
+        showError('Fingerprint not verified — compare safety numbers first, or the relay could intercept.');
       }
       const result = await sendEncryptedPayload(payload, messageId, { recipientIds, timestamp });
       updateTimeline((prev) =>
@@ -2061,7 +2069,7 @@ export function useRoomSocket({
       if (storedChat) {
         // Server-side edit: survives reload, reaches offline members.
         try { await editStoredMessage(roomCode, messageId, trimmed); }
-        catch { rollback(); showError('Edit save nahi hua. Connection check karke dobara try karo.'); }
+        catch { rollback(); showError('Edit not saved. Check your connection and try again.'); }
         return;
       }
       await dispatchAction({ version: 2, kind: 'edit', messageId, newText: trimmed }, rollback);
@@ -2096,7 +2104,7 @@ export function useRoomSocket({
       if (storedChat) {
         // Server tombstone: deleted for everyone, reload par wapas nahi.
         try { await deleteStoredMessage(roomCode, messageId); }
-        catch { rollback(); showError('Delete save nahi hua. Connection check karke dobara try karo.'); }
+        catch { rollback(); showError('Delete not saved. Check your connection and try again.'); }
         return;
       }
       await dispatchAction({ version: 2, kind: 'delete', messageId, deleteType: 'everyone' }, rollback);
