@@ -203,7 +203,18 @@ const REAUTH_PATHS = new Set(['/auth/change-password','/sessions/revoke-others',
 export class AuthDurableObject {
   /** Serializes mutations: signup check+put and read-modify-write puts
    *  cannot interleave (no account overwrite, no lost updates). */
-  private writeQueue: Promise<unknown> = Promise.resolve();
+  // Keyed write queues: today every POST runs on the 'global' key
+  // (zero behaviour change); per-key routing is the next slice once
+  // identity pre-resolve + cross-key RMW table are designed.
+  private queues = new Map<string, Promise<unknown>>();
+  private enqueue<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.queues.get(key) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.catch(() => undefined);
+    this.queues.set(key, tail);
+    void tail.then(() => { if (this.queues.get(key) === tail) this.queues.delete(key); });
+    return run;
+  }
   private creationLimiter = new SlidingWindowRateLimiter({ windowMs: 3600_000, maxRequests: 30 });
   constructor(private state: DurableObjectState) {}
 
@@ -266,18 +277,14 @@ export class AuthDurableObject {
       if (pathname === '/login' || pathname === '/signup') {
         const pre = await this.precomputeAuth(request, pathname);
         if (pre instanceof Response) return pre; // validation error
-        const run = this.writeQueue.then(async () => { await this.maybeGc(); return this.handleFetch(request, pre); }, async () => { await this.maybeGc(); return this.handleFetch(request, pre); });
-        this.writeQueue = run.catch(() => undefined);
-        return run;
+        return this.enqueue('global', async () => { await this.maybeGc(); return this.handleFetch(request, pre); });
       }
       // Re-auth PBKDF2 (verify + new-password hash) runs BEFORE the
       // queue like login: one user's password check must not block
       // every other POST. Commit still re-verifies session + fresh
       // account state inside the queue (see verifyPassword).
       const reauth = REAUTH_PATHS.has(pathname) ? await this.precomputeReauth(request, pathname) : undefined;
-      const run = this.writeQueue.then(async () => { await this.maybeGc(); return this.handleFetch(request, undefined, reauth); }, async () => { await this.maybeGc(); return this.handleFetch(request, undefined, reauth); });
-      this.writeQueue = run.catch(() => undefined);
-      return run;
+      return this.enqueue('global', async () => { await this.maybeGc(); return this.handleFetch(request, undefined, reauth); });
     }
     return this.handleFetch(request);
   }
