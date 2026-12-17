@@ -30,6 +30,7 @@ import {
 } from '../types/protocol.ts';
 import { AadMetadata } from '../crypto/types.ts';
 import { getWebSocketUrl, getRoomHistory, postStoredMessage, getStoredAttachment } from '../services/api.ts';
+import { safeGet } from '../utils/storage.ts';
 import { useCryptoSession } from './useCryptoSession.ts';
 // Defined here (not imported from a UI component) to keep the hook layer
 // independent of client components; VoiceCallModal's union is identical.
@@ -188,8 +189,10 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
       return {
         type: 'poll-update',
         pollId: raw.pollId,
-        votes: raw.votes.filter(isNum).slice(0, 50),
+        // Index-preserving: filtering shifted votes[i] onto wrong options.
+        votes: raw.votes.slice(0, 50).map((n) => (isNum(n) ? n : 0)),
         totalVotes: isNum(raw.totalVotes) ? raw.totalVotes : 0,
+        version: isNum(raw.version) ? raw.version : undefined,
       };
     case 'room-expired':
       return { type: 'room-expired', message: isStr(raw.message, 500) ? raw.message : 'Room expired.' };
@@ -1499,7 +1502,9 @@ export function useRoomSocket({
         return;
       }
       lastPongAtRef.current = Date.now();
-      sendFrame({ type: 'join', roomCode, participantId, displayName: displayNameRef.current, authToken: localStorage.getItem('voidchat-token') || undefined });
+      sendFrame({ type: 'join', roomCode, participantId, displayName: displayNameRef.current, authToken: safeGet('local', 'voidchat-token') || undefined });
+      // Poll updates missed while disconnected: mounted cards refetch.
+      try { window.dispatchEvent(new CustomEvent('voidchat-poll-refetch')); } catch { /* non-browser */ }
       stopHeartbeat();
       heartbeatTimerRef.current = setInterval(() => {
         if (socketGenerationRef.current !== generation) return;
@@ -1765,7 +1770,8 @@ export function useRoomSocket({
       replyTo?: ReplyReference,
       isViewOnce?: boolean,
       isVoiceNote?: boolean,
-      voiceDurationSec?: number
+      voiceDurationSec?: number,
+      opts?: { messageId?: string }
     ): Promise<boolean> => {
       const trimmed = (text || '').slice(0, MAX_TEXT_LENGTH);
       if (!trimmed.trim() && !file) return false;
@@ -1777,9 +1783,11 @@ export function useRoomSocket({
         // Telegram cloud model: stored server-side, works with nobody
         // else online; the other person reads it when they open the chat.
         if (!trimmed.trim() && !file) return false;
-        const messageId = randomId('msg');
+        // Scheduled sends pass their stable queue id: retries dedupe
+        // server-side (/post idempotent) instead of posting twice.
+        const messageId = opts?.messageId && /^[A-Za-z0-9_-]{8,80}$/.test(opts.messageId) ? opts.messageId : randomId('msg');
         const timestamp = Date.now();
-        updateTimeline((prev) => [...prev, {
+        updateTimeline((prev) => [...prev.filter((i) => !(i.kind === 'message' && i.id === messageId)), {
           kind: 'message', id: messageId, senderId: participantId, senderName: displayName,
           text: trimmed || undefined, attachment: file, messageType: file ? 'file' : 'text', timestamp, isOwn: true, status: 'sending',
           isVoiceNote: Boolean(isVoiceNote), voiceDurationSec,
@@ -1805,7 +1813,7 @@ export function useRoomSocket({
         return false;
       }
 
-      const messageId = randomId('msg');
+      const messageId = opts?.messageId && /^[A-Za-z0-9_-]{8,80}$/.test(opts.messageId) ? opts.messageId : randomId('msg');
       const ttlMs = disappearingTtlRef.current;
       const timestamp = Date.now();
       const optimistic: TimelineItem = {
@@ -1831,7 +1839,7 @@ export function useRoomSocket({
         readBy: [],
         failedRecipientIds: [],
       };
-      updateTimeline((prev) => [...prev, optimistic]);
+      updateTimeline((prev) => [...prev.filter((i) => !(i.kind === 'message' && i.id === messageId)), optimistic]);
 
       const payload: EncryptedInnerPayload = {
         version: 2,
