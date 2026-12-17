@@ -290,7 +290,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   <p className="text-xs text-amber-400">Save these recovery codes now — they are shown only once. Each works once, instead of your authenticator code (password still required).</p>
                   <pre className="text-sm leading-6 select-all">{recoveryCodes.join('\n')}</pre>
                   <div className="flex gap-2">
-                    <button type="button" className="flex-1 py-2 rounded-xl bg-[#3390EC] text-sm cursor-pointer" onClick={() => { void navigator.clipboard?.writeText(recoveryCodes.join('\n')).catch(() => undefined); setNote('Recovery codes copied'); }}>Copy all</button>
+                    <button type="button" className="flex-1 py-2 rounded-xl bg-[#3390EC] text-sm cursor-pointer" onClick={() => { if (!navigator.clipboard) { setNote('Copy not available here — use Download'); return; } navigator.clipboard.writeText(recoveryCodes.join('\n')).then(() => setNote('Recovery codes copied')).catch(() => setNote('Copy failed — use Download')); }}>Copy all</button>
                     <button type="button" className="flex-1 py-2 rounded-xl bg-[#17212B] text-sm cursor-pointer" onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([recoveryCodes.join('\n')], { type: 'text/plain' })); a.download = 'voidchat-recovery-codes.txt'; a.click(); URL.revokeObjectURL(a.href); }}>Download .txt</button>
                   </div>
                   <label className="flex items-center gap-2 text-xs text-[#8B9BAB] cursor-pointer">

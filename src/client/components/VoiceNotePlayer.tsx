@@ -58,6 +58,10 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
     audio.addEventListener('ended', handleEnded);
 
     return () => {
+      // Leaving the chat / deleting the message must not leave audio
+      // playing from a detached element with no UI to stop it.
+      audio.pause();
+      if (activeAudio === audio) activeAudio = null;
       audio.removeEventListener('pause', handlePause);
       audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
       audio.removeEventListener('timeupdate', handleTimeUpdate);

@@ -161,6 +161,8 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
         className="p-1 rounded hover:bg-[#242F3D] hover:text-[#FFFFFF] transition-colors cursor-pointer"
         title="More actions"
         aria-label="More message actions"
+        aria-haspopup="menu"
+        aria-expanded={showMore}
       >
         <MoreHorizontal className="w-3.5 h-3.5" />
       </button>
@@ -203,7 +205,7 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
             </button>
           )}
 
-          {text && onForward && (
+          {onForward && !isViewOnce && (
             <button type="button" onClick={() => { setShowMore(false); onForward(); }}
               className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#242F3D] text-left transition-colors cursor-pointer">
               <Forward className="w-3.5 h-3.5 text-[#8B9BAB]" /><span>Forward</span>

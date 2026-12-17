@@ -7,12 +7,15 @@ interface PinnedBarProps {
   pinnedMessages: ChatMessage[];
   onJumpToMessage: (messageId: string) => void;
   onUnpin: (messageId: string) => void;
+  /** Pins are discovered from the loaded timeline only. */
+  hasMoreHistory?: boolean;
 }
 
 export const PinnedBar: React.FC<PinnedBarProps> = ({
   pinnedMessages,
   onJumpToMessage,
   onUnpin,
+  hasMoreHistory = false,
 }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
 
@@ -35,21 +38,21 @@ export const PinnedBar: React.FC<PinnedBarProps> = ({
   return (
     <div
       id="pinned-bar"
-      role="button" tabIndex={0} aria-label="Jump to pinned message"
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onJumpToMessage(currentMsg.id); } }}
-      onClick={() => onJumpToMessage(currentMsg.id)}
-className="bg-[#17212B] border-b border-black/40 px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 sm:gap-3 text-[13px] cursor-pointer hover:bg-[#1B2836] transition-colors select-none z-20 overflow-hidden w-full"
-      title="Click to jump to pinned message"
+      className="bg-[#17212B] border-b border-black/40 px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 sm:gap-3 text-[13px] hover:bg-[#1B2836] transition-colors select-none z-20 overflow-hidden w-full"
     >
-      <div className="flex items-center gap-2 min-w-0 flex-1">
+      {/* The jump target is a real button; prev/next/unpin are siblings,
+          never nested inside another interactive element. */}
+      <button type="button" aria-label="Jump to pinned message" title={hasMoreHistory ? 'Older pinned messages may exist — scroll up to load more history' : 'Click to jump to pinned message'}
+        onClick={() => onJumpToMessage(currentMsg.id)}
+        className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer">
         <span className="w-[3px] self-stretch rounded bg-[#3390EC] shrink-0" />
         <span className="min-w-0">
-          <span className="block text-[#6AB3F3] font-medium leading-4">Pinned Message{pinnedMessages.length > 1 ? ` ${validIndex + 1}/${pinnedMessages.length}` : ''}</span>
+          <span className="block text-[#6AB3F3] font-medium leading-4">Pinned Message{pinnedMessages.length > 1 ? ` ${validIndex + 1}/${pinnedMessages.length}${hasMoreHistory ? '+' : ''}` : hasMoreHistory ? ' (loaded)' : ''}</span>
           <span className="block text-white/90 truncate leading-4">
           {currentMsg.text || (currentMsg.attachment ? currentMsg.attachment.name : 'Message')}
           </span>
         </span>
-      </div>
+      </button>
 
       <div className="flex items-center gap-1 shrink-0">
         {pinnedMessages.length > 1 && (

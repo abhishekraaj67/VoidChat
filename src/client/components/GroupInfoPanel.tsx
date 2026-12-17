@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { listGroups, manageGroup, ChatGroup } from '../../services/api.ts';
 import { TimelineItem } from '../../types/protocol.ts';
+import { VoiceNotePlayer } from './VoiceNotePlayer.tsx';
 
 type InfoTab = 'info' | 'media' | 'files' | 'links' | 'voice';
 
@@ -13,6 +14,10 @@ interface GroupInfoPanelProps {
   /** Live-session peers with safety numbers (ephemeral keys). */
   peers?: Array<{ id: string; name: string; fingerprint?: string; verified: boolean }>;
   onSetVerified?: (peerId: string, verified: boolean) => void;
+  /** Shared tabs only see the loaded timeline; older pages may hold more. */
+  hasMoreHistory?: boolean;
+  loadingOlderHistory?: boolean;
+  onLoadOlder?: () => void;
   onClose: () => void;
 }
 
@@ -25,6 +30,9 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   messages = [],
   peers = [],
   onSetVerified,
+  hasMoreHistory = false,
+  loadingOlderHistory = false,
+  onLoadOlder,
   onClose,
 }) => {
   const [group, setGroup] = useState<ChatGroup | null>(null);
@@ -50,7 +58,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
     const msgs = messages.filter((m): m is Extract<TimelineItem, { kind: 'message' }> => m.kind === 'message' && !m.isDeleted);
     const media = msgs.filter((m) => m.attachment?.type?.startsWith('image/') && !m.isViewOnce);
     const files = msgs.filter((m) => m.attachment && !m.attachment.type?.startsWith('image/') && !m.isVoiceNote);
-    const voice = msgs.filter((m) => m.isVoiceNote);
+    const voice = msgs.filter((m) => m.isVoiceNote && !m.isViewOnce);
     const links: Array<{ id: string; url: string; sender: string; ts: number }> = [];
     const urlRe = /https?:\/\/[^\s<>]+/gi;
     for (const m of msgs) {
@@ -98,6 +106,17 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
           ))}
         </div>
 
+        {tab !== 'info' && hasMoreHistory && (
+          <div className="flex items-center gap-2 px-5 py-2 bg-[#182533] border-b border-black/30 text-xs text-[#8B9BAB]">
+            <span className="flex-1">Showing loaded messages only — older shared content may exist.</span>
+            {onLoadOlder && (
+              <button type="button" disabled={loadingOlderHistory} onClick={onLoadOlder}
+                className="text-[#6AB3F3] hover:underline cursor-pointer disabled:opacity-50 shrink-0">
+                {loadingOlderHistory ? 'Loading…' : 'Load older'}
+              </button>
+            )}
+          </div>
+        )}
         <div className="flex-1 overflow-auto p-5 space-y-4">
           {tab === 'info' && (
             <>
@@ -210,7 +229,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
           )}
 
           {tab === 'media' && (
-            shared.media.length === 0 ? <p className="text-sm text-[#8B9BAB]">No shared photos yet.</p> : (
+            shared.media.length === 0 ? <p className="text-sm text-[#8B9BAB]">{hasMoreHistory ? 'No shared photos in loaded messages yet.' : 'No shared photos yet.'}</p> : (
               <div className="grid grid-cols-3 gap-1.5">
                 {shared.media.map((m) => (
                   <a key={m.id} href={m.attachment!.dataUrl} target="_blank" rel="noopener noreferrer" className="aspect-square rounded-lg overflow-hidden bg-[#242F3D]">
@@ -222,7 +241,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
           )}
 
           {tab === 'files' && (
-            shared.files.length === 0 ? <p className="text-sm text-[#8B9BAB]">No shared files yet.</p> : (
+            shared.files.length === 0 ? <p className="text-sm text-[#8B9BAB]">{hasMoreHistory ? 'No shared files in loaded messages yet.' : 'No shared files yet.'}</p> : (
               <div className="space-y-2">
                 {shared.files.map((m) => (
                   <a key={m.id} href={m.attachment!.dataUrl} download={m.attachment!.name} className="flex items-center justify-between p-2.5 rounded-xl bg-[#242F3D] hover:bg-[#2B5278]/50 text-sm">
@@ -235,7 +254,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
           )}
 
           {tab === 'links' && (
-            shared.links.length === 0 ? <p className="text-sm text-[#8B9BAB]">No shared links yet.</p> : (
+            shared.links.length === 0 ? <p className="text-sm text-[#8B9BAB]">{hasMoreHistory ? 'No shared links in loaded messages yet.' : 'No shared links yet.'}</p> : (
               <div className="space-y-2">
                 {shared.links.map((l) => (
                   <a key={l.id} href={l.url} target="_blank" rel="noopener noreferrer" className="block p-2.5 rounded-xl bg-[#242F3D] hover:bg-[#2B5278]/50 text-xs">
@@ -248,12 +267,16 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
           )}
 
           {tab === 'voice' && (
-            shared.voice.length === 0 ? <p className="text-sm text-[#8B9BAB]">No voice messages yet.</p> : (
+            shared.voice.length === 0 ? <p className="text-sm text-[#8B9BAB]">{hasMoreHistory ? 'No voice messages in loaded messages yet.' : 'No voice messages yet.'}</p> : (
               <div className="space-y-2">
                 {shared.voice.map((m) => (
-                  <div key={m.id} className="p-2.5 rounded-xl bg-[#242F3D] text-xs flex items-center justify-between">
-                    <span>{m.senderName}</span>
-                    <span className="text-[#8B9BAB]">{m.voiceDurationSec ? `${m.voiceDurationSec}s` : 'Voice note'}</span>
+                  <div key={m.id} className="p-2.5 rounded-xl bg-[#242F3D]">
+                    <div className="text-xs text-[#8B9BAB] mb-1">{m.senderName}</div>
+                    {m.attachment?.dataUrl ? (
+                      <VoiceNotePlayer dataUrl={m.attachment.dataUrl} durationSec={m.voiceDurationSec} isOwn={m.senderName === username} />
+                    ) : (
+                      <span className="text-xs text-[#8B9BAB]">Voice note — open the chat to play</span>
+                    )}
                   </div>
                 ))}
               </div>

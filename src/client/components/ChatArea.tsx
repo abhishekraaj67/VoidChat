@@ -6,6 +6,8 @@ import { MessageActionMenu } from './MessageActionMenu.tsx';
 import { VoiceNotePlayer } from './VoiceNotePlayer.tsx';
 import { PollCard } from './PollCard.tsx';
 import { renderFormattedMessageText } from '../../utils/textFormatter.tsx';
+import { useLongPress } from '../../hooks/useLongPress.ts';
+import { useBackClose } from '../../hooks/useBackClose.ts';
 import {
   Lock,
   ShieldCheck,
@@ -29,6 +31,7 @@ import {
   Info,
   ChevronDown,
   Forward,
+  MoreHorizontal,
 } from 'lucide-react';
 
 interface ChatAreaProps {
@@ -173,23 +176,46 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 }) => {
   const [activeActionMenuId, setActiveActionMenuId] = React.useState<string | null>(null);
   const [hoveredId, setHoveredId] = React.useState<string | null>(null);
+  // Touch path to message actions: press-and-hold any bubble (text,
+  // file, voice, poll, view-once). Interactive children are ignored so
+  // long-pressing Download / vote / play does not open the menu; the
+  // view-once and reply-quote divs stay pressable because the hook
+  // swallows the release click that would burn/jump.
+  const longPress = useLongPress({ onLongPress: (id) => setActiveActionMenuId(id) });
+  // Mobile Back closes the open menu instead of leaving the chat.
+  useBackClose(activeActionMenuId !== null, () => setActiveActionMenuId(null));
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
   const [showScrollDown, setShowScrollDown] = useState(false);
 
 
-  // Close action toolbar on outside click
+  // Close action toolbar on outside press. pointerdown (not
+  // mousedown) so touch outside-taps close too; the keyboard "..."
+  // trigger is excluded or its own press would close-then-reopen.
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
+    const handleClickOutside = (e: PointerEvent) => {
       const target = e.target as HTMLElement;
-      if (!target.closest('.message-action-wrapper') && !target.closest('.message-bubble-target')) {
+      if (!target.closest('.message-action-wrapper') && !target.closest('.message-bubble-target') && !target.closest('.message-actions-trigger')) {
         setActiveActionMenuId(null);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
+    return () => document.removeEventListener('pointerdown', handleClickOutside);
   }, []);
+
+  // Escape closes the toolbar and returns focus to its "..." trigger.
+  useEffect(() => {
+    if (!activeActionMenuId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const id = activeActionMenuId;
+      setActiveActionMenuId(null);
+      document.querySelector<HTMLElement>(`[data-msg-actions="${CSS.escape(id)}"]`)?.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [activeActionMenuId]);
 
   // Auto-scroll only when already near the bottom (or the new message is
   // our own); never yank the view away while reading history.
@@ -394,12 +420,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             id={`msg-container-${msg.id}`}
             onMouseEnter={() => setHoveredId(msg.id)}
             onMouseLeave={() => setHoveredId((h) => (h === msg.id ? null : h))}
+            {...longPress.bind(msg.id, 'a,button,input,textarea,select,[data-no-longpress]')}
             onContextMenu={(e) => {
               e.preventDefault();
+              longPress.bind(msg.id).onContextMenu();
               setActiveActionMenuId(msg.id);
             }}
             data-msg-contextmenu="true"
-            className={`flex flex-col ${
+            className={`tc-longpress flex flex-col ${
               isOwn ? 'items-end' : 'items-start'
             } max-w-3xl mx-auto w-full group relative transition-all rounded-xl ${
               isConsecutive ? 'mt-1' : 'mt-3 sm:mt-4'
@@ -717,10 +745,30 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               )}
             </div>
 
+            {/* Keyboard/hover "..." trigger: the toolbar itself mounts
+                only on hover/active, so without this there is nothing
+                to tab to. pointer-events-none until hover/focus so it
+                is never an invisible blind-tap target on touch
+                (long-press is the touch path). */}
+            {!msg.isDeleted && (
+              <button type="button" aria-label="Message actions" title="Message actions"
+                aria-haspopup="menu" aria-expanded={activeActionMenuId === msg.id}
+                data-msg-actions={msg.id}
+                onClick={() => setActiveActionMenuId((cur) => (cur === msg.id ? null : msg.id))}
+                onKeyDown={(e) => {
+                  if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+                    e.preventDefault();
+                    setActiveActionMenuId(msg.id);
+                  }
+                }}
+                className={`message-actions-trigger absolute bottom-10 ${isOwn ? '-left-10' : '-right-10'} w-8 h-8 rounded-full bg-[#17212B] text-[#8B9BAB] hover:text-white hover:bg-[#202B36] flex items-center justify-center cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto transition-opacity`}>
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+            )}
             {onForward && !msg.isDeleted && (
               <button type="button" aria-label="Forward" title="Forward"
                 onClick={() => onForward(msg)}
-                className={`absolute bottom-1 ${isOwn ? '-left-10' : '-right-10'} w-8 h-8 rounded-full bg-[#17212B] text-[#8B9BAB] hover:text-white hover:bg-[#202B36] flex items-center justify-center cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity`}>
+                className={`absolute bottom-1 ${isOwn ? '-left-10' : '-right-10'} w-8 h-8 rounded-full bg-[#17212B] text-[#8B9BAB] hover:text-white hover:bg-[#202B36] flex items-center justify-center cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus:opacity-100 focus:pointer-events-auto transition-opacity`}>
                 <Forward className="w-4 h-4" />
               </button>
             )}
