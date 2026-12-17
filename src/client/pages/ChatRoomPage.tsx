@@ -461,6 +461,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           pinnedMessages={pinnedMessages}
           onJumpToMessage={handleJumpToMessage}
           onUnpin={(messageId) => sendPin(messageId, false)}
+          hasMoreHistory={hasMoreHistory}
         />
 
         {/* Disconnect / Error Banner */}
@@ -507,6 +508,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
                 verified: crypto.verifiedPeerIds.includes(pt.id),
               }))}
               onSetVerified={(peerId, verified) => crypto.setPeerVerified(verified, peerId)}
+              hasMoreHistory={hasMoreHistory}
+              loadingOlderHistory={loadingOlderHistory}
+              onLoadOlder={() => void loadOlderHistory()}
               onClose={() => setGroupInfoOpen(false)}
             />
           )}

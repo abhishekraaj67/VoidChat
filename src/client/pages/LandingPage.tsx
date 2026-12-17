@@ -2,15 +2,16 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Users, Megaphone, Bookmark, Archive, Pin, PinOff, Volume2, VolumeX,
   Menu, ChevronDown, MessageSquare, User, Radio, Contact,
-  Pencil, Settings, Moon, CircleUserRound, CheckCheck, X, Plus, Camera,
+  Pencil, Settings, Moon, CircleUserRound, CheckCheck, X, Plus, Camera, MoreHorizontal,
 } from 'lucide-react';
 import {
   listUsers, listGroups, createGroup, ChatGroup,
-  listChannels, createChannel, ChatChannel, listStories, postStory, Story, getProfile, Profile, logout,
+  listChannels, createChannel, ChatChannel, listStories, postStory, Story, getProfile, updateProfile, Profile, logout,
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
 import { APP_VERSION } from '../../version.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
+import { useLongPress } from '../../hooks/useLongPress.ts';
 
 interface LandingPageProps {
   username: string;
@@ -48,7 +49,31 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [profileOpen, setProfileOpen] = useState(false);
   const [myProfile, setMyProfile] = useState<Profile | null>(null);
   const [night, setNight] = useState(() => (localStorage.getItem('voidchat-theme') || 'dark') === 'dark');
-  const [emojiStatus, setEmojiStatus] = useState(() => localStorage.getItem('voidchat-emoji-status') || '');
+  // Emoji status syncs via the profile API (own devices); localStorage
+  // is only a per-user cache so another account on this browser never
+  // inherits it. Server value wins on load.
+  const emojiCacheKey = `voidchat-emoji-status-${username.toLowerCase()}`;
+  const [emojiStatus, setEmojiStatus] = useState(() => { try { return localStorage.getItem(emojiCacheKey) || ''; } catch { return ''; } });
+  useEffect(() => {
+    let alive = true;
+    getProfile().then((p) => {
+      if (!alive) return;
+      setEmojiStatus(p.emojiStatus);
+      try { if (p.emojiStatus) localStorage.setItem(emojiCacheKey, p.emojiStatus); else localStorage.removeItem(emojiCacheKey); } catch { /* cache only */ }
+    }).catch(() => undefined);
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [username]);
+  const applyEmojiStatus = (em: string) => {
+    const prev = emojiStatus;
+    setEmojiStatus(em);
+    try { if (em) localStorage.setItem(emojiCacheKey, em); else localStorage.removeItem(emojiCacheKey); } catch { /* cache only */ }
+    updateProfile({ emojiStatus: em }).catch(() => {
+      setEmojiStatus(prev);
+      try { if (prev) localStorage.setItem(emojiCacheKey, prev); else localStorage.removeItem(emojiCacheKey); } catch { /* cache only */ }
+      setError('Emoji status could not sync — try again.');
+    });
+  };
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [selected, setSelected] = useState('');
   const [users, setUsers] = useState<string[]>([]);
@@ -95,6 +120,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
     setRowMenu(null);
   };
+  // Pin/mute/archive menu: long-press on touch (right-click was the
+  // only path), Back closes it instead of leaving the app.
+  const rowLongPress = useLongPress({ onLongPress: (key) => setRowMenu(key) });
+  useBackClose(rowMenu !== null, () => setRowMenu(null));
 
   useEffect(() => { listStories().then(setStories).catch(() => undefined); }, []);
   useEffect(() => {
@@ -111,7 +140,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       // Ctrl+K has one owner: with a chat open (desktop split view mounts
       // both panes) it toggles in-chat search; the list stands down.
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { if (activeRoomCode) return; e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); }
-      else if (e.key === 'Escape' && !activeRoomCode) { setQuery(''); setRowMenu(null); setDrawerOpen(false); setStoryView(null); setProfileOpen(false); }
+      else if (e.key === 'Escape') {
+        setRowMenu(null);
+        if (!activeRoomCode) { setQuery(''); setDrawerOpen(false); setStoryView(null); setProfileOpen(false); }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -212,7 +244,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     let draft = '';
     try { draft = entry.roomCode ? sessionStorage.getItem(`voidchat-draft:${entry.roomCode}`) || '' : ''; } catch { draft = ''; }
     return (
-      <div key={entry.key} className="relative" onContextMenu={(e) => { e.preventDefault(); setRowMenu(entry.key); }} data-contextmenu="chat-row">
+      <div key={entry.key} className="relative group tc-longpress"
+        {...rowLongPress.bind(entry.key, '[data-row-menu],[data-row-actions]')}
+        onContextMenu={(e) => { e.preventDefault(); rowLongPress.bind(entry.key).onContextMenu(); setRowMenu(entry.key); }} data-contextmenu="chat-row">
         <button type="button" onClick={() => { setSelected(entry.key); entry.open(); }}
           className={`w-full flex items-center gap-2.5 px-2.5 py-[7px] text-left cursor-pointer transition-colors ${isSel ? 'bg-[#2B5278]' : 'hover:bg-[#202B36]'}`}>
           <span className="w-[46px] h-[46px] rounded-full shrink-0 flex items-center justify-center font-semibold text-[15px] text-white"
@@ -241,15 +275,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </span>
           </span>
         </button>
+        {/* Keyboard/hover "..." trigger — sibling of the row button
+            (button-in-button is invalid). Invisible + pointer-events
+            -none until hover/focus: no blind tap target on touch,
+            long-press is the touch path. */}
+        <button type="button" aria-label={`Chat options for ${entry.name}`} title="Chat options"
+          aria-haspopup="menu" aria-expanded={rowMenu === entry.key} data-row-actions={entry.key}
+          onClick={(e) => { e.stopPropagation(); setRowMenu((cur) => (cur === entry.key ? null : entry.key)); }}
+          className="absolute right-1 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-[#17212B] text-[#8B9BAB] hover:text-white flex items-center justify-center cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto transition-opacity">
+          <MoreHorizontal className="w-4 h-4" />
+        </button>
         {rowMenu === entry.key && (
-          <div className="absolute right-3 top-full z-30 w-44 rounded-lg bg-[#17212B] border border-black/60 shadow-2xl p-1.5 text-sm">
-            <button onClick={() => toggleIn('pinned', entry.key)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
+          <div role="menu" aria-label={`Chat options for ${entry.name}`} data-row-menu="true" onClick={(e) => e.stopPropagation()}
+            className="absolute right-3 top-full z-30 w-44 rounded-lg bg-[#17212B] border border-black/60 shadow-2xl p-1.5 text-sm">
+            <button type="button" role="menuitem" onClick={() => toggleIn('pinned', entry.key)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
               {pinned ? <PinOff className="w-4 h-4 text-[#8B9BAB]" /> : <Pin className="w-4 h-4 text-[#8B9BAB]" />} {pinned ? 'Unpin' : 'Pin'}
             </button>
-            <button onClick={() => toggleIn('muted', entry.key, entry.roomCode)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
+            <button type="button" role="menuitem" onClick={() => toggleIn('muted', entry.key, entry.roomCode)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
               {muted ? <Volume2 className="w-4 h-4 text-[#8B9BAB]" /> : <VolumeX className="w-4 h-4 text-[#8B9BAB]" />} {muted ? 'Unmute' : 'Mute'}
             </button>
-            <button onClick={() => toggleIn('archived', entry.key)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
+            <button type="button" role="menuitem" onClick={() => toggleIn('archived', entry.key)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
               <Archive className="w-4 h-4 text-[#8B9BAB]" /> {isArchived ? 'Unarchive' : 'Archive'}
             </button>
           </div>
@@ -412,11 +457,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {emojiPickerOpen && (
                 <div className="mt-2 p-2 rounded-xl bg-[#242F3D] flex flex-wrap gap-1.5 items-center">
                   {['😀', '🔥', '💻', '🎮', '🎧', '✈️', '☕', '💤', '🚀'].map((em) => (
-                    <button key={em} type="button" onClick={() => { setEmojiStatus(em); localStorage.setItem('voidchat-emoji-status', em); setEmojiPickerOpen(false); }}
+                    <button key={em} type="button" aria-label={`Set emoji status ${em}`} onClick={() => { applyEmojiStatus(em); setEmojiPickerOpen(false); }}
                       className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer text-base">{em}</button>
                   ))}
                   {emojiStatus && (
-                    <button type="button" onClick={() => { setEmojiStatus(''); localStorage.removeItem('voidchat-emoji-status'); setEmojiPickerOpen(false); }}
+                    <button type="button" onClick={() => { applyEmojiStatus(''); setEmojiPickerOpen(false); }}
                       className="text-xs text-rose-400 px-2 py-1 rounded hover:bg-white/10 cursor-pointer ml-auto">Clear</button>
                   )}
                 </div>
