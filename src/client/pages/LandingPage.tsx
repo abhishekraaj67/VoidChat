@@ -15,11 +15,13 @@ import { useBackClose } from '../../hooks/useBackClose.ts';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { useLongPress } from '../../hooks/useLongPress.ts';
 import { safeGet, safeSet, parseListState } from '../../utils/storage.ts';
+import { getChatInitials } from '../../utils/format.ts';
 
 interface LandingPageProps {
   username: string;
   embedded?: boolean;
   activeRoomCode?: string;
+  openingKey?: string;
   onOpenPersonal: (other: string) => void;
   onOpenGroup: (group: ChatGroup) => void;
   onOpenChannel: (channel: ChatChannel) => void;
@@ -34,7 +36,7 @@ interface ListState { pinned: string[]; archived: string[]; muted: string[] }
 // Avatar fills: white initials on every color pass WCAG AA (>=4.5:1).
 const COLORS = ['#1877C9', '#A65E08', '#3E7C1F', '#7B61C9', '#C93A44', '#2574A8', '#C93D7C', '#1F7A7E'];
 const colorFor = (name: string) => COLORS[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
-const initials = (name: string) => name.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
+const initials = getChatInitials;
 const fmtTime = (ts?: number) => {
   if (!ts) return '';
   const d = new Date(ts); const now = new Date();
@@ -44,13 +46,15 @@ const fmtTime = (ts?: number) => {
 };
 
 export const LandingPage: React.FC<LandingPageProps> = ({
-  username, embedded = false, activeRoomCode, onOpenPersonal, onOpenGroup, onOpenChannel, onOpenSaved,
+  username, embedded = false, activeRoomCode, openingKey = '', onOpenPersonal, onOpenGroup, onOpenChannel, onOpenSaved,
 }) => {
   const [query, setQuery] = useState('');
   const [folder, setFolder] = useState<Folder>('all');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [infoSection, setInfoSection] = useState<InfoSection | null>(null);
+  const modalOpenRef = useRef(false);
+  modalOpenRef.current = Boolean(settingsOpen || infoSection);
   const [profileOpen, setProfileOpen] = useState(false);
   const [myProfile, setMyProfile] = useState<Profile | null>(null);
   const [night, setNight] = useState(() => (safeGet('local', 'voidchat-theme') || 'dark') === 'dark');
@@ -98,17 +102,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [users, setUsers] = useState<string[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
   const [storyView, setStoryView] = useState<Story | null>(null);
+  const [storyComposeOpen, setStoryComposeOpen] = useState(false);
+  const [storyText, setStoryText] = useState('');
+  const [storyBusy, setStoryBusy] = useState(false);
   const [groups, setGroups] = useState<ChatGroup[]>([]);
   const [channels, setChannels] = useState<ChatChannel[]>([]);
   const [creating, setCreating] = useState<'group' | 'channel' | null>(null);
   const [newPrivate, setNewPrivate] = useState(true);
   const [createBusy, setCreateBusy] = useState(false);
+  // Clear transient row selection whenever returning to landing without an open/opening chat.
+  useEffect(() => {
+    if (!activeRoomCode && !openingKey) setSelected('');
+  }, [activeRoomCode, openingKey]);
   // Back closes the top overlay instead of leaving the app.
   useBackClose(drawerOpen, () => setDrawerOpen(false));
   const drawerTrapRef = useFocusTrap<HTMLDivElement>(drawerOpen);
   const storyTrapRef = useFocusTrap<HTMLDivElement>(!!storyView);
+  const storyComposeTrapRef = useFocusTrap<HTMLDivElement>(storyComposeOpen);
   const profileTrapRef = useFocusTrap<HTMLDivElement>(profileOpen);
   useBackClose(!!storyView, () => setStoryView(null));
+  useBackClose(storyComposeOpen, () => setStoryComposeOpen(false));
   useBackClose(profileOpen, () => setProfileOpen(false));
   useBackClose(settingsOpen, () => setSettingsOpen(false));
   useBackClose(infoSection !== null, () => setInfoSection(null));
@@ -161,8 +174,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       // both panes) it toggles in-chat search; the list stands down.
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { if (activeRoomCode) return; e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); }
       else if (e.key === 'Escape') {
+        if (e.defaultPrevented || modalOpenRef.current) return;
         setRowMenu(null);
         setDrawerOpen(false); setStoryView(null); setProfileOpen(false);
+        setStoryComposeOpen(false); setEmojiPickerOpen(false);
         if (!activeRoomCode) setQuery('');
       }
     };
@@ -253,12 +268,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     finally { setCreateBusy(false); }
   };
   const addStory = () => {
-    const text = window.prompt('Story text (24h, max 280 characters)');
-    const clean = text?.trim().slice(0, 280);
-    if (!clean) return;
+    setError('');
+    setStoryText('');
+    setStoryComposeOpen(true);
+  };
+  const submitStory = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = storyText.trim().slice(0, 280);
+    if (!clean || storyBusy) return;
+    setStoryBusy(true);
     postStory(clean)
       .then(() => listStories().then(setStories))
-      .catch(() => setError('Could not post story — try again.'));
+      .then(() => { setStoryText(''); setStoryComposeOpen(false); })
+      .catch(() => setError('Could not post story — try again.'))
+      .finally(() => setStoryBusy(false));
   };
   const toggleNight = () => {
     // Read fresh: SettingsPanel can change the theme while this page
@@ -282,7 +305,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     const pinned = listState.pinned.includes(entry.key);
     const muted = listState.muted.includes(entry.key);
     const isArchived = listState.archived.includes(entry.key);
-    const isSel = Boolean((activeRoomCode && entry.roomCode === activeRoomCode) || selected === entry.key);
+    const isSel = openingKey
+      ? openingKey === entry.key
+      : activeRoomCode
+      ? entry.roomCode === activeRoomCode
+      : selected === entry.key;
     let draft = '';
     try { draft = entry.roomCode ? sessionStorage.getItem(`voidchat-draft:${entry.roomCode}`) || '' : ''; } catch { draft = ''; }
     return (
@@ -290,8 +317,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {...rowLongPress.bind(entry.key, '[data-row-menu],[data-row-actions]')}
         onContextMenu={(e) => { e.preventDefault(); rowLongPress.bind(entry.key).onContextMenu(); setRowMenu(entry.key); }} data-contextmenu="chat-row">
         <button type="button" onClick={() => { setSelected(entry.key); entry.open(); }}
+          data-selected-row={isSel ? 'true' : undefined}
           className={`w-full flex items-center gap-2.5 px-2.5 py-[7px] text-left cursor-pointer transition-colors ${isSel ? 'bg-[#2B5278]' : 'hover:bg-[#202B36]'}`}>
-          <span className="w-[46px] h-[46px] rounded-full shrink-0 flex items-center justify-center font-semibold text-[15px] text-white"
+          <span className="tc-avatar w-[46px] h-[46px] rounded-full shrink-0 flex items-center justify-center font-semibold text-[15px] text-white"
             style={{ background: entry.kind === 'saved' ? '#1877C9' : colorFor(entry.name) }}>
             {entry.kind === 'saved' ? <Bookmark className="w-5 h-5" /> : initials(entry.name)}
           </span>
@@ -308,10 +336,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </span>
             <span className="flex items-center gap-1 mt-0.5">
               <span className={`flex-1 truncate text-sm leading-5 ${isSel ? 'text-white/85' : 'text-[#8B9BAB]'}`}>
-                {draft ? <><span className="text-rose-400">Draft: </span>{draft}</> : entry.preview}
+                {draft ? <><span className={isSel ? 'text-rose-200' : 'text-rose-400'}>Draft: </span>{draft}</> : entry.preview}
               </span>
               {entry.unread > 0 && (
-                <span className={`shrink-0 min-w-[22px] h-[22px] px-1.5 rounded-full text-xs font-semibold flex items-center justify-center ${muted ? 'bg-[#3E546A] text-white' : 'bg-[#3390EC] text-white'}`}>{entry.unread}</span>
+                <span data-unread-badge="true" className={`shrink-0 min-w-[22px] h-[22px] px-1.5 rounded-full text-xs font-semibold flex items-center justify-center ${muted ? 'bg-[#3E546A] text-white' : 'bg-[#3390EC] text-white'}`}>{entry.unread}</span>
               )}
               {pinned && entry.unread === 0 && <Pin className={`w-4 h-4 shrink-0 rotate-45 ${isSel ? 'text-white/85' : 'text-[#5D7285]'}`} aria-label="Pinned" />}
             </span>
@@ -465,7 +493,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <input autoFocus value={newName} onChange={(e) => { setNewName(e.target.value); createRequestRef.current = ''; }}
                 placeholder={creating === 'group' ? 'Group name' : 'Channel name'}
                 className="flex-1 bg-[#242F3D] rounded-full px-4 py-2.5 outline-none text-sm placeholder:text-[#8B9BAB]" />
-              <button disabled={createBusy} className="bg-[#3390EC] hover:brightness-95 disabled:opacity-50 text-white font-medium text-sm rounded-full px-4 cursor-pointer">Create</button>
+              <button type="submit" disabled={createBusy} className="bg-[#3390EC] hover:brightness-95 disabled:opacity-50 text-white font-medium text-sm rounded-full px-4 cursor-pointer">Create</button>
               <button type="button" onClick={() => { setCreating(null); createRequestRef.current = ''; }} className="text-[#8B9BAB] text-sm px-2 cursor-pointer">Cancel</button>
             </div>
             {creating === 'group' && (
@@ -481,10 +509,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       {/* Hamburger drawer */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex">
-          <div ref={drawerTrapRef} tabIndex={-1} data-autofocus role="dialog" aria-modal="true" aria-label="Menu" className="w-[290px] max-w-[85vw] bg-[#17212B] flex flex-col shadow-2xl overflow-y-auto">
+          <div ref={drawerTrapRef} tabIndex={-1} data-autofocus role="dialog" aria-modal="true" aria-label="Menu"
+            onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDrawerOpen(false); setEmojiPickerOpen(false); } }}
+            className="w-[290px] max-w-[85vw] bg-[#17212B] flex flex-col shadow-2xl overflow-y-auto">
             <div className="px-5 pt-6 pb-4">
               <button type="button" onClick={addStory} title="My story" className="cursor-pointer">
-                <span className="w-[54px] h-[54px] rounded-full flex items-center justify-center font-semibold text-lg text-white"
+                <span className="tc-avatar w-[54px] h-[54px] rounded-full flex items-center justify-center font-semibold text-lg text-white"
                   style={{ background: colorFor(username) }}>
                   {initials(username)}
                 </span>
@@ -520,7 +550,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           }).catch(() => undefined);
                         }
                       }} className="shrink-0 text-center cursor-pointer" title={st.username}>
-                      <span className="w-11 h-11 rounded-full border-2 border-[#3390EC] bg-[#242F3D] flex items-center justify-center text-xs font-bold overflow-hidden">
+                      <span className="tc-avatar w-11 h-11 rounded-full border-2 border-[#3390EC] bg-[#242F3D] text-white flex items-center justify-center text-xs font-bold overflow-hidden">
                         {initials(st.username)}
                       </span>
                     </button>
@@ -536,10 +566,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {drawerItem(<Bookmark className="w-[22px] h-[22px]" />, 'Saved Messages', () => { setDrawerOpen(false); onOpenSaved(); })}
               {drawerItem(<Settings className="w-[22px] h-[22px]" />, 'Settings', () => { setSettingsOpen(true); setDrawerOpen(false); })}
               {drawerItem(<Info className="w-[22px] h-[22px]" />, 'Help & About', () => { setInfoSection('menu'); setDrawerOpen(false); })}
-              {drawerItem(<Moon className="w-[22px] h-[22px]" />, 'Night Mode', toggleNight,
+              <button
+                type="button"
+                role="switch"
+                aria-checked={night}
+                onClick={toggleNight}
+                className="w-full flex items-center gap-4 px-5 py-2.5 text-[15px] text-white hover:bg-[#202B36] cursor-pointer text-left"
+              >
+                <span className="text-[#8B9BAB]"><Moon className="w-[22px] h-[22px]" /></span>
+                <span className="flex-1">Night Mode</span>
                 <span className={`w-10 h-[22px] rounded-full p-[3px] transition-colors ${night ? 'bg-[#3390EC]' : 'bg-[#3E546A]'}`}>
                   <span className={`block w-4 h-4 rounded-full bg-white transition-transform ${night ? 'translate-x-[18px]' : ''}`} />
-                </span>)}
+                </span>
+              </button>
             </div>
             <div className="mt-auto px-5 py-4 flex items-center justify-between text-[13px] text-[#5D7285] border-t border-black/30">
               <div className="leading-tight">
@@ -578,7 +617,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {myProfile?.photo ? (
                 <img src={myProfile.photo} alt="" loading="lazy" className="w-20 h-20 rounded-full object-cover" />
               ) : (
-                <div className="w-20 h-20 rounded-full flex items-center justify-center text-2xl font-bold text-white"
+                <div className="tc-avatar w-20 h-20 rounded-full flex items-center justify-center text-2xl font-bold text-white"
                   style={{ background: colorFor(username) }}>
                   {initials(username)}
                 </div>
@@ -610,6 +649,39 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+      {storyComposeOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setStoryComposeOpen(false)}>
+          <div ref={storyComposeTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="New story"
+            className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm p-5 shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-semibold text-base">Add Story</h2>
+              <button type="button" aria-label="Close add story" onClick={() => setStoryComposeOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
+            </div>
+            <form onSubmit={submitStory} className="space-y-3">
+              <textarea
+                autoFocus
+                rows={4}
+                maxLength={280}
+                value={storyText}
+                onChange={(e) => setStoryText(e.target.value)}
+                placeholder="Share a 24h text update (max 280 characters)..."
+                aria-label="Story text"
+                className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm text-white placeholder-[#8B9BAB] outline-none resize-none"
+              />
+              <div className="flex items-center justify-between text-xs text-[#8B9BAB]">
+                <span>Visible for 24 hours</span>
+                <span>{storyText.trim().length}/280</span>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setStoryComposeOpen(false)} className="px-4 py-2 rounded-xl bg-[#242F3D] hover:bg-[#202B36] text-sm cursor-pointer">Cancel</button>
+                <button type="submit" disabled={!storyText.trim() || storyBusy} className="px-4 py-2 rounded-xl bg-[#3390EC] hover:brightness-95 disabled:opacity-50 text-sm font-medium text-white cursor-pointer">
+                  {storyBusy ? 'Posting…' : 'Post story'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

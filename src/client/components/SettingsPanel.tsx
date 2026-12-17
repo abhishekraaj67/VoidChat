@@ -150,7 +150,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   {profile.photo ? (
                     <img src={profile.photo} alt="" loading="lazy" className="w-14 h-14 rounded-full object-cover" />
                   ) : (
-                    <div className="w-14 h-14 rounded-full bg-[#3390EC] flex items-center justify-center text-lg font-bold">
+                    <div className="tc-avatar w-14 h-14 rounded-full bg-[#3390EC] flex items-center justify-center text-lg font-bold">
                       {profile.username.slice(0, 2).toUpperCase()}
                     </div>
                   )}
@@ -193,7 +193,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             <div className="p-5 space-y-4">
               <div className="flex items-center gap-3">
                 {profile.photo ? <img src={profile.photo} alt="" loading="lazy" className="w-16 h-16 rounded-full object-cover" />
-                  : <div className="w-16 h-16 rounded-full bg-[#3390EC] flex items-center justify-center text-xl font-bold">{profile.username.slice(0, 2).toUpperCase()}</div>}
+                  : <div className="tc-avatar w-16 h-16 rounded-full bg-[#3390EC] flex items-center justify-center text-xl font-bold">{profile.username.slice(0, 2).toUpperCase()}</div>}
                 <label className="text-sm text-[#6AB3F3] cursor-pointer hover:underline">Change photo
                   <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => e.target.files?.[0] && onPhoto(e.target.files[0])} /></label>
               </div>

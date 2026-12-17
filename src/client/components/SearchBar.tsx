@@ -55,9 +55,9 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   return (
     <div
       id="message-search-bar"
-      className="bg-[#0E1621] border-b border-[#242F3D] px-4 py-2 flex items-center justify-between gap-3 text-xs select-none animate-in slide-in-from-top-2 duration-150 w-full max-w-4xl mx-auto"
+      className="bg-[#0E1621] border-b border-[#242F3D] px-2.5 sm:px-4 py-2 flex items-center justify-between gap-2 sm:gap-3 text-xs select-none animate-in slide-in-from-top-2 duration-150 w-full max-w-4xl mx-auto"
     >
-      <div className="flex items-center gap-2 flex-1 max-w-md">
+      <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0 max-w-md">
         <Search className="w-3.5 h-3.5 text-[#3390EC] shrink-0" />
         <input
           ref={inputRef}
@@ -65,8 +65,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           value={searchQuery}
           onChange={(e) => onQueryChange(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Search messages in this chat..." aria-label="Search messages in this chat"
-          className="w-full bg-[#17212B] border border-[#242F3D] focus:border-[#3390EC]/60 rounded-lg px-3 py-1.5 text-[#FFFFFF] placeholder-[#8B9BAB] focus:outline-none"
+          placeholder="Search in chat..." aria-label="Search messages in this chat"
+          className="w-full min-w-0 bg-[#17212B] border border-[#242F3D] focus:border-[#3390EC]/60 rounded-lg px-2.5 sm:px-3 py-1.5 text-[#FFFFFF] placeholder-[#8B9BAB] focus:outline-none"
         />
         <span
           className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#17212B] border border-[#242F3D] text-[10px] text-emerald-400 shrink-0 select-none"
@@ -77,9 +77,9 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         </span>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {/* Match Count Indicator */}
-        <span className="text-[11px] text-[#8B9BAB] min-w-[50px] text-center">
+        <span className="text-[11px] text-[#8B9BAB] min-w-[36px] sm:min-w-[50px] text-center">
           {totalMatches > 0
             ? `${currentMatchIndex + 1} of ${totalMatches}`
             : searchQuery

@@ -294,7 +294,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           }
         }
       }}
-      className="flex-1 overflow-y-auto overflow-x-hidden px-9 py-3 sm:px-12 sm:py-5 text-sm font-sans select-text flex flex-col"
+      className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-3 sm:px-6 md:px-12 sm:py-5 text-sm font-sans select-text flex flex-col"
     >
       {/* Empty state — shown when there are 0 real chat messages */}
       {!hasChatMessages && timeline.length === 0 && !suppressEmptyState && (
@@ -558,11 +558,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   </div>
                   {msg.attachmentLoadFailed ? (
                     <div className="mt-2 flex items-center justify-between gap-2">
-                      <span className="text-xs text-red-400">Attachment load nahi hua.</span>
+                      <span className="text-xs text-red-400">Failed to load attachment.</span>
                       <button type="button" onClick={() => onRetryAttachment && onRetryAttachment(msg.id)} className="px-2.5 py-1.5 rounded-lg bg-[#242F3D] border border-[#3390EC]/30 text-xs text-[#3390EC] cursor-pointer shrink-0">Retry</button>
                     </div>
                   ) : (
-                    <div className="mt-2 text-xs text-[#8B9BAB]" aria-live="polite">Attachment load ho raha hai…</div>
+                    <div className="mt-2 text-xs text-[#8B9BAB]" aria-live="polite">Loading attachment…</div>
                   )}
                   {msg.text && <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs sm:text-sm whitespace-pre-wrap">{renderFormattedMessageText(msg.text, searchQuery)}</div>}
                 </div>
@@ -586,7 +586,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       <div className="text-xs sm:text-sm font-semibold text-[#FFFFFF] truncate" title={attachment.name}>
                         {attachment.name}
                       </div>
-                      <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[#8B9BAB]">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[11px] text-[#8B9BAB]">
                         <span>{formatFileSize(attachment.size)}</span>
                         <span>·</span>
                         <span className="uppercase text-[9px] px-1 py-0.2 rounded bg-[#242F3D] text-[#3390EC] border border-[#242F3D]">
@@ -602,9 +602,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       download={attachment.name.replace(/[\\/]/g, '_')}
                       className="px-2.5 py-1.5 rounded-lg bg-[#242F3D] hover:bg-[#2B3A4D] border border-[#3390EC]/30 hover:border-[#3390EC]/60 text-xs text-[#3390EC] flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer shadow-xs"
                       title="Download"
+                      aria-label={`Download ${attachment.name}`}
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Download</span>
+                      <span className="hidden md:inline">Download</span>
                     </a>
                   </div>
 
@@ -632,7 +633,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   <div className="mt-2.5 pt-1.5 border-t border-[#242F3D]/60 flex items-center justify-between text-[10px] text-[#8B9BAB]">
                     <span className="flex items-center gap-1">
                       <Lock className="w-3 h-3 text-[#3390EC]" />
-                      <span>{formatFileSize(attachment.size)}</span>
+                      <span>{isImage ? 'Encrypted photo' : 'Encrypted file'}</span>
                     </span>
                     <div className="flex items-center gap-1">
                       <span>{formatTimestamp(msg.timestamp)}</span>
@@ -716,19 +717,16 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 </div>
               )}
 
-              {/* Action Toolbar: mounted only on hover/active (perf) */}
+              {/* Action Toolbar: inline below bubble on narrow screens when active (zero overlap);
+                  consistent top corner anchor on md+ (pinned smoothly via onEngage when opening More). */}
               {(hoveredId === msg.id || activeActionMenuId === msg.id) && (
               <div
-                className={`message-action-wrapper absolute z-30 transition-all duration-150 ${
-                  isOwn
-                    ? 'right-0 -top-11 sm:right-full sm:mr-2 sm:top-0'
-                    : 'left-0 -top-11 sm:left-full sm:ml-2 sm:top-0'
-                } ${
+                className={`message-action-wrapper z-30 transition-all duration-150 ${
                   activeActionMenuId === msg.id
-                    ? 'opacity-100 pointer-events-auto scale-100'
-                    : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto scale-95 group-hover:scale-100'
+                    ? `relative mt-1.5 w-fit ${isOwn ? 'ml-auto' : ''} md:mt-0 md:absolute ${index === 0 ? 'md:top-1' : 'md:-top-5'} ${isOwn ? 'md:right-0' : 'md:left-0'} opacity-100 pointer-events-auto`
+                    : `hidden md:block md:absolute ${index === 0 ? 'md:top-1' : 'md:-top-5'} ${isOwn ? 'md:right-0' : 'md:left-0'} opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto`
                 }`}
-                style={{ maxWidth: 'calc(100vw - 1rem)' }}
+                style={{ maxWidth: 'calc(100vw - 1.5rem)' }}
               >
                 <MessageActionMenu
                   messageId={msg.id}
@@ -742,6 +740,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   isOwn={canManageOwn}
                   isDeleted={msg.isDeleted}
                   userReactions={userReactions}
+                  onEngage={() => setActiveActionMenuId(msg.id)}
                   onReply={() => {
                     setActiveActionMenuId(null);
                     onReply(msg);
@@ -776,11 +775,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               )}
             </div>
 
-            {/* Keyboard/hover "..." trigger: the toolbar itself mounts
-                only on hover/active, so without this there is nothing
-                to tab to. pointer-events-none until hover/focus so it
-                is never an invisible blind-tap target on touch
-                (long-press is the touch path). */}
+            {/* Keyboard-accessible "..." fallback trigger: sr-only unless keyboard-focused
+                so it never duplicates MessageActionMenu's visible "..." button or steals taps. */}
             {!msg.isDeleted && (
               <button type="button" aria-label="Message actions" title="Message actions"
                 aria-haspopup="menu" aria-expanded={activeActionMenuId === msg.id}
@@ -792,14 +788,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     setActiveActionMenuId(msg.id);
                   }
                 }}
-                className={`message-actions-trigger absolute bottom-10 ${isOwn ? '-left-10' : '-right-10'} w-8 h-8 rounded-full bg-[#17212B] text-[#8B9BAB] hover:text-white hover:bg-[#202B36] flex items-center justify-center cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto transition-opacity`}>
+                className={`message-actions-trigger sr-only focus:not-sr-only focus:absolute focus:bottom-9 ${isOwn ? 'focus:-left-9' : 'focus:-right-9'} focus:z-30 w-8 h-8 rounded-full bg-[#17212B] text-[#8B9BAB] hover:text-white hover:bg-[#202B36] flex items-center justify-center cursor-pointer`}>
                 <MoreHorizontal className="w-4 h-4" />
               </button>
             )}
             {onForward && !msg.isDeleted && (
               <button type="button" aria-label="Forward" title="Forward"
                 onClick={() => onForward(msg)}
-                className={`absolute bottom-1 ${isOwn ? '-left-10' : '-right-10'} w-8 h-8 rounded-full bg-[#17212B] text-[#8B9BAB] hover:text-white hover:bg-[#202B36] flex items-center justify-center cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus:opacity-100 focus-visible:opacity-100 focus:pointer-events-auto transition-opacity`}>
+                className={`hidden md:flex absolute bottom-0 ${isOwn ? '-left-9' : '-right-9'} w-8 h-8 rounded-full bg-[#17212B] text-[#8B9BAB] hover:text-white hover:bg-[#202B36] items-center justify-center cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus:opacity-100 focus-visible:opacity-100 focus:pointer-events-auto transition-opacity`}>
                 <Forward className="w-4 h-4" />
               </button>
             )}

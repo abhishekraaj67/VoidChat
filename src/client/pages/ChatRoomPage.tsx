@@ -519,7 +519,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
 
         {!storedChat && crypto.unverifiedPeerIds.length > 0 && (
           <div className="bg-amber-950/40 border-b border-amber-800/40 px-4 py-1.5 flex items-center justify-between text-xs text-amber-300">
-            <span>Encryption key verify nahi hui hai is session me.</span>
+            <span>Encryption key has not been verified in this session.</span>
             <button type="button" onClick={() => setGroupInfoOpen(true)} className="text-[#3390EC] hover:underline cursor-pointer">Verify</button>
           </div>
         )}
@@ -559,6 +559,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             </div>
             {status === 'disconnected' && (
               <button
+                type="button"
                 onClick={retryConnection}
                 className="flex items-center gap-1 text-[#3390EC] hover:underline cursor-pointer"
               >
@@ -572,7 +573,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         {roomExpired && (
           <div className="bg-rose-950/40 border-b border-rose-800/40 px-4 py-2 flex items-center justify-between text-xs text-rose-300">
             <span>This chat is no longer available.</span>
-            <button onClick={onLeave} className="text-[#3390EC] hover:underline cursor-pointer">
+            <button type="button" onClick={onLeave} className="text-[#3390EC] hover:underline cursor-pointer">
               Back to home
             </button>
           </div>
@@ -703,7 +704,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         <ConfirmationModal
           isOpen={isLeaveConfirmOpen}
           title={callActive ? 'Leave chat?' : 'Close chat?'}
-          description={callActive ? 'Call chal rahi hai — chat chhodne se call kat jayegi. Leave karein?' : 'Return to your chat list? You will stay a member of this chat.'}
+          description={callActive ? 'Call in progress — leaving this chat will end the call. Leave?' : 'Return to your chat list? You will stay a member of this chat.'}
           confirmLabel={callActive ? 'Leave' : 'Close'}
           cancelLabel="Cancel"
           variant="danger"

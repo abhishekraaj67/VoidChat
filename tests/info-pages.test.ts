@@ -41,7 +41,7 @@ describe('Help & About info pages', () => {
     for (const s of ['features', 'faq', 'privacy', 'updates', 'guide']) {
       expect(panel).toContain(`'${s}'`);
     }
-    expect(panel).toContain('zero-knowledge nahi hain');
+    expect(panel).toContain('not zero-knowledge');
     expect(panel).toContain('3 MB');
     expect(panel).toContain('APP_VERSION');
     expect(panel).not.toMatch(/nexus|teamchat/i);

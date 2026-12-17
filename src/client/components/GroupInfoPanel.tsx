@@ -88,7 +88,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
-      <div ref={trapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={heading} className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+      <div ref={trapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={heading} className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[85dvh] sm:max-h-[82vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center px-5 pt-4 pb-3 border-b border-black/30">
           <h2 className="font-semibold text-lg truncate">{heading}</h2>
           <button type="button" aria-label="Close info" onClick={onClose} className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
@@ -129,20 +129,20 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
             )}
           </div>
         )}
-        <div className="flex-1 overflow-auto p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 pb-6 space-y-4">
           {tab === 'info' && (
             <>
             {chatKind !== 'saved' && (
               <div className="border border-black/30 rounded-xl p-3 space-y-2">
                 <h3 className="font-medium text-sm">Encryption — safety numbers</h3>
-                <p className="text-xs text-[#8B9BAB]">Safety number sirf is session ke liye hai — reconnect ya naye session par badal jayega, dobara compare karna hoga. Dusre channel (call / in-person) par compare karo; match ho tabhi verified mark karo.</p>
-                {peers.length === 0 && <p className="text-xs text-[#8B9BAB]">Abhi koi peer online nahi hai — safety number live key exchange ke baad hi banta hai.</p>}
+                <p className="text-xs text-[#8B9BAB]">Safety numbers apply to this session only — they change on reconnect or in a new session, so compare again. Compare over another channel (call or in person) and mark verified only if they match.</p>
+                {peers.length === 0 && <p className="text-xs text-[#8B9BAB]">No peers online right now — safety numbers are generated after live key exchange.</p>}
                 {peers.map((peer) => (
                   <div key={peer.id} className="bg-[#242F3D] rounded-xl p-2.5 space-y-1.5">
                     <div className="flex items-center gap-2 text-sm">
                       <span className="font-medium truncate">{peer.name}</span>
                       <span className={peer.verified ? 'text-[11px] text-emerald-400' : 'text-[11px] text-amber-400'}>
-                        {peer.fingerprint ? (peer.verified ? '✓ verified (is session)' : 'not verified') : 'key exchange pending'}
+                        {peer.fingerprint ? (peer.verified ? '✓ verified (this session)' : 'not verified') : 'key exchange pending'}
                       </span>
                     </div>
                     {peer.fingerprint && (
@@ -174,7 +174,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                   <h3 className="font-medium mb-1">Members ({group.members.length})</h3>
                   {group.members.map((m) => (
                     <div key={m} className="flex items-center gap-2 py-1 text-sm">
-                      <span className="w-8 h-8 rounded-full bg-[#3390EC] flex items-center justify-center text-xs font-bold">{m.slice(0, 2).toUpperCase()}</span>
+                      <span className="tc-avatar w-8 h-8 rounded-full bg-[#3390EC] flex items-center justify-center text-xs font-bold">{m.slice(0, 2).toUpperCase()}</span>
                       <span>{m}</span>
                       {(group.admins || []).includes(m) && <span className="text-[11px] text-[#3390EC]">admin</span>}
                       {group.createdBy === m && <span className="text-[11px] text-amber-400">owner</span>}
@@ -186,7 +186,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                           <button type="button" disabled={actBusy} className="text-red-400 cursor-pointer disabled:opacity-50" onClick={() => act('remove', m)}>Remove</button>
                           {group.createdBy !== m && (
                             <button type="button" disabled={actBusy} className="text-red-400 font-semibold cursor-pointer disabled:opacity-50"
-                              onClick={() => setConfirm({ title: `Ban ${m}?`, description: 'Wo group se bahar ho jayega aur invite link se bhi wapas join nahi kar payega. Unban admin hi kar sakta hai.', confirmLabel: 'Ban', run: () => { void act('ban', m, undefined, `${m} banned ✓`); } })}>Ban</button>
+                              onClick={() => setConfirm({ title: `Ban ${m}?`, description: 'They will be removed from the group and cannot rejoin even with the invite link. Only an admin can unban them.', confirmLabel: 'Ban', run: () => { void act('ban', m, undefined, `${m} banned ✓`); } })}>Ban</button>
                           )}
                         </span>
                       )}
@@ -198,7 +198,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                       <button type="button" disabled={actBusy} className="bg-[#3390EC] rounded-xl px-3 cursor-pointer disabled:opacity-50" onClick={() => { const name = addName.trim(); if (name) void act('add', name).then((ok) => { if (ok) setAddName(''); }); }}>Add</button>
                     </div>
                   ) : (
-                    <p className="text-xs text-[#8B9BAB] mt-2">Member add karna aur invite link sirf admin ke paas hai.</p>
+                    <p className="text-xs text-[#8B9BAB] mt-2">Only admins can add members and view the invite link.</p>
                   )}
                   {isAdmin && (group.banned || []).length > 0 && (
                     <div className="mt-3">
@@ -230,10 +230,14 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                     {(group.topics || []).map((t) => <span key={t} className="bg-[#242F3D] rounded-full px-3 py-1 text-sm"># {t}</span>)}
                     {(group.topics || []).length === 0 && <span className="text-sm text-[#8B9BAB]">No topics yet</span>}
                   </div>
-                  <div className="flex gap-2 mt-2">
-                    <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="New topic" aria-label="New topic" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                    <button type="button" disabled={actBusy} className="bg-[#242F3D] rounded-xl px-3 cursor-pointer disabled:opacity-50" onClick={() => { const t = topic.trim(); if (t) void act('topic', t).then((ok) => { if (ok) setTopic(''); }); }}>Create topic</button>
-                  </div>
+                  {isAdmin ? (
+                    <div className="flex gap-2 mt-2">
+                      <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="New topic" aria-label="New topic" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                      <button type="button" disabled={actBusy} className="bg-[#242F3D] rounded-xl px-3 cursor-pointer disabled:opacity-50" onClick={() => { const t = topic.trim(); if (t) void act('topic', t).then((ok) => { if (ok) setTopic(''); }); }}>Create topic</button>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#8B9BAB] mt-1">Only admins can create topics.</p>
+                  )}
                 </div>
                 {(invite || isAdmin) && (
                   <div>
@@ -252,7 +256,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                       <button type="button" disabled={actBusy} className="bg-[#242F3D] rounded-xl px-3 py-2 text-sm cursor-pointer disabled:opacity-50"
                         onClick={() => { void act('rotate-invite', undefined, undefined, 'Invite link created ✓'); }}>Create invite link</button>
                     )}
-                    {group?.visibility !== 'private' && <p className="text-xs text-[#8B9BAB] mt-1">This group is public — anyone (except banned users) can join from the group list. Invite link sirf admins ko dikhta hai. Make it private to require the link; purana link tab khud reset ho jayega.</p>}
+                    {group?.visibility !== 'private' && <p className="text-xs text-[#8B9BAB] mt-1">This group is public — anyone (except banned users) can join from the group list. Only admins can see the invite link. Make it private to require the link; the old link will reset automatically.</p>}
                   </div>
                 )}
               </>

@@ -147,6 +147,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           {callState === 'incoming' && (
             <>
               <button
+                type="button"
                 onClick={handleRejectWithRingtoneStop}
                 className="w-14 h-14 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-lg transition-transform active:scale-95 cursor-pointer"
                 title="Decline Call"
@@ -155,6 +156,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                 <PhoneOff className="w-6 h-6" />
               </button>
               <button
+                type="button"
                 onClick={handleToggleSound}
                 className={`w-12 h-12 rounded-full border transition-colors flex items-center justify-center cursor-pointer ${
                   soundEnabled
@@ -167,6 +169,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                 {soundEnabled ? <Volume2 className="w-5 h-5 text-cyan-400" /> : <VolumeX className="w-5 h-5" />}
               </button>
               <button
+                type="button"
                 onClick={handleAcceptWithRingtoneStop}
                 className="w-14 h-14 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center shadow-lg transition-transform active:scale-95 animate-bounce cursor-pointer"
                 title="Accept Call"
@@ -181,6 +184,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
             <>
               {callState === 'connected' && (
                 <button
+                  type="button"
                   onClick={onToggleMute}
                   className={`w-12 h-12 rounded-full border transition-colors flex items-center justify-center cursor-pointer ${
                     isMuted
@@ -195,6 +199,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
               )}
 
               <button
+                type="button"
                 onClick={onEndCall}
                 className="w-14 h-14 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-lg transition-transform active:scale-95 cursor-pointer"
                 title="End Call"

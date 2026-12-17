@@ -37,6 +37,7 @@ export interface MessageActionMenuProps {
   onDeleteForEveryone?: () => void;
   onBlockSender?: () => void;
   onForward?: () => void;
+  onEngage?: () => void;
 }
 
 export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
@@ -59,12 +60,19 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
   onDeleteForEveryone,
   onBlockSender,
   onForward,
+  onEngage,
 }) => {
   const { showToast } = useToast();
   void messageId; void senderId; void senderName; void isFile; void fileName; void isPinned;
   const [showMore, setShowMore] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [openUp, setOpenUp] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const computeOpenUp = () => {
+    const rect = menuRef.current?.getBoundingClientRect();
+    if (!rect || typeof window === 'undefined') return false;
+    return window.innerHeight - rect.bottom < 250 && rect.top > 250;
+  };
 
   // Close menus on outside click or Escape key
   useEffect(() => {
@@ -157,7 +165,11 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
       {/* More Actions Dropdown Trigger */}
       <button
         type="button"
-        onClick={() => setShowMore((prev) => !prev)}
+        onClick={() => {
+          setOpenUp(computeOpenUp());
+          onEngage?.();
+          setShowMore((prev) => !prev);
+        }}
         className="p-1 rounded hover:bg-[#242F3D] hover:text-[#FFFFFF] transition-colors cursor-pointer"
         title="More actions"
         aria-label="More message actions"
@@ -170,7 +182,7 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
       {/* More Actions Flyout Menu */}
       {showMore && (
         <div
-          className={`absolute z-40 top-full mt-1 ${
+          className={`absolute z-40 ${openUp ? 'bottom-full mb-1' : 'top-full mt-1'} ${
             isOwn ? 'right-0' : 'left-0'
           } min-w-[170px] bg-[#0E1621] border border-[#242F3D] rounded-xl shadow-2xl p-1 text-xs text-[#FFFFFF] animate-in fade-in zoom-in-95 duration-100`}
         >
@@ -245,6 +257,7 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
           <button
             type="button"
             onClick={() => {
+              setOpenUp(computeOpenUp());
               setShowMore(false);
               setShowDeleteConfirm(true);
             }}
@@ -259,7 +272,7 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
       {/* Delete Confirmation Modal / Popover */}
       {showDeleteConfirm && (
         <div
-          className={`absolute z-50 top-full mt-1 ${
+          className={`absolute z-50 ${openUp ? 'bottom-full mb-1' : 'top-full mt-1'} ${
             isOwn ? 'right-0' : 'left-0'
           } w-56 bg-[#0E1621] border border-[#242F3D] rounded-xl shadow-2xl p-2 text-xs text-[#FFFFFF] animate-in fade-in duration-100`}
         >

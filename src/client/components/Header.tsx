@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Bell, BellOff, Bookmark, Info, LogOut, MoreVertical, Phone, Search } from 'lucide-react';
+import { getChatInitials } from '../../utils/format.ts';
 
 interface HeaderProps {
   roomCode: string;
@@ -59,12 +60,12 @@ export const Header: React.FC<HeaderProps> = ({
     <header className="bg-[#17212B] px-2 sm:px-4 z-30 shrink-0 select-none relative" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
       <div className="h-14 flex items-center gap-1">
         <button type="button" onClick={onBack || onLeave} aria-label="Back"
-          className={`${embedded ? 'md:hidden ' : ''}w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white transition-colors cursor-pointer shrink-0`}>
+          className={`${embedded ? 'lg:hidden ' : ''}w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white transition-colors cursor-pointer shrink-0`}>
           <ArrowLeft className="w-5 h-5" />
         </button>
         <button type="button" onClick={onOpenInfo} className="flex items-center gap-3 min-w-0 flex-1 text-left rounded-lg px-1 py-1 cursor-pointer">
-          <span className="w-10 h-10 rounded-full bg-[#3390EC] text-white flex items-center justify-center text-sm font-semibold shrink-0">
-            {chatKind === 'saved' ? <Bookmark className="w-5 h-5" /> : title.replace(/[^A-Za-z0-9 ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || 'T'}
+          <span className="tc-avatar w-10 h-10 rounded-full bg-[#3390EC] text-white flex items-center justify-center text-sm font-semibold shrink-0">
+            {chatKind === 'saved' ? <Bookmark className="w-5 h-5" /> : getChatInitials(title)}
           </span>
           <span className="min-w-0 leading-tight">
             <span className="flex items-center gap-1.5">

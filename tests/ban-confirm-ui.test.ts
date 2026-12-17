@@ -23,7 +23,7 @@ describe('ban / reset-link confirm modal', () => {
   const panel = read('src/client/components/GroupInfoPanel.tsx');
   it('Ban opens the modal with the ban warning, red-400 for contrast', () => {
     expect(panel).toContain("title: `Ban ${m}?`");
-    expect(panel).toContain('invite link se bhi wapas join nahi kar payega');
+    expect(panel).toContain('cannot rejoin even with the invite link');
     expect(panel).toContain('text-red-400 font-semibold');
     expect(panel).not.toContain('text-red-500');
   });
@@ -38,7 +38,7 @@ describe('call-leave confirm + Escape top-dialog only', () => {
   it('back during a minimized call opens the leave modal with call copy', () => {
     const page = read('src/client/pages/ChatRoomPage.tsx');
     expect(page).toContain('if (callActive) { setIsLeaveConfirmOpen(true); return; }');
-    expect(page).toContain('Call chal rahi hai — chat chhodne se call kat jayegi. Leave karein?');
+    expect(page).toContain('Call in progress — leaving this chat will end the call. Leave?');
   });
   it('ConfirmationModal Escape is capture + stopPropagation', () => {
     const modal = read('src/client/components/ConfirmationModal.tsx');

@@ -35,11 +35,14 @@ export default function App() {
   const [chatSubtitle, setChatSubtitle] = useState<string>('');
   const [storedChat, setStoredChat] = useState<boolean>(false);
   const [openError, setOpenError] = useState<string>('');
+  const [switchingTitle, setSwitchingTitle] = useState<string>('');
+  const [openingKey, setOpeningKey] = useState<string>('');
   // Browser-back support: opening a chat pushes one history entry (same
   // URL, state only — room code never leaks into the address bar), so
   // mobile back returns to the chat list instead of leaving the app.
   const viewRef = useRef<AppView>('landing');
   const pushedRef = useRef(false);
+  const openSeqRef = useRef(0);
   const setViewBoth = (v: AppView) => { viewRef.current = v; setView(v); };
   const pushChatEntry = () => {
     if (pushedRef.current) return;
@@ -48,13 +51,32 @@ export default function App() {
 
   // Opening a chat hits the server (personal/group/channel/saved init);
   // a 503/network failure must surface, never die as a silent click.
-  const tryOpen = async (label: string, open: () => Promise<void>) => {
+  // Monotonic sequence prevents slower earlier openings from overriding
+  // a newer chat selection or leaving stale "Connecting..." content.
+  const tryOpen = async (label: string, key: string, open: (isCurrent: () => boolean) => Promise<void>) => {
+    const seq = ++openSeqRef.current;
+    const isCurrent = () => seq === openSeqRef.current;
     setOpenError('');
+    setOpeningKey(key);
+    setSwitchingTitle(label);
+    const clearedExisting = viewRef.current === 'chat';
+    if (clearedExisting) {
+      setRoomCode('');
+    }
     try {
-      await open();
+      await open(isCurrent);
     } catch (err) {
+      if (!isCurrent()) return;
       const detail = err instanceof ApiError && err.message ? ` (${err.message})` : '';
       setOpenError(`Could not open ${label}. Please try again.${detail}`);
+      setSwitchingTitle('');
+      setOpeningKey('');
+      if (clearedExisting) setViewBoth('landing');
+    } finally {
+      if (isCurrent()) {
+        setSwitchingTitle('');
+        setOpeningKey('');
+      }
     }
   };
 
@@ -90,6 +112,9 @@ export default function App() {
       if (viewRef.current !== 'landing') {
         // Back from a chat/join screen = back to the chat list. The
         // ChatRoomPage unmount cleanup closes its socket.
+        openSeqRef.current += 1;
+        setSwitchingTitle('');
+        setOpeningKey('');
         setRoomCode('');
         setViewBoth('landing');
         if (window.location.search || window.location.hash) {
@@ -170,6 +195,9 @@ export default function App() {
   };
 
   const handleLeaveRoom = () => {
+    openSeqRef.current += 1;
+    setSwitchingTitle('');
+    setOpeningKey('');
     setViewBoth('landing');
     setRoomCode('');
     // Clear room from URL hash/query
@@ -213,20 +241,21 @@ export default function App() {
         </div>
       )}
       {/* Persistent Telegram Desktop Left Sidebar (Folder Rail + Chat List) */}
-      <div className={`${view === 'landing' ? 'flex w-full' : 'hidden'} md:flex md:w-[400px] lg:w-[440px] shrink-0 h-full border-r border-black/50`}>
+      <div className={`${view === 'landing' ? 'flex w-full' : 'hidden'} lg:flex lg:w-[380px] xl:w-[420px] shrink-0 h-full border-r border-black/50`}>
         <LandingPage
           username={displayName}
           embedded
           activeRoomCode={roomCode}
-          onOpenPersonal={(other) => tryOpen(`chat with ${other}`, async () => { const code = await openPersonal(displayName, other); handleEnterRoom(code, displayName, 'chat', other, '', true); })}
-          onOpenGroup={(group: ChatGroup) => tryOpen(group.name, async () => { const code = await openGroup(group, displayName); handleEnterRoom(code, displayName, 'chat', group.name, `${group.memberCount ?? group.members.length} member${(group.memberCount ?? group.members.length) === 1 ? '' : 's'}`, true); })}
-          onOpenChannel={(channel: ChatChannel) => tryOpen(channel.name, async () => { const code = await openChannel(channel, displayName); handleEnterRoom(code, displayName, 'channel', channel.name, `${channel.subscriberCount ?? channel.subscribers.length} subscriber${(channel.subscriberCount ?? channel.subscribers.length) === 1 ? '' : 's'}`, true); })}
-          onOpenSaved={() => tryOpen('Saved Messages', async () => { const code = await openSavedMessages(displayName); handleEnterRoom(code, displayName, 'saved', 'Saved Messages', 'cloud storage', true); })}
+          openingKey={openingKey}
+          onOpenPersonal={(other) => tryOpen(other, `personal:${other.toLowerCase()}`, async (isCurrent) => { const code = await openPersonal(displayName, other); if (isCurrent()) handleEnterRoom(code, displayName, 'chat', other, '', true); })}
+          onOpenGroup={(group: ChatGroup) => tryOpen(group.name, `group:${group.id}`, async (isCurrent) => { const code = await openGroup(group, displayName); if (isCurrent()) handleEnterRoom(code, displayName, 'chat', group.name, `${group.memberCount ?? group.members.length} member${(group.memberCount ?? group.members.length) === 1 ? '' : 's'}`, true); })}
+          onOpenChannel={(channel: ChatChannel) => tryOpen(channel.name, `channel:${channel.id}`, async (isCurrent) => { const code = await openChannel(channel, displayName); if (isCurrent()) handleEnterRoom(code, displayName, 'channel', channel.name, `${channel.subscriberCount ?? channel.subscribers.length} subscriber${(channel.subscriberCount ?? channel.subscribers.length) === 1 ? '' : 's'}`, true); })}
+          onOpenSaved={() => tryOpen('Saved Messages', 'saved', async (isCurrent) => { const code = await openSavedMessages(displayName); if (isCurrent()) handleEnterRoom(code, displayName, 'saved', 'Saved Messages', 'cloud storage', true); })}
         />
       </div>
 
       {/* Right Active Chat Pane / Empty State */}
-      <div className={`${view === 'landing' ? 'hidden md:flex' : 'flex'} flex-1 min-w-0 h-full relative tg-wallpaper flex-col`}>
+      <div className={`${view === 'landing' && !switchingTitle ? 'hidden lg:flex' : 'flex'} flex-1 min-w-0 h-full relative tg-wallpaper flex-col`}>
         {view === 'join' && (
           <JoinRoomPage
             initialRoomCode={roomCode}
@@ -250,8 +279,16 @@ export default function App() {
           />
         )}
 
-        {view === 'landing' && (
-          <div className="hidden md:flex flex-1 items-center justify-center p-6 select-none">
+        {switchingTitle && !roomCode && (
+          <div className="flex-1 flex items-center justify-center p-6 select-none" role="status" aria-live="polite">
+            <div className="px-4 py-2 rounded-full bg-[#17212B]/90 border border-black/30 text-sm text-[#8B9BAB] shadow-lg backdrop-blur-sm">
+              Opening {switchingTitle}…
+            </div>
+          </div>
+        )}
+
+        {view === 'landing' && !switchingTitle && (
+          <div className="hidden lg:flex flex-1 items-center justify-center p-6 select-none">
             <div className="px-4 py-1.5 rounded-full bg-[#17212B]/85 border border-black/30 text-sm text-[#8B9BAB] shadow-lg backdrop-blur-sm">
               Select a chat to start messaging
             </div>

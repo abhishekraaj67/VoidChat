@@ -336,14 +336,44 @@ function asChannel(v: unknown): ChatChannel | null {
     roomCode: typeof v.roomCode === 'string' ? v.roomCode : '',
   };
 }
+const getInflight = new Map<string, Promise<unknown>>();
+const getShortCache = new Map<string, { at: number; data: unknown }>();
+function cacheScope(): string {
+  try { return (safeGet('local', 'voidchat-user') || 'anon').toLowerCase(); } catch { return 'anon'; }
+}
+function apiGetCoalesced<T>(key: string, fetcher: () => Promise<T>, ttlMs = 1500): Promise<T> {
+  const scopedKey = `${cacheScope()}:${key}`;
+  const cached = getShortCache.get(scopedKey);
+  if (cached && Date.now() - cached.at < ttlMs) return Promise.resolve(cached.data as T);
+  const pending = getInflight.get(scopedKey);
+  if (pending) return pending as Promise<T>;
+  const req = fetcher().then((data) => {
+    getShortCache.set(scopedKey, { at: Date.now(), data });
+    return data;
+  });
+  getInflight.set(scopedKey, req);
+  return req.finally(() => {
+    if (getInflight.get(scopedKey) === req) getInflight.delete(scopedKey);
+  });
+}
+function invalidateApiCache(prefix?: string): void {
+  if (!prefix) { getShortCache.clear(); return; }
+  const needle = `:${prefix}`;
+  for (const k of getShortCache.keys()) {
+    if (k.includes(needle)) getShortCache.delete(k);
+  }
+}
+
 export async function listUsers(q = ''): Promise<string[]> {
   const data = await apiJson(`/api/users?q=${encodeURIComponent(q)}`);
   return stringArray(isRecord(data) ? data.users : undefined);
 }
 export async function listGroups(): Promise<ChatGroup[]> {
-  const data = await apiJson('/api/groups');
-  const groups = isRecord(data) && Array.isArray(data.groups) ? data.groups : [];
-  return groups.map(asGroup).filter((g): g is ChatGroup => g !== null);
+  return apiGetCoalesced('groups', async () => {
+    const data = await apiJson('/api/groups');
+    const groups = isRecord(data) && Array.isArray(data.groups) ? data.groups : [];
+    return groups.map(asGroup).filter((g): g is ChatGroup => g !== null);
+  });
 }
 // Identity always comes from the session token server-side; the legacy
 // identity parameters below are kept only so existing UI callers compile.
@@ -351,6 +381,7 @@ export async function createGroup(name: string, _createdBy?: string, opts?: { vi
   const data = await apiJson('/api/groups', { method: 'POST', body: JSON.stringify({ name, visibility: opts?.visibility, requestId: opts?.requestId }) });
   const group = asGroup(isRecord(data) ? data.group : undefined);
   if (!group) throw new ApiError('Server returned an invalid response (no group).');
+  invalidateApiCache('groups');
   return group;
 }
 export async function openPersonal(_me: string, other: string): Promise<string> {
@@ -364,6 +395,7 @@ export async function openGroup(group: ChatGroup, _username?: string): Promise<s
     const data = await apiJson('/api/groups/join', { method: 'POST', body: JSON.stringify({ id: group.id, inviteCode: group.inviteCode }) });
     const joined = asGroup(isRecord(data) ? data.group : undefined);
     if (joined?.roomCode) roomCode = joined.roomCode;
+    invalidateApiCache('groups');
   } catch (err) {
     // Join failure is only non-fatal when we already hold the room code
     // (already a member); otherwise surface it instead of opening blind.
@@ -375,14 +407,17 @@ export async function openGroup(group: ChatGroup, _username?: string): Promise<s
 /** Phase 2: channels (broadcast) + Saved Messages. */
 export interface ChatChannel { id: string; name: string; owner: string; subscribers: string[]; subscriberCount?: number; roomCode: string }
 export async function listChannels(q = ''): Promise<ChatChannel[]> {
-  const data = await apiJson(`/api/channels?q=${encodeURIComponent(q)}`);
-  const channels = isRecord(data) && Array.isArray(data.channels) ? data.channels : [];
-  return channels.map(asChannel).filter((c): c is ChatChannel => c !== null);
+  return apiGetCoalesced(`channels:${q}`, async () => {
+    const data = await apiJson(`/api/channels?q=${encodeURIComponent(q)}`);
+    const channels = isRecord(data) && Array.isArray(data.channels) ? data.channels : [];
+    return channels.map(asChannel).filter((c): c is ChatChannel => c !== null);
+  });
 }
 export async function createChannel(name: string, _createdBy?: string, opts?: { requestId?: string }): Promise<ChatChannel> {
   const data = await apiJson('/api/channels', { method: 'POST', body: JSON.stringify({ name, requestId: opts?.requestId }) });
   const channel = asChannel(isRecord(data) ? data.channel : undefined);
   if (!channel) throw new ApiError('Server returned an invalid response (no channel).');
+  invalidateApiCache('channels:');
   return channel;
 }
 export async function openChannel(channel: ChatChannel, _username?: string): Promise<string> {
@@ -391,6 +426,7 @@ export async function openChannel(channel: ChatChannel, _username?: string): Pro
     const data = await apiJson('/api/channels/subscribe', { method: 'POST', body: JSON.stringify({ id: channel.id }) });
     const joined = asChannel(isRecord(data) ? data.channel : undefined);
     if (joined?.roomCode) roomCode = joined.roomCode;
+    invalidateApiCache('channels:');
   } catch (err) {
     if (!roomCode) throw err;
   }
@@ -485,44 +521,53 @@ function invalidatePolls(roomCode: string): void { pollsCache.delete(normalizeRo
 /** Phase 4: profile / privacy / blocked / sessions / 2FA. */
 export interface Profile { username: string; displayName: string; bio: string; photo: string; emojiStatus: string; privacy: { lastSeen: string; photo: string }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number }
 export async function getProfile(): Promise<Profile> {
-  const data = await apiJson('/api/profile');
-  const p = isRecord(data) ? data.profile : undefined;
-  if (!isRecord(p) || typeof p.username !== 'string') {
-    throw new ApiError('Server returned an invalid response (no profile).');
-  }
-  return {
-    username: p.username,
-    displayName: typeof p.displayName === 'string' ? p.displayName : p.username,
-    bio: typeof p.bio === 'string' ? p.bio : '',
-    photo: typeof p.photo === 'string' ? p.photo : '',
-    emojiStatus: typeof p.emojiStatus === 'string' ? p.emojiStatus : '',
-    privacy: isRecord(p.privacy)
-      ? {
-          lastSeen: typeof p.privacy.lastSeen === 'string' ? p.privacy.lastSeen : 'everyone',
-          photo: typeof p.privacy.photo === 'string' ? p.privacy.photo : 'everyone',
-        }
-      : { lastSeen: 'everyone', photo: 'everyone' },
-    blocked: stringArray(p.blocked),
-    totpEnabled: Boolean(p.totpEnabled),
-    recoveryCodesRemaining: isFiniteNumber(p.recoveryCodesRemaining) ? p.recoveryCodesRemaining : 0,
-  };
+  return apiGetCoalesced('profile', async () => {
+    const data = await apiJson('/api/profile');
+    const p = isRecord(data) ? data.profile : undefined;
+    if (!isRecord(p) || typeof p.username !== 'string') {
+      throw new ApiError('Server returned an invalid response (no profile).');
+    }
+    return {
+      username: p.username,
+      displayName: typeof p.displayName === 'string' ? p.displayName : p.username,
+      bio: typeof p.bio === 'string' ? p.bio : '',
+      photo: typeof p.photo === 'string' ? p.photo : '',
+      emojiStatus: typeof p.emojiStatus === 'string' ? p.emojiStatus : '',
+      privacy: isRecord(p.privacy)
+        ? {
+            lastSeen: typeof p.privacy.lastSeen === 'string' ? p.privacy.lastSeen : 'everyone',
+            photo: typeof p.privacy.photo === 'string' ? p.privacy.photo : 'everyone',
+          }
+        : { lastSeen: 'everyone', photo: 'everyone' },
+      blocked: stringArray(p.blocked),
+      totpEnabled: Boolean(p.totpEnabled),
+      recoveryCodesRemaining: isFiniteNumber(p.recoveryCodesRemaining) ? p.recoveryCodesRemaining : 0,
+    };
+  });
 }
-export async function updateProfile(body: Record<string, unknown>): Promise<void> { await apiJson('/api/profile', { method: 'POST', body: JSON.stringify(body) }); }
+export async function updateProfile(body: Record<string, unknown>): Promise<void> {
+  await apiJson('/api/profile', { method: 'POST', body: JSON.stringify(body) });
+  invalidateApiCache('profile');
+}
 export async function listSessions(): Promise<Array<{id:string;createdAt:number;current?:boolean}>> {
-  const data = await apiJson('/api/sessions');
-  const sessions = isRecord(data) && Array.isArray(data.sessions) ? data.sessions : [];
-  return sessions.filter(
-    (x): x is { id: string; createdAt: number; current?: boolean } =>
-      isRecord(x) && typeof x.id === 'string' && isFiniteNumber(x.createdAt)
-  );
+  return apiGetCoalesced('sessions', async () => {
+    const data = await apiJson('/api/sessions');
+    const sessions = isRecord(data) && Array.isArray(data.sessions) ? data.sessions : [];
+    return sessions.filter(
+      (x): x is { id: string; createdAt: number; current?: boolean } =>
+        isRecord(x) && typeof x.id === 'string' && isFiniteNumber(x.createdAt)
+    );
+  });
 }
 export async function changePassword(currentPassword: string, newPassword: string): Promise<{revoked:number}> {
   const data = await apiJson('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) });
+  invalidateApiCache('sessions');
   return { revoked: isRecord(data) && isFiniteNumber(data.revoked) ? data.revoked : 0 };
 }
-export async function revokeSessions(): Promise<void> { await apiJson('/api/sessions/revoke', { method: 'POST', body: '{}' }); }
+export async function revokeSessions(): Promise<void> { await apiJson('/api/sessions/revoke', { method: 'POST', body: '{}' }); invalidateApiCache(); }
 export async function revokeOtherSessions(password: string): Promise<{revoked:number}> {
   const data = await apiJson('/api/sessions/revoke-others', { method: 'POST', body: JSON.stringify({ password }) });
+  invalidateApiCache('sessions');
   return { revoked: isRecord(data) && isFiniteNumber(data.revoked) ? data.revoked : 0 };
 }
 export async function setup2fa(password: string, code?: string): Promise<{secret:string;otpauth:string}> {
@@ -543,6 +588,7 @@ export async function regenerateRecoveryCodes(code: string, password: string): P
 export async function disable2fa(code: string, password: string): Promise<void> { await apiJson('/api/2fa/disable', { method: 'POST', body: JSON.stringify({ code, password }) }); }
 export async function logout(): Promise<void> {
   await apiJson('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => undefined);
+  invalidateApiCache();
   // Shared-browser safety: drafts/scheduled/mute/list/invite must not
   // leak to the next account that logs in on this device.
   purgeUserStorage();
@@ -553,6 +599,7 @@ export async function manageGroup(id: string, action: string, target?: string, v
   const data = await apiJson('/api/groups/manage', { method: 'POST', body: JSON.stringify({ id, action, target, value }) });
   const group = asGroup(isRecord(data) ? data.group : undefined);
   if (!group) throw new ApiError('Server returned an invalid response (no group).');
+  invalidateApiCache('groups');
   return group;
 }
 export async function groupByInvite(code: string): Promise<ChatGroup> {
@@ -578,9 +625,11 @@ function asStory(v: unknown): Story | null {
   };
 }
 export async function listStories(): Promise<Story[]> {
-  const data = await apiJson('/api/stories');
-  const stories = isRecord(data) && Array.isArray(data.stories) ? data.stories : [];
-  return stories.map(asStory).filter((x): x is Story => x !== null);
+  return apiGetCoalesced('stories', async () => {
+    const data = await apiJson('/api/stories');
+    const stories = isRecord(data) && Array.isArray(data.stories) ? data.stories : [];
+    return stories.map(asStory).filter((x): x is Story => x !== null);
+  });
 }
 /** Photo is fetched only when a story is opened (list is metadata). */
 export async function getStory(id: string): Promise<Story | null> {
@@ -591,5 +640,6 @@ export async function postStory(text: string, photo?: string): Promise<Story> {
   const data = await apiJson('/api/stories', { method: 'POST', body: JSON.stringify({ text, photo }) });
   const story = asStory(isRecord(data) ? data.story : undefined);
   if (!story) throw new ApiError('Server returned an invalid response (no story).');
+  invalidateApiCache('stories');
   return story;
 }

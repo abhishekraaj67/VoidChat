@@ -75,7 +75,7 @@ export const PollCard: React.FC<{ roomCode: string; pollId: string; username: st
     setVoteError('');
     votePoll(roomCode, pollId, i, username)
       .then((next) => { if (liveRef.current) applyPoll(next); })
-      .catch(() => { if (liveRef.current) setVoteError('Vote nahi gaya — dobara try karo.'); })
+      .catch(() => { if (liveRef.current) setVoteError('Vote failed — please try again.'); })
       .finally(() => { if (liveRef.current) setPendingOption(null); });
   };
   return (

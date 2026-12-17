@@ -25,182 +25,171 @@ const FEATURES: { title: string; items: string[] }[] = [
   {
     title: 'Chats that wait for no one',
     items: [
-      'Personal, group, channel and Saved Messages work like a cloud chat: message bhej do, dusra banda offline ho to bhi message server par store hokar uske aane par mil jata hai.',
-      'File, photo aur voice note bhi cloud storage se jate hain — offline bande ko bhi, Saved Messages me bhi, aur history se wapas bhi aate hain.',
-      'Purani history "Load older" se page-by-page khulti hai; search loaded messages me hota hai (chat me saaf likha hai).',
+      'Personal, group, channel, and Saved Messages work like cloud chats: send a message anytime and it is stored on the server until the recipient comes online.',
+      'Files, photos, and voice notes also sync via cloud storage — available when recipients reconnect, in Saved Messages, and after reload.',
+      'Older history loads page-by-page via "Load older"; search covers currently loaded messages (noted clearly in chat).',
     ],
   },
   {
     title: 'Groups, your rules',
     items: [
-      'Private invite-only groups: sirf invite link wala join karega, bahar wala history nahi padh sakta. Public group bhi bana sakte ho.',
-      'Invite link reset: admin purana link band karke naya bana sakta hai — nikala gaya banda purane link se wapas nahi ghusega.',
-      'Polls group me: vote, result, expiry — vote fail ho to error dikhta hai, chup-chaap gayab nahi hota.',
-      'Scheduled messages: time set karke message queue me rakho.',
+      'Private invite-only groups: only invited users can join, and non-members cannot read chat history. Public discoverable groups are optional.',
+      'Invite link reset: admins can revoke the old link and issue a new one — removed or banned users cannot rejoin with an old link.',
+      'Group polls: vote, live results, and clear error feedback if a vote fails instead of silent drops.',
+      'Scheduled messages: pick a delay to queue messages while the chat remains open.',
     ],
   },
   {
     title: 'Account security',
     items: [
-      'Password change (dusri sessions apne aap band), 2FA with recovery codes (10 codes, ek baar dikhte hain, har code sirf ek baar chalta hai).',
-      '"Terminate all other sessions": khoya phone ho to baaki sab login band.',
-      'Safety number: chat ke info panel me dono taraf ka number mila kar verify karo; key badle to banner warning deta hai.',
-      'Login protection: galat password baar-baar dalne par account kuch der lock ho jata hai.',
+      'Password changes automatically sign out other sessions; 2FA issues 10 single-use recovery codes shown once.',
+      '"Terminate all other sessions" signs out lost or unattended devices immediately.',
+      'Safety numbers: compare session keys in Chat Info to verify peers; a warning banner alerts if a key changes.',
+      'Login protection: repeated wrong passwords temporarily lock further attempts.',
     ],
   },
   {
-    title: 'Phone par aasan',
+    title: 'Designed for every screen',
     items: [
-      'Message ya chat ko dabaye rakho (long-press) — pin, archive, mute jaise options khul jate hain. Keyboard se bhi message actions milte hain.',
-      'Browser/app Back button sahi chalta hai: pehle khula panel/modal band, phir chat se list par wapas.',
-      'Light aur dark theme dono, emoji status profile ke sath sync hota hai.',
+      'Long-press messages or chat rows on touch devices (or use keyboard triggers) for quick actions like reply, pin, archive, mute, and forward.',
+      'Predictable Back navigation: closes open panels and dialogs first, then returns from chat to the chat list.',
+      'Dark and Light themes across all views, with emoji status synced to your profile.',
     ],
   },
 ];
 
 const FAQ: { q: string; a: string }[] = [
-  { q: 'Dusra banda offline hai, message jayega?', a: 'Haan. Personal/group/Saved chat me message server par store ho jata hai aur dusra banda jab aayega, use mil jayega. File/photo/voice bhi aise hi jate hain.' },
-  { q: 'File kitni badi bhej sakta hoon?', a: 'Ek attachment ki limit 3 MB hai.' },
-  { q: 'Private aur public group me fark?', a: 'Private group me sirf invite link wala join kar sakta hai aur history sirf members padh sakte hain. Public group discovery me dikhta hai aur koi bhi join kar sakta hai. Naya group default public banta hai — private chahiye to banate time chun lo.' },
-  { q: 'Invite link kisi galat bande ke paas chala gaya?', a: 'Admin group info se "Reset link" dabaye — purana link turant mar jayega, naya link sirf jinhe doge wahi join kar payenge.' },
-  { q: 'Password bhool gaya?', a: 'Abhi email-based password reset nahi hai. Login hai to Settings se password badal sakte ho. 2FA on hai to recovery code se login ho sakta hai — codes sambhal kar rakho, har code sirf ek baar chalta hai.' },
-  { q: 'Scheduled message time par jayega?', a: 'Scheduled message tab bhejta hai jab chat khuli ho — app band ho to message agle khulne par jayega.' },
-  { q: 'Safety number kya hai?', a: 'Har encrypted chat ka ek number hota hai. Dono bande apne phone par number mila lein to pakka ho jata hai ki beech me koi aur nahi hai. Key badle to app warning banner dikhata hai.' },
-  { q: 'Search purana message kyu nahi dhoondh raha?', a: 'Search abhi loaded messages me hota hai. "Load older" dabakar purani history lao, phir search karo.' },
+  { q: 'Will messages deliver if the recipient is offline?', a: 'Yes. Personal, group, channel, and Saved Messages store messages, files, photos, and voice notes on the server so they are waiting when the recipient returns.' },
+  { q: 'What is the maximum file size?', a: 'Each attachment has a 3 MB limit.' },
+  { q: 'What is the difference between private and public groups?', a: 'Private groups require an invite link to join and keep history restricted to members. Public groups appear in search Discovery and allow anyone to join. New groups are private by default — uncheck Private during creation to make a group public.' },
+  { q: 'What if an invite link leaks to the wrong person?', a: 'Admins can press "Reset link" in Group Info — the previous invite link stops working immediately.' },
+  { q: 'What if I forget my password?', a: 'Email-based password reset is not supported right now. While logged in, you can change your password in Settings. If 2FA is enabled, you can recover access using an unused single-use recovery code.' },
+  { q: 'Do scheduled messages send if I close the tab?', a: 'Scheduled messages dispatch while the chat stays open — if the app closes before send time, queued messages send the next time you open that chat.' },
+  { q: 'What is a safety number?', a: 'Live encrypted sessions generate a session safety number. Comparing it with your peer over a trusted channel confirms there is no interception; VoidChat alerts you if a key changes.' },
+  { q: 'Why does search miss older messages?', a: 'In-chat search currently scans messages loaded in memory. Click "Load older" (or scroll up) to fetch earlier pages and search across them.' },
 ];
 
 const PRIVACY: string[] = [
-  'Cloud chats (personal, group, channel, Saved Messages): text aur cloud file/photo/voice server par store hote hain, taaki offline bande ko bhi message mile — Telegram jaisa model. Iska matlab: ye chats zero-knowledge nahi hain; server chalane wala stored data dekh sakta hai. History sirf chat ke members ko milti hai, bina login kuch nahi milta.',
-  'Encrypted route: ad-hoc code rooms aur online encrypted exchange me ECDH + AES-256-GCM encryption browser me hota hai; safety number se verify kar sakte ho. Key badalne par warning aati hai.',
-  'Password: server par password kabhi plain nahi rakha jata — salted PBKDF2 hash rakha jata hai. Session tokens bhi hash karke rakhe jate hain; web par session HttpOnly cookie me rehta hai.',
-  '2FA recovery codes: sirf unke hash rakhe jate hain; asli code sirf tumhare paas hota hai, ek baar dikhta hai.',
-  'Kya store hota hai: account (username, profile), group/channel membership, cloud chat history aur attachments, sessions. Ad-hoc code room expire hone par uska chatlog delete ho jata hai.',
-  'Ads/tracking: VoidChat me ads nahi hain aur data becha nahi jata.',
+  'Cloud chats (personal, group, channel, Saved Messages): text, files, photos, and voice notes are stored on the server so offline recipients receive them — the Telegram cloud model. Consequently, these chats are not zero-knowledge; server operators can access stored cloud data. History stays restricted to authenticated chat members.',
+  'Encrypted route: ad-hoc code rooms and live encrypted key exchanges run ECDH + AES-256-GCM inside your browser; verify peers using safety numbers in Chat Info.',
+  'Passwords: plaintext passwords are never stored — only salted PBKDF2 hashes. Web sessions stay in HttpOnly cookies with hashed server tokens.',
+  '2FA recovery codes: only hashes are stored on the server; plain codes are shown once for you to save offline.',
+  'What is stored: account profile, group/channel membership, cloud chat history/attachments, and active sessions. Expired ad-hoc rooms purge their chatlogs automatically.',
+  'Ads & tracking: VoidChat runs zero ads and never sells user data.',
 ];
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.1.9',
+    date: '17 December 2026',
+    notes: [
+      'Tablet and mobile layout polish: full-width chat pane below 1024px, crisp non-crushed attachment cards, short mobile search placeholder, and clean scrollable Group Info dialogs',
+      'Message actions overhaul: upward-flipping context menus near screen bottom, zero overlap with adjacent message bubbles, and unified "..." action controls without duplicate file sizes',
+      'Light mode contrast fixes: clean highlighted chat rows with high-contrast text, crisp white initials on solid monogram avatars, and unified VC/VT chat initials across sidebar and header',
+      'Reliability, keyboard, and copy polish: canceled stale rapid chat switches, Escape support for composer panels/options, ARIA roles/labels, explicit button types, in-app Story composer, admin-only topic creation, English copy throughout, and coalesced initial fetches',
+    ],
+  },
+  {
     version: '1.1.8',
     date: '17 December 2026',
     notes: [
-      'New account privacy fix: nayi ID par ab kisi aur ke public groups/channels home list me nahi dikhenge — sirf aapki khud ki chats aur Saved Messages dikhengi; public groups/channels sirf Search karne par Discover me aayenge',
-      'Naya group banate waqt Private mode by default ON rahega',
+      'New account privacy fix: new accounts only see their own chats and Saved Messages on the home list; public groups/channels appear only under Discover while searching',
+      'Private mode is enabled by default when creating a new group',
     ],
   },
   {
     version: '1.1.7',
     date: '17 December 2026',
     notes: [
-      'Attachment download fail ho to naam/size ke sath Retry card — khali bubble nahi',
-      'Call chalte hue chat chhodne par confirm box, focus call dialog ke andar hi rahega',
-      'Avatar aur sender naam ke rang light/dark dono me saaf padhne layak',
-      'Delete hue message ka attachment ab load nahi hoga',
+      'Failed attachment downloads show filename/size with a Retry card instead of empty bubbles',
+      'Leaving an active call prompts for confirmation while keeping keyboard focus inside the call dialog',
+      'High-contrast avatar and sender colors across both Light and Dark themes',
+      'Deleted message attachments are no longer fetched or shown',
     ],
   },
   {
     version: '1.1.6',
     date: '17 December 2026',
     notes: [
-      'Ban aur Reset invite link ab app ke andar confirm box se — browser wala purana popup gaya',
-      'Call chalte hue chat chhodne par bhi wahi confirm box, galti se call nahi kategi',
-      'Attachment load na ho to naam/size ke sath Retry button dikhega — khali bubble nahi',
-      'Light mode me text contrast aur saaf, padhne me aasan',
+      'Ban and Reset Invite Link confirmations now use an in-app modal instead of native browser popups',
+      'Back navigation during an active call prompts for confirmation so calls are not dropped accidentally',
+      'Light mode contrast refinements across panels and bubbles',
     ],
   },
   {
     version: '1.1.5',
     date: '17 December 2026',
     notes: [
-      'Delete for everyone ab sach me sabke liye delete: personal/group/channel/Saved me deleted message reload par wapas nahi aayega, offline member ko bhi nahi dikhega, attachment bhi server se saaf',
-      'Edit bhi server par save: edited text reload aur dusre member ke paas bhi wahi dikhega, (edited) nishan ke sath',
-      'Sirf message bhejne wala hi use delete/edit kar sakta hai — dusra member nahi',
-      'Keyboard focus trap ab drawer, story, profile, forward aur voice-call screen par bhi — Tab modal ke andar hi ghumega',
+      'Server-backed Delete for Everyone removes messages and attachments across reloads and for offline peers',
+      'Server-backed message edits sync reliably with an (edited) indicator',
+      'Strict sender ownership checks on message edits and deletions',
+      'Keyboard focus traps across drawer, stories, profile, forward, and voice call dialogs',
     ],
   },
   {
     version: '1.1.4',
     date: '17 December 2026',
     notes: [
-      'Keyboard focus ab modal ke andar rehta hai (Settings, Group info, Help, confirm, view-once) — Tab dabane par peeche wali chat me nahi jata, band karne par focus wapas wahi jahan se khula tha',
-      'Stories halki: list me sirf naam/text aata hai, photo story kholne par hi load hoti hai — chat list tez khulegi',
-      'Server safai: purane expired login sessions, lock counters aur duplicate-create records apne aap saaf hote hain',
+      'Modal focus trapping across Settings, Group Info, Help & About, Confirmations, and View-Once viewer',
+      'Lazy photo loading for Stories so initial chat lists load quickly',
+      'Automatic server garbage collection for expired sessions, lockouts, and idempotency records',
     ],
   },
   {
     version: '1.1.3',
     date: '17 December 2026',
     notes: [
-      'Security: dusra member aapki participant ID use karke aapko room se kick ya aapke naam se join nahi kar sakta',
-      'Private chat adoption par purani planted history aur anonymous live connection saaf — personal/Saved chat me bahar wala nahi ghusega',
-      'Attachment server par bhi check: sirf allowed file types, max 3 MB — galat type/size wali file reject',
-      'Failed stored message ka Retry ab sach me dobara bhejta hai (personal/group/channel/Saved)',
-      'Group topics max 50, poll me wahi option dobara dabane par duplicate update nahi, typing flood band',
-      '1 member / 1 subscriber — plural copy fix',
+      'Participant ID ownership protection prevents impersonation or unauthorized kicks',
+      'Private chat adoption clears stale room history and anonymous live connections',
+      'Server-side MIME allowlist and 3 MB enforcement for attachments',
+      'Failed stored messages retry cleanly with stable idempotency keys; 50-topic cap and poll dedupe',
     ],
   },
   {
     version: '1.1.2',
     date: '17 December 2026',
     notes: [
-      'Chat list ab sirf aapki joined chats dikhati hai — public groups/channels alag Discover section me, naye account me dusro ki chats nahi',
-      'Dusre ka message left, apna right — account badalne par bhi sahi side',
-      'Username search: exact username sabse upar, tap karte hi personal chat; blocked user se chat nahi khulti',
-      'Chat bar saaf: attach, message, emoji, mic/send — schedule aur silent ab clock icon ke andar',
-      'Stored group/personal chat me encryption-verify banner nahi aayega',
-      'Ek hi naam case badal kar dusra account ya dusra group member nahi ban sakta',
+      'Home list shows joined chats only; public chats move to search Discover',
+      'Message ownership aligns consistently by authenticated account',
+      'Exact-match-first user search with block enforcement; streamlined message composer',
     ],
   },
   {
     version: '1.1.1',
     date: '17 December 2026',
     notes: [
-      'Group ban-list: admin kisi ko ban kare to wo wapas join nahi kar sakta — invite link se bhi nahi; unban admin hi karega',
-      'Invite link aur member add ab sirf admin ke paas — plain member ko invite code milta hi nahi',
-      'Remove/ban par live connection turant band — online banda bhi group se bahar',
-      'Public group ko private karne par purana invite link khud reset ho jata hai',
-      'Password minimum 10 se 6 character',
-      'Voice call: Back dabane par call minimize hokar chat par wapas, call chalti rehti hai (bar tap = full screen)',
+      'Group ban list blocks banned users from rejoining by ID or invite link and evicts active sockets',
+      'Admin-only invite link visibility and automatic link reset when toggling public to private',
+      '6-character minimum password and minimized voice call bar on Back navigation',
     ],
   },
   {
     version: '1.1.0',
     date: '17 December 2026',
     notes: [
-      'Light mode fix: drawer, chat list, settings aur modals me white-on-white text khatam — dono theme saaf padhne layak',
-      'Help & About: Features, FAQ, Privacy Policy, Update Log aur Guide pages (ye wale)',
-      'Cloud storage: file/photo/voice offline bande ko bhi, Saved Messages me bhi; history se wapas aata hai',
-      'Private invite-only groups + invite link reset',
-      'Password change, 2FA recovery codes, terminate other sessions',
-      'Safety number verification + key-change warning',
-      'Browser Back navigation + modal back-close',
-      'Mobile long-press menus, keyboard message actions',
-      'History pagination (Load older), honest search note',
-      'Scheduled-message, poll-vote aur storage hardening',
-      'Login backoff (baar-baar galat password par lock), member-list privacy',
-      'Version ab har update ke sath badlega — drawer me hamesha sahi version',
+      'Light mode theme layer, Help & About center, cloud attachment persistence, and private groups',
+      'Password change, 2FA recovery codes, session management, and safety number verification',
+      'History pagination, touch long-press actions, scheduled queue hardening, and login backoff',
     ],
   },
   {
     version: '1.0.5',
     date: '16 December 2026',
     notes: [
-      'Security audit ke saare critical/high fix: har API par login, membership checks, sender/owner token se, session expiry, HttpOnly cookie',
-      'Telegram-style cloud model: offline bande ko bhi message milta hai',
-      'Security headers, rate limiting, Android hardening',
+      'Core security hardening: authenticated endpoints, membership enforcement, HttpOnly session cookies, CSP, rate limiting, and Android build fixes',
     ],
   },
 ];
 
 const GUIDE: string[] = [
-  'Account banao: username + kam se kam 6 character ka password. 2FA on karo to recovery codes likh kar surakshit rakho.',
-  'Chat shuru karo: user list se banda chuno ya Saved Messages me apne liye note/file rakho. Dusra offline ho tab bhi message chala jayega.',
-  'Group banao: naam do, private ya public chuno. Private group ka invite link sirf jinhe chahiye unhi ko do; link leak ho to Reset link.',
-  'Message options: message ko dabaye rakho (phone) ya keyboard se actions kholo — reply, pin, react, forward.',
-  'Poll banao: group me poll dalo, sab vote karenge, result wahi dikhega.',
-  'Scheduled message: bhejne se pehle time set karo; chat khuli rehne par time par chala jayega.',
-  'Safety verify karo: chat info me safety number dusre bande se milao, phir verified mark karo.',
-  'Settings: password badlo, 2FA/recovery codes sambhalo, dusri sessions band karo, emoji status lagao.',
-  'Back button: pehle panel/modal band hoga, phir chat se list — galti se app se bahar nahi jaoge.',
+  'Create an account with a username and at least a 6-character password. Enable 2FA in Settings and save your recovery codes safely.',
+  'Start chatting by searching a username or opening Saved Messages for private notes and files.',
+  'Create a group (private by default) and share its invite link only with trusted people — reset the link anytime in Group Info.',
+  'Long-press any message on touch devices or hover on desktop to reply, react, pin, forward, edit, or delete.',
+  'Create polls in groups to collect real-time votes, or schedule messages via the clock icon in the composer.',
+  'Verify live encrypted sessions by matching safety numbers with your peer in Chat Info.',
+  'Manage themes, sessions, passwords, 2FA, and emoji status from the left menu drawer.',
+  'Use the Back button anytime to step cleanly out of modals and chats.',
 ];
 
 export const InfoPanel: React.FC<{
@@ -248,11 +237,11 @@ export const InfoPanel: React.FC<{
           {section === 'menu' && (
             <div className="pb-4">
               <p className="px-5 pt-4 pb-2 text-sm text-[#8B9BAB]">VoidChat Version {APP_VERSION}</p>
-              {menuRow(<Sparkles className="w-[22px] h-[22px]" />, 'Features', 'Kya-kya milta hai', 'features')}
-              {menuRow(<CircleHelp className="w-[22px] h-[22px]" />, 'FAQ', 'Aam sawal-jawab', 'faq')}
-              {menuRow(<ShieldCheck className="w-[22px] h-[22px]" />, 'Privacy Policy', 'Data kahan, kaise store hota hai', 'privacy')}
-              {menuRow(<History className="w-[22px] h-[22px]" />, 'Update Log', `Version ${APP_VERSION} me kya naya hai`, 'updates')}
-              {menuRow(<BookOpen className="w-[22px] h-[22px]" />, 'Guide', 'Naye user ke liye step-by-step', 'guide')}
+              {menuRow(<Sparkles className="w-[22px] h-[22px]" />, 'Features', 'What VoidChat includes', 'features')}
+              {menuRow(<CircleHelp className="w-[22px] h-[22px]" />, 'FAQ', 'Frequently asked questions', 'faq')}
+              {menuRow(<ShieldCheck className="w-[22px] h-[22px]" />, 'Privacy Policy', 'Where and how data is stored', 'privacy')}
+              {menuRow(<History className="w-[22px] h-[22px]" />, 'Update Log', `What is new in Version ${APP_VERSION}`, 'updates')}
+              {menuRow(<BookOpen className="w-[22px] h-[22px]" />, 'Guide', 'Step-by-step quick start', 'guide')}
             </div>
           )}
 

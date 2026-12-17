@@ -29,6 +29,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { crashed: boolea
         <div style={{ fontSize: 20, fontWeight: 600 }}>VoidChat crashed</div>
         <div style={{ color: '#8B9BAB', fontSize: 14 }}>Your chats are safe. Reload to continue.</div>
         <button
+          type="button"
           onClick={() => window.location.reload()}
           style={{ background: '#2B5278', color: '#FFFFFF', border: 'none', borderRadius: 8, padding: '10px 24px', fontSize: 15, cursor: 'pointer' }}
         >

@@ -28,7 +28,7 @@ describe('Safety number verification UI wiring', () => {
     const page = fs.readFileSync('src/client/pages/ChatRoomPage.tsx', 'utf8');
     expect(panel).toContain('safety numbers');
     expect(panel).toContain('Mark verified');
-    expect(panel).toContain('sirf is session ke liye');
+    expect(panel).toContain('this session only');
     expect(page).toContain('crypto.setPeerVerified');
     expect(page).toContain('crypto.peerFingerprints');
     expect(page).toContain('unverifiedPeerIds.length > 0');

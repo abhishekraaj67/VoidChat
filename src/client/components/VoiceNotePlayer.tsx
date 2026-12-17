@@ -139,6 +139,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
       <div className="flex items-center gap-3">
         {/* Play/Pause Button */}
         <button
+          type="button"
           onClick={togglePlay}
           className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer shadow-sm ${
             isOwn
@@ -185,6 +186,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
             </span>
 
             <button
+              type="button"
               onClick={toggleSpeed}
               className="px-1.5 py-0.5 rounded bg-black/40 hover:bg-black/60 text-[10px] font-bold text-cyan-300 transition-colors cursor-pointer"
               title="Playback speed"

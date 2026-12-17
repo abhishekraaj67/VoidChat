@@ -170,7 +170,14 @@ html[data-theme="light"] :is([class~="bg-[#3390EC]"], [class~="bg-[#2B5278]"],
   [class~="bg-[#3E546A]"], .bg-rose-600, .bg-emerald-600)
   :is(.text-white, [class~="text-white/85"], [class~="text-white/55"], [class~="text-white/90"]),
 html[data-theme="light"] [style*="linear-gradient"].text-white,
-html[data-theme="light"] [style*="rgb(51, 144, 236)"].text-white { color: #FFFFFF !important; }
+html[data-theme="light"] [style*="rgb(51, 144, 236)"].text-white,
+html[data-theme="light"] .tc-avatar,
+html[data-theme="light"] .tc-avatar * { color: #FFFFFF !important; }
+html[data-theme="light"] [data-selected-row="true"] { background-color: var(--accent-solid) !important; color: #FFFFFF !important; }
+html[data-theme="light"] [data-selected-row="true"]:hover { background-color: var(--accent-solid) !important; }
+html[data-theme="light"] [data-selected-row="true"] :is(.text-white, b, [class~="text-[#8B9BAB]"], [class~="text-white/85"], [class~="text-[#6AB3F3]"], [class~="text-[#5D7285]"], svg) { color: #FFFFFF !important; }
+html[data-theme="light"] [data-selected-row="true"] .text-rose-200 { color: #FFE4E6 !important; }
+html[data-theme="light"] [data-selected-row="true"] [data-unread-badge="true"] { background-color: #FFFFFF !important; color: var(--accent-solid) !important; }
 html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#6AB3F3]"],
 html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#3390EC]"] { color: #93C9F8 !important; }
 html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#8B9BAB]"] { color: #A9C6DE !important; }

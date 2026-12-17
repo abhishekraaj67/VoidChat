@@ -192,6 +192,18 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode]);
 
+  useEffect(() => {
+    if (!panel && !sendOptionsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (panel) setPanel(null);
+        if (sendOptionsOpen) setSendOptionsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [panel, sendOptionsOpen]);
+
   // Voice note recording state
   const [isRecording, setIsRecording] = useState(false);
   const [recordDuration, setRecordDuration] = useState(0);
@@ -694,11 +706,16 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         {scheduledNote && <div className="mb-1 text-[11px] text-[#8B9BAB]">🕐 {scheduledNote}</div>}
         {panel && (
           <div className="mb-2 bg-[#17212B] rounded-2xl p-3 text-white border border-black/40 shadow-xl">
-            <div className="flex items-center gap-2 mb-2 text-xs">
-              {(['emoji','sticker','gif','poll'] as const).map((t) => (
-                <button key={t} type="button" onClick={() => setPanel(t)}
-                  className={`px-2.5 py-1 rounded-full capitalize cursor-pointer ${panel === t ? 'bg-[#3390EC] text-white' : 'bg-white/10 text-[#8B9BAB] hover:text-white'}`}>
-                  {t === 'sticker' ? 'Stickers' : t}
+            <div className="flex items-center gap-2 mb-2 text-xs" role="tablist" aria-label="Composer pickers">
+              {([
+                ['emoji', 'Emoji'],
+                ['sticker', 'Stickers'],
+                ['gif', 'GIF'],
+                ['poll', 'Poll'],
+              ] as const).map(([t, label]) => (
+                <button key={t} type="button" role="tab" aria-selected={panel === t} onClick={() => setPanel(t)}
+                  className={`px-2.5 py-1 rounded-full cursor-pointer ${panel === t ? 'bg-[#3390EC] text-white' : 'bg-white/10 text-[#8B9BAB] hover:text-white'}`}>
+                  {label}
                 </button>
               ))}
               <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer px-2">✕</button>

@@ -59,8 +59,8 @@ describe('stored attachment download state', () => {
 describe('pending attachment card UI', () => {
   it('shows name/size, loading state, and a failed state with Retry', () => {
     expect(chatArea).toContain('msg.pendingAttachment && !attachment');
-    expect(chatArea).toContain('Attachment load nahi hua.');
-    expect(chatArea).toContain('Attachment load ho raha hai');
+    expect(chatArea).toContain('Failed to load attachment.');
+    expect(chatArea).toContain('Loading attachment');
     expect(chatArea).toContain('onRetryAttachment(msg.id)');
     expect(chatArea).toContain('role="alert"');
   });
