@@ -12,6 +12,7 @@ import { ConfirmationModal } from '../components/ConfirmationModal.tsx';
 import { useRoomSocket } from '../../hooks/useRoomSocket.ts';
 import { useTabNotifications } from '../../hooks/useTabNotifications.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
+import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
 import { AlertCircle, RefreshCw, Phone, PhoneOff, Mic, MicOff } from 'lucide-react';
 import { formatCallDuration } from '../../utils/format.ts';
@@ -89,6 +90,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     disappearingTtlMs,
     sendMessage,
     retrySendMessage,
+    retryAttachmentLoad,
     sendReaction,
     sendEdit,
     sendDelete,
@@ -256,6 +258,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   // Phase 3: forward + poll
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
   const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
+  const forwardTrapRef = useFocusTrap<HTMLDivElement>(!!forwardMsg);
   const [forwardTargets, setForwardTargets] = useState<Array<{ label: string; roomCode?: string; user?: string }>>([]);
   const [forwardNote, setForwardNote] = useState('');
   const [forwardBusy, setForwardBusy] = useState(false);
@@ -450,7 +453,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           onLeave={handleLeave}
           onBack={() => {
             if (callActive && !callMinimized) { setCallMinimized(true); return; }
-            if (callActive && !window.confirm('Call chal rahi hai — chat chhodne se call kat jayegi. Leave karein?')) return;
+            if (callActive) { setIsLeaveConfirmOpen(true); return; }
             leaveRoom(); onLeave();
           }}
           onOpenInfo={() => setGroupInfoOpen(true)}
@@ -605,6 +608,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             onDeleteForEveryone={(msgId) => sendDelete(msgId, 'everyone')}
             onOpenViewOnce={handleOpenViewOnce}
             onRetry={retrySendMessage}
+            onRetryAttachment={retryAttachmentLoad}
             onBlockSender={blockParticipant}
             suppressEmptyState={false}
             chatKind={chatKind}
@@ -636,7 +640,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
 
         {forwardMsg && (
           <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={closeForward}>
-            <div role="dialog" aria-modal="true" aria-label="Forward message" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm max-h-[70vh] overflow-auto p-4" onClick={(e) => e.stopPropagation()}>
+            <div ref={forwardTrapRef} role="dialog" aria-modal="true" aria-label="Forward message" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm max-h-[70vh] overflow-auto p-4" onClick={(e) => e.stopPropagation()}>
               <div className="font-semibold mb-1">Forward to…</div>
               <p className="text-xs text-amber-400/90 mb-2">Forwarded text is stored in that chat's history (not end-to-end encrypted there).</p>
               {forwardLoad === 'loading' && <div className="text-sm text-[#8B9BAB]">Loading chats…</div>}
@@ -689,7 +693,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         <ConfirmationModal
           isOpen={isLeaveConfirmOpen}
           title="Close chat?"
-          description="Return to your chat list? You will stay a member of this chat."
+          description={callActive ? 'Call chal rahi hai — chat chhodne se call kat jayegi. Leave karein?' : 'Return to your chat list? You will stay a member of this chat.'}
           confirmLabel="Close"
           cancelLabel="Cancel"
           variant="danger"

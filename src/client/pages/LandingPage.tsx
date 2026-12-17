@@ -13,6 +13,7 @@ import { InfoPanel, InfoSection } from '../components/InfoPanel.tsx';
 import { APP_VERSION } from '../../version.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
 import { useLongPress } from '../../hooks/useLongPress.ts';
+import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { safeGet, safeSet, parseListState } from '../../utils/storage.ts';
 
 interface LandingPageProps {
@@ -102,6 +103,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [newPrivate, setNewPrivate] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
   // Back closes the top overlay instead of leaving the app.
+  const drawerTrapRef = useFocusTrap<HTMLDivElement>(drawerOpen);
+  const storyTrapRef = useFocusTrap<HTMLDivElement>(!!storyView);
+  const profileTrapRef = useFocusTrap<HTMLDivElement>(profileOpen);
   useBackClose(drawerOpen, () => setDrawerOpen(false));
   useBackClose(!!storyView, () => setStoryView(null));
   useBackClose(profileOpen, () => setProfileOpen(false));
@@ -472,7 +476,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Hamburger drawer */}
       {drawerOpen && (
-        <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Menu">
+        <div ref={drawerTrapRef} className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Menu">
           <div className="w-[290px] max-w-[85vw] bg-[#17212B] flex flex-col shadow-2xl overflow-y-auto">
             <div className="px-5 pt-6 pb-4">
               <button type="button" onClick={addStory} title="My story" className="cursor-pointer">
@@ -549,7 +553,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {storyView && (
         <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4" onClick={() => setStoryView(null)}>
-          <div role="dialog" aria-modal="true" aria-label={`Story by ${storyView.username}`} className="w-full max-w-sm aspect-[9/16] max-h-[85vh] bg-[#17212B] rounded-2xl p-5 flex flex-col text-white" onClick={(e) => e.stopPropagation()}>
+          <div ref={storyTrapRef} role="dialog" aria-modal="true" aria-label={`Story by ${storyView.username}`} className="w-full max-w-sm aspect-[9/16] max-h-[85vh] bg-[#17212B] rounded-2xl p-5 flex flex-col text-white" onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-semibold">{storyView.username} <span className="text-[#8B9BAB] font-normal">{new Date(storyView.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>
             {storyView.photo
               ? <img src={storyView.photo} alt="" loading="lazy" className="mt-4 rounded-xl object-cover flex-1 min-h-0" />
@@ -561,7 +565,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       )}
       {profileOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setProfileOpen(false)}>
-          <div role="dialog" aria-modal="true" aria-label="My profile" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+          <div ref={profileTrapRef} role="dialog" aria-modal="true" aria-label="My profile" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 pt-4 pb-2">
               <h2 className="font-semibold text-base">Info</h2>
               <button type="button" aria-label="Close profile" onClick={() => setProfileOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>

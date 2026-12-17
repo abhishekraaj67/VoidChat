@@ -80,6 +80,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.1.5',
+    date: '17 December 2026',
+    notes: [
+      'Attachment load fail ho to khali bubble nahi — file ka naam/size dikhega aur Retry button se dobara load hoga; load hote time bhi card dikhega',
+      'Ban, invite-link reset aur call ke beech chat chhodne par ab app ke andar ka confirm box aayega (browser wala purana popup gaya) — light/dark dono theme me sahi',
+      'Keyboard focus ab drawer, story, profile, forward aur call screen ke andar bhi rehta hai; Escape sirf sabse upar wala box band karta hai',
+    ],
+  },
+  {
     version: '1.1.4',
     date: '17 December 2026',
     notes: [

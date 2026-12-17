@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Phone, PhoneOff, Mic, MicOff, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
 import { formatCallDuration } from '../../utils/format.ts';
 import { incomingCallRingtone } from '../../utils/ringtone.ts';
+import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 
 export type CallState = 'idle' | 'calling' | 'incoming' | 'connected' | 'ended';
 
@@ -34,6 +35,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(incomingCallRingtone.isEnabled());
+  // Expanded call is a modal; the minimized bar is not (chat stays usable).
+  const trapRef = useFocusTrap<HTMLDivElement>(!minimized && callState !== 'idle');
 
   // Ringtone lifecycle: start only on incoming call, stop on any other state or unmount
   useEffect(() => {
@@ -81,9 +84,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
 
   return (
     <div
+      ref={trapRef}
       className={minimized ? 'hidden' : "fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fade-in select-none"}
-      role="dialog"
-      aria-modal="true"
+      role={minimized ? undefined : 'dialog'}
+      aria-modal={minimized ? undefined : true}
+      aria-hidden={minimized || undefined}
       aria-label="Encrypted Voice Call"
     >
       {/* Remote audio player */}

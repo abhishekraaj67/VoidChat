@@ -3,6 +3,7 @@ import { listGroups, manageGroup, ChatGroup } from '../../services/api.ts';
 import { TimelineItem } from '../../types/protocol.ts';
 import { VoiceNotePlayer } from './VoiceNotePlayer.tsx';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
+import { ConfirmationModal } from './ConfirmationModal.tsx';
 
 type InfoTab = 'info' | 'media' | 'files' | 'links' | 'voice';
 
@@ -42,6 +43,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   const [addName, setAddName] = useState('');
   const [topic, setTopic] = useState('');
   const [note, setNote] = useState('');
+  const [confirm, setConfirm] = useState<{ title: string; description: string; confirmLabel: string; run: () => void } | null>(null);
 
   const load = () => listGroups().then((gs) => setGroup(gs.find((g) => g.roomCode === roomCode) || null)).catch(() => setNote('Could not load group info.'));
   useEffect(() => { void load(); }, [roomCode]);
@@ -183,8 +185,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                             : <button type="button" disabled={actBusy} className="text-[#3390EC] cursor-pointer disabled:opacity-50" onClick={() => act('promote', m)}>Make admin</button>}
                           <button type="button" disabled={actBusy} className="text-red-400 cursor-pointer disabled:opacity-50" onClick={() => act('remove', m)}>Remove</button>
                           {group.createdBy !== m && (
-                            <button type="button" disabled={actBusy} className="text-red-500 font-medium cursor-pointer disabled:opacity-50"
-                              onClick={() => { if (window.confirm(`Ban ${m}? Wo group se bahar ho jayega aur invite link se bhi wapas join nahi kar payega. Unban admin hi kar sakta hai.`)) void act('ban', m, undefined, `${m} banned ✓`); }}>Ban</button>
+                            <button type="button" disabled={actBusy} className="text-red-400 font-semibold cursor-pointer disabled:opacity-50"
+                              onClick={() => setConfirm({ title: `Ban ${m}?`, description: 'Wo group se bahar ho jayega aur invite link se bhi wapas join nahi kar payega. Unban admin hi kar sakta hai.', confirmLabel: 'Ban', run: () => { void act('ban', m, undefined, `${m} banned ✓`); } })}>Ban</button>
                           )}
                         </span>
                       )}
@@ -243,7 +245,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                           onClick={() => { void navigator.clipboard?.writeText(invite).then(() => setNote('Invite link copied ✓')).catch(() => setNote('Copy failed — select the link and copy manually.')); }}>Copy</button>
                         {isAdmin && (
                           <button type="button" disabled={actBusy} className="bg-[#242F3D] rounded-xl px-3 text-sm cursor-pointer disabled:opacity-50"
-                            onClick={() => { if (window.confirm('Reset invite link? The old link will stop working immediately. Anyone who has it will no longer be able to join.')) void act('rotate-invite', undefined, undefined, 'Invite link reset ✓ — old link no longer works'); }}>Reset link</button>
+                            onClick={() => setConfirm({ title: 'Reset invite link?', description: 'The old link will stop working immediately. Anyone who has it will no longer be able to join.', confirmLabel: 'Reset link', run: () => { void act('rotate-invite', undefined, undefined, 'Invite link reset ✓ — old link no longer works'); } })}>Reset link</button>
                         )}
                       </div>
                     ) : (
@@ -315,6 +317,14 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
           )}
         </div>
       </div>
+      <ConfirmationModal
+        isOpen={!!confirm}
+        title={confirm?.title || ''}
+        description={confirm?.description || ''}
+        confirmLabel={confirm?.confirmLabel || 'Confirm'}
+        onConfirm={() => confirm?.run()}
+        onClose={() => setConfirm(null)}
+      />
     </div>
   );
 };

@@ -9,7 +9,7 @@
 
 // Bump together with APP_VERSION (src/version.ts) on every release;
 // scripts/bump-version.mjs does this automatically.
-const CACHE_NAME = 'voidchat-1.1.4';
+const CACHE_NAME = 'voidchat-1.1.5';
 const STATIC_ASSETS = ['/index.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

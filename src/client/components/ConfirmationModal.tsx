@@ -20,9 +20,11 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
   const trapRef = useFocusTrap<HTMLDivElement>(isOpen);
   useEffect(() => {
     if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('keydown', onKey); };
+    // Capture + stopPropagation: Escape closes only this top dialog,
+    // not the panel underneath (Group info / Settings) too.
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => { window.removeEventListener('keydown', onKey, true); };
   }, [isOpen, onClose]);
   if (!isOpen) return null;
   return (
