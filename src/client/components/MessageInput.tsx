@@ -1,6 +1,8 @@
 
 import React, { useState, useRef, useEffect } from 'react';
-import { secureGet, secureSet } from '../../utils/secure-storage.ts';
+import { secureGetResult, secureSet } from '../../utils/secure-storage.ts';
+import { SchedItem, normalizeQueue, isClaimedByOther, retryDelayMs, newSchedId } from '../../utils/scheduled-queue.ts';
+import { safeGet } from '../../utils/storage.ts';
 import {
   Send,
   Lock,
@@ -51,8 +53,9 @@ interface MessageInputProps {
     replyTo?: ReplyReference,
     isViewOnce?: boolean,
     isVoiceNote?: boolean,
-    voiceDurationSec?: number
-  ) => void;
+    voiceDurationSec?: number,
+    opts?: { messageId?: string }
+  ) => Promise<boolean> | void;
   onTyping: (isTyping: boolean) => void;
   disabled: boolean;
   disabledReason?: string;
@@ -93,39 +96,97 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const [pollOpts, setPollOpts] = useState('');
   const [scheduledNote, setScheduledNote] = useState('');
   const sendRef = useRef(onSendMessage); sendRef.current = onSendMessage;
-  // Single scheduler: every scheduled message is armed exactly once through
-  // armScheduled(), keyed by room+time+text, so restore-on-mount and
-  // schedule-on-send can never double-fire the same item.
-  type SchedItem = { text: string; at: number };
+  const disabledRef = useRef(disabled); disabledRef.current = disabled;
+  // Scheduled queue hardening: stable id (server dedupes retries),
+  // owner binding (never sends as the next account), claim state
+  // (only one tab sends), serialized read-modify-write under a Web
+  // Lock (in-tab chain fallback), delete only after a confirmed send,
+  // failed sends stay queued with backoff, and a storage/decrypt
+  // error never wipes the rest of the queue.
   const schedTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-  const armScheduled = (room: string, item: SchedItem) => {
-    const id = `${room}:${item.at}:${item.text}`;
-    if (schedTimersRef.current.has(id)) return;
-    const key = `voidchat-scheduled:${room}`;
-    const timer = setTimeout(() => {
-      schedTimersRef.current.delete(id);
-      sendRef.current(item.text);
-      void secureGet<SchedItem[]>(key).then((rest) =>
-        secureSet(key, (rest || []).filter((q) => !(q.at === item.at && q.text === item.text))));
-    }, Math.max(0, item.at - Date.now()));
-    schedTimersRef.current.set(id, timer);
+  const schedChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const withQueueLock = <T,>(room: string, fn: () => Promise<T>): Promise<T> => {
+    const run = async (): Promise<T> => {
+      const locks = (navigator as Navigator & { locks?: { request: (name: string, cb: () => Promise<T>) => Promise<T> } }).locks;
+      if (locks?.request) return locks.request(`voidchat-scheduled:${room}`, fn);
+      return fn();
+    };
+    const next = schedChainRef.current.then(run, run);
+    schedChainRef.current = next.catch(() => undefined);
+    return next;
   };
-  // Restore scheduled messages for this room (basic, client-side timer).
+  const owner = () => safeGet('local', 'voidchat-user') || '';
+  const readQueue = async (room: string): Promise<SchedItem[] | null> => {
+    const r = await secureGetResult<unknown>(`voidchat-scheduled:${room}`);
+    if (!r.ok) return null; // unreadable: caller must not write back
+    const { queue, changed } = normalizeQueue(r.value, owner());
+    if (changed) { try { await secureSet(`voidchat-scheduled:${room}`, queue); } catch { /* keep in-memory copy */ } }
+    return queue;
+  };
+  const armScheduled = (room: string, item: SchedItem) => {
+    if (schedTimersRef.current.has(item.id)) return;
+    const timer = setTimeout(() => {
+      schedTimersRef.current.delete(item.id);
+      void fireScheduled(room, item.id);
+    }, Math.max(0, item.at - Date.now()));
+    schedTimersRef.current.set(item.id, timer);
+  };
+  const fireScheduled = async (room: string, id: string) => {
+    if (disabledRef.current) {
+      // Offline/reconnecting: defer instead of firing into a dead socket.
+      const t = setTimeout(() => { schedTimersRef.current.delete(id); void fireScheduled(room, id); }, 15_000);
+      schedTimersRef.current.set(id, t);
+      return;
+    }
+    const claimed = await withQueueLock(room, async (): Promise<SchedItem | null> => {
+      const queue = await readQueue(room);
+      if (!queue) return null;
+      const item = queue.find((q) => q.id === id);
+      if (!item || isClaimedByOther(item, Date.now())) return null;
+      item.state = 'sending';
+      item.claimedAt = Date.now();
+      item.attempts += 1;
+      try { await secureSet(`voidchat-scheduled:${room}`, queue); } catch { return null; }
+      return item;
+    }).catch(() => null);
+    if (!claimed) return;
+    let sent = false;
+    try { sent = (await sendRef.current(claimed.text, undefined, undefined, false, false, undefined, { messageId: claimed.id })) === true; }
+    catch { sent = false; }
+    const remaining = await withQueueLock(room, async (): Promise<SchedItem[]> => {
+      const queue = await readQueue(room);
+      if (!queue) return [];
+      if (sent) {
+        const rest = queue.filter((q) => q.id !== id);
+        try { await secureSet(`voidchat-scheduled:${room}`, rest); } catch { /* stable id dedupes a refire */ }
+        return rest;
+      }
+      const item = queue.find((q) => q.id === id);
+      if (item) {
+        item.state = 'pending';
+        item.claimedAt = undefined;
+        item.at = Date.now() + retryDelayMs(item.attempts);
+        try { await secureSet(`voidchat-scheduled:${room}`, queue); } catch { /* retry timer below still armed */ }
+        armScheduled(room, item);
+      }
+      return queue;
+    }).catch(() => [] as SchedItem[]);
+    if (!sent) setScheduledNote('Scheduled message could not send — will retry while this chat is open.');
+    else setScheduledNote(remaining.length ? `${remaining.length} scheduled message(s) pending — sends while this chat is open` : '');
+  };
+  // Restore scheduled messages for this room (client-side timer).
   useEffect(() => {
     if (!roomCode) return;
-    const key = `voidchat-scheduled:${roomCode}`;
     let cancelled = false;
     void (async () => {
-      const queue = await secureGet<SchedItem[]>(key);
+      const queue = await readQueue(roomCode).catch(() => null);
       if (cancelled || !queue?.length) return;
       queue.forEach((item) => armScheduled(roomCode, item));
-      setScheduledNote(`${queue.length} scheduled message(s) pending`);
+      setScheduledNote(`${queue.length} scheduled message(s) pending — sends while this chat is open`);
     })();
     return () => {
       cancelled = true;
-      for (const [id, timer] of schedTimersRef.current) {
-        if (id.startsWith(`${roomCode}:`)) { clearTimeout(timer); schedTimersRef.current.delete(id); }
-      }
+      for (const [id, timer] of schedTimersRef.current) { clearTimeout(timer); schedTimersRef.current.delete(id); }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode]);
@@ -296,13 +357,27 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
     const outgoing = silent ? `[[SILENT]]${trimmed}` : trimmed;
     if (scheduleMin > 0 && !stagedFile) {
-      const item = { text: outgoing, at: Date.now() + scheduleMin * 60_000 };
-      const key = `voidchat-scheduled:${roomCode}`;
-      void secureGet<Array<{ text: string; at: number }>>(key).then((queue) =>
-        secureSet(key, [...(queue || []), item]));
-      armScheduled(roomCode, item);
-      setScheduledNote(`Scheduled in ${scheduleMin} min`);
-      setScheduleMin(0);
+      const item: SchedItem = {
+        id: newSchedId(), text: outgoing, at: Date.now() + scheduleMin * 60_000,
+        owner: owner(), attempts: 0, state: 'pending',
+      };
+      const mins = scheduleMin;
+      // Persist BEFORE clearing the composer: if storage fails the
+      // text stays put and the note says so (was: false "Scheduled").
+      void withQueueLock(roomCode, async () => {
+        const queue = await readQueue(roomCode);
+        if (!queue) throw new Error('queue unreadable');
+        await secureSet(`voidchat-scheduled:${roomCode}`, [...queue, item]);
+      }).then(() => {
+        armScheduled(roomCode, item);
+        setScheduledNote(`Scheduled in ${mins} min — sends while this chat is open`);
+        setScheduleMin(0);
+        setSilent(false);
+        setText('');
+        if (onCancelReply) onCancelReply();
+        onTyping(false);
+      }).catch(() => setScheduledNote('Could not save the scheduled message — your text is still here.'));
+      return;
     } else {
       onSendMessage(outgoing, stagedFile || undefined, replyingTo || undefined, isViewOnce);
     }
@@ -702,7 +777,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               className="flex-1 min-w-0 bg-transparent text-white text-base leading-[21px] placeholder-[#8B9BAB] focus:outline-none resize-none px-1 py-2 min-h-[40px] max-h-[160px] self-center disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Message"
             />
 
-            <label className={`hidden sm:flex items-center gap-0.5 shrink-0 ${scheduleMin > 0 ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`} title="Schedule send">
+            <label className={`flex items-center gap-0.5 shrink-0 ${scheduleMin > 0 ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`} title="Schedule send">
               <Clock3 className="w-[18px] h-[18px]" />
               <select value={scheduleMin} disabled={disabled || Boolean(stagedFile) || Boolean(editingMessage)}
                 onChange={(e) => setScheduleMin(Number(e.target.value))} aria-label="Schedule send"
@@ -715,7 +790,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               </select>
             </label>
             <button type="button" onClick={() => setSilent((v) => !v)} disabled={disabled} aria-label={silent ? 'Silent on' : 'Send silently'} aria-pressed={silent} title={silent ? 'Silent on' : 'Send silently'}
-              className={`w-10 h-10 hidden sm:flex items-center justify-center rounded-full hover:bg-[#202B36] cursor-pointer shrink-0 ${silent ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`}><BellOff className="w-[22px] h-[22px]" /></button>
+              className={`w-10 h-10 flex items-center justify-center rounded-full hover:bg-[#202B36] cursor-pointer shrink-0 ${silent ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`}><BellOff className="w-[22px] h-[22px]" /></button>
             <button type="button" onClick={() => setPanel(panel ? null : 'emoji')} disabled={disabled} aria-label="Emoji, sticker, GIF and poll panel" aria-expanded={Boolean(panel)}
               className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] cursor-pointer shrink-0" title="Emoji / sticker / GIF / poll"><Smile className="w-[22px] h-[22px]" /></button>
             <div className="flex items-center gap-1.5 pb-0.5">

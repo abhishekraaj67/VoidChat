@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { getProfile, updateProfile, listSessions, revokeSessions, revokeOtherSessions, setup2fa, enable2fa, disable2fa, regenerateRecoveryCodes, changePassword, logout, Profile } from '../../services/api.ts';
 import { APP_VERSION } from '../../version.ts';
+import { safeGet, safeSet, purgeUserStorage } from '../../utils/storage.ts';
 
 type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password';
 
@@ -22,21 +23,21 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [savedCodes, setSavedCodes] = useState(false);
   const [note, setNote] = useState('');
-  const [theme, setTheme] = useState(localStorage.getItem('voidchat-theme') || 'dark');
+  const [theme, setTheme] = useState(safeGet('local', 'voidchat-theme') || 'dark');
 
   const applyTheme = (t: string, accent?: string) => {
-    setTheme(t); localStorage.setItem('voidchat-theme', t);
+    setTheme(t); safeSet('local', 'voidchat-theme', t);
     document.documentElement.dataset.theme = t;
     if (accent) {
       document.documentElement.dataset.accent = accent;
       document.documentElement.style.setProperty('--accent', accent);
-      localStorage.setItem('voidchat-accent', accent);
+      safeSet('local', 'voidchat-accent', accent);
     }
   };
 
   const load = () => {
     getProfile().then(setProfile).catch(() => setNote('Login required'));
-    listSessions().then(setSessions).catch(() => undefined);
+    listSessions().then(setSessions).catch(() => setNote('Sessions could not load — reopen Settings to retry.'));
   };
 
   useEffect(() => {
@@ -154,7 +155,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               <div className="px-5 pt-3 border-t border-black/30 space-y-2.5">
                 <button type="button"
                   className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-sm font-medium flex items-center justify-center gap-2 cursor-pointer"
-                  onClick={() => { void logout().then(() => { localStorage.removeItem('voidchat-token'); localStorage.removeItem('voidchat-user'); window.location.reload(); }); }}>
+                  onClick={() => { void logout().finally(() => window.location.reload()); }}>
                   <LogOut className="w-4 h-4" /> Log Out
                 </button>
                 <div className="text-center text-xs text-[#5D7285]">VoidChat v{APP_VERSION}</div>
@@ -238,7 +239,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 Terminate all other sessions
               </button>
               <button type="button" className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-sm text-rose-400 cursor-pointer"
-                onClick={() => revokeSessions().then(() => { localStorage.removeItem('voidchat-token'); localStorage.removeItem('voidchat-user'); window.location.reload(); }).catch(() => setNote('Could not terminate sessions — try again.'))}>
+                onClick={() => revokeSessions().then(() => { purgeUserStorage(); window.location.reload(); }).catch(() => setNote('Could not terminate sessions — try again.'))}>
                 Terminate all sessions
               </button>
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
