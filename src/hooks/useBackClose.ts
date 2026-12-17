@@ -14,8 +14,9 @@ import { useEffect, useRef } from 'react';
  * settings) adopts the orphan entry via replaceState instead of a
  * push/back race that could close the sibling or the chat.
  *
- * Voice-call back behaviour is deliberately NOT registered here:
- * incoming = reject vs connected = swallow is still an open decision.
+ * Voice call (Abhishek 2026-12-17, Telegram jaisa): back minimizes
+ * the call to the in-chat bar, call chalti rehti hai — ChatRoomPage
+ * registers it like any other layer.
  */
 
 interface Layer {
