@@ -41,9 +41,10 @@ describe('chat-open failure surfacing + shortcut/presence honesty', () => {
       expect(read(p)).not.toContain('last seen recently');
     }
     expect(read('src/client/pages/ChatRoomPage.tsx')).toContain('peerLastSeen ?');
-    // Escape: row menu closes even in split view; list-level clears
-    // still stand down while a chat is open.
+    // Escape: row menu + drawer/story/profile close even in split view;
+    // query clear still stands down while a chat is open.
     expect(read('src/client/pages/LandingPage.tsx')).toContain("else if (e.key === 'Escape') {");
-    expect(read('src/client/pages/LandingPage.tsx')).toContain('if (!activeRoomCode) { setQuery(');
+    expect(read('src/client/pages/LandingPage.tsx')).toContain('setDrawerOpen(false); setStoryView(null); setProfileOpen(false);');
+    expect(read('src/client/pages/LandingPage.tsx')).toContain("if (!activeRoomCode) setQuery('');");
   });
 });
