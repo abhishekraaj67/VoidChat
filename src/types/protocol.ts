@@ -149,6 +149,16 @@ export type ServerMessage =
       voiceDurationSec?: number;
     }
   | {
+      /** Stored delete/edit applied server-side, broadcast live. */
+      type: 'stored-message-update';
+      messageId: string;
+      senderName: string;
+      deleted?: boolean;
+      text?: string;
+      isEdited?: boolean;
+      expiresAt?: number;
+    }
+  | {
       /** Phase 3: live poll results. */
       type: 'poll-update';
       pollId: string;
@@ -192,11 +202,6 @@ export interface ChatMessage {
   senderName: string;
   text?: string;
   attachment?: EncryptedFileAttachment;
-  /** Stored attachment not downloaded yet (name/size known, dataUrl
-      pending). Kept so a failed download can be retried in place
-      instead of leaving an empty bubble. */
-  pendingAttachment?: { name: string; size: number; type: string; ref: string; chunks: number };
-  attachmentLoadFailed?: boolean;
   messageType?: 'text' | 'file';
   timestamp: number;
   isOwn?: boolean;
