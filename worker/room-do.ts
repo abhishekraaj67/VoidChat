@@ -129,7 +129,16 @@ export class RoomDurableObject {
       if (index.size > 1100) { // prune oldest beyond the 1000 cap
         const keys = [...index.values()].sort();
         for (const k of keys.slice(0, index.size - 1000)) {
+          // Delete the pruned message's attachment chunks too —
+          // otherwise att: keys leak forever in persistent rooms.
+          const old = await this.state.storage.get<{ attachment?: { ref?: string; chunks?: number } | null }>(k);
           await this.state.storage.delete(k);
+          const ref = old?.attachment?.ref;
+          const chunks = old?.attachment?.chunks;
+          if (typeof ref === 'string' && typeof chunks === 'number') {
+            const chunkKeys = Array.from({ length: Math.min(chunks, 64) }, (_, i) => `att:${ref}:${i}`);
+            if (chunkKeys.length) await this.state.storage.delete(chunkKeys);
+          }
           index.delete(k.slice(20));
         }
       }
@@ -416,7 +425,7 @@ export class RoomDurableObject {
       // so one user cannot squat another's ids. Ordering still uses
       // the server timestamp below, never client time.
       const clientId = typeof b.messageId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(b.messageId) ? b.messageId : null;
-      const messageId = clientId || `post-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const messageId = clientId || `post-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
       const timestamp = Date.now();
       if (clientId) {
         // Retry of an already-stored post: answer success without
@@ -428,7 +437,7 @@ export class RoomDurableObject {
       await this.touchActivity();
       let attachmentMeta: { name: string; size: number; type: string; ref: string; chunks: number } | null = null;
       if (attData && att) {
-        const ref = `att-${timestamp}-${Math.random().toString(36).slice(2, 10)}`;
+        const ref = `att-${timestamp}-${crypto.randomUUID().slice(0, 8)}`;
         const CHUNK = 400_000;
         const chunks = Math.ceil(attData.length / CHUNK);
         for (let i = 0; i < chunks; i += 1) {
@@ -449,7 +458,7 @@ export class RoomDurableObject {
           plainText: text, timestamp, storedAt: timestamp,
           attachment: attachmentMeta,
           isVoiceNote: b.isVoiceNote === true,
-          voiceDurationSec: typeof b.voiceDurationSec === 'number' ? b.voiceDurationSec : undefined,
+          voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined,
         });
       } catch (err) {
         console.error(JSON.stringify({ level: 'error', event: 'chatlog_store_failed', error: String(err) }));
@@ -460,7 +469,7 @@ export class RoomDurableObject {
         if (attachmentMeta) for (let i = 0; i < attachmentMeta.chunks; i += 1) await this.state.storage.delete(`att:${attachmentMeta.ref}:${i}`);
         return new Response(JSON.stringify({ ok: true, messageId, duplicate: true }), { headers: { 'Content-Type': 'application/json' } });
       }
-      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' ? b.voiceDurationSec : undefined, expiresAt: this.expiresAt() });
+      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined, expiresAt: this.expiresAt() });
       return new Response(JSON.stringify({ ok: true, messageId, timestamp, attachment: attachmentMeta }), { headers: { 'Content-Type': 'application/json' } });
     }
 
@@ -513,7 +522,7 @@ export class RoomDurableObject {
           const existing = Object.values(polls).find((x) => x.clientRequestId === requestId && x.createdBy === senderName);
           if (existing) return { poll: existing, duplicate: true };
         }
-        const pollId = `poll-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const pollId = `poll-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
         const poll: PollRecord = { id: pollId, question, options, votes: options.map(() => 0), voters: {}, createdBy: senderName, createdAt: Date.now(), version: 0, ...(requestId ? { clientRequestId: requestId } : {}) };
         polls[pollId] = poll;
         const ids = Object.keys(polls);

@@ -199,17 +199,70 @@ export class AuthDurableObject {
   private creationLimiter = new SlidingWindowRateLimiter({ windowMs: 3600_000, maxRequests: 30 });
   constructor(private state: DurableObjectState) {}
 
+  // Opportunistic GC: expired sessions / decayed login-fail counters /
+  // old idempotency records / expired stories used to accumulate
+  // forever (deleted only when the same user came back). One bounded
+  // prefix scan per hour, piggybacked on a POST inside the write queue
+  // (no race with mint/revoke), cursor persisted so progress survives
+  // eviction. GC failure must never fail the user request.
+  private gcLastAt = 0;
+  private gcPrefixIdx = 0;
+  private async maybeGc(): Promise<void> {
+    const now = Date.now();
+    if (now - this.gcLastAt < 3600_000) return;
+    this.gcLastAt = now;
+    const prefixes = ['session:', 'loginfail:', 'idem:', 'story:'];
+    const prefix = prefixes[this.gcPrefixIdx++ % prefixes.length];
+    try {
+      const cursorKey = `meta:gc-cursor:${prefix.slice(0, -1)}`;
+      const cursor = (await this.state.storage.get<string>(cursorKey)) || '';
+      const batch = await this.state.storage.list<Record<string, unknown>>({
+        prefix, limit: 100, ...(cursor ? { startAfter: cursor } : {}),
+      });
+      const dead: string[] = [];
+      let stamps = 0;
+      for (const [k, v] of batch.entries()) {
+        if (dead.length >= 50) break;
+        if (prefix === 'session:') {
+          const exp = typeof v?.expiresAt === 'number' ? v.expiresAt
+            : typeof v?.createdAt === 'number' ? v.createdAt + SESSION_TTL_MS : 0;
+          if (exp < now) dead.push(k); // incl. abandoned legacy plaintext-token keys
+        } else if (prefix === 'loginfail:') {
+          const f = v as unknown as LoginFail;
+          if (f && f.lockedUntil <= now && now - f.lastFailAt > LOGIN_FAIL_DECAY_MS) dead.push(k);
+        } else if (prefix === 'idem:') {
+          const createdAt = typeof v?.createdAt === 'number' ? v.createdAt : 0;
+          if (createdAt && now - createdAt > 7 * 24 * 3600_000) dead.push(k);
+          else if (!createdAt && stamps < 20) {
+            // Legacy record, age unknown: stamp it, never guess-delete
+            // a possibly-recent dedupe record. It expires in 7 days.
+            stamps++;
+            await this.state.storage.put(k, { ...v, createdAt: now });
+          }
+        } else if (prefix === 'story:') {
+          if (typeof v?.createdAt === 'number' && now - v.createdAt >= 24 * 3600_000) {
+            dead.push(k);
+            if (typeof v.id === 'string') dead.push(`storyphoto:${v.id}`);
+          }
+        }
+      }
+      if (dead.length) await this.state.storage.delete(dead);
+      const keys = [...batch.keys()];
+      await this.state.storage.put(cursorKey, batch.size < 100 ? '' : keys[keys.length - 1]);
+    } catch { /* GC is best-effort; the user request proceeds */ }
+  }
+
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'POST') {
       const pathname = new URL(request.url).pathname;
       if (pathname === '/login' || pathname === '/signup') {
         const pre = await this.precomputeAuth(request, pathname);
         if (pre instanceof Response) return pre; // validation error
-        const run = this.writeQueue.then(() => this.handleFetch(request, pre), () => this.handleFetch(request, pre));
+        const run = this.writeQueue.then(async () => { await this.maybeGc(); return this.handleFetch(request, pre); }, async () => { await this.maybeGc(); return this.handleFetch(request, pre); });
         this.writeQueue = run.catch(() => undefined);
         return run;
       }
-      const run = this.writeQueue.then(() => this.handleFetch(request), () => this.handleFetch(request));
+      const run = this.writeQueue.then(async () => { await this.maybeGc(); return this.handleFetch(request); }, async () => { await this.maybeGc(); return this.handleFetch(request); });
       this.writeQueue = run.catch(() => undefined);
       return run;
     }
@@ -359,12 +412,21 @@ export class AuthDurableObject {
         if (isSafeImageDataUri(b.photo, 300000)) me.photo = b.photo;
         if (b.privacy && typeof b.privacy === 'object') {
           const pv = b.privacy as Record<string, unknown>;
-          me.privacy = { lastSeen: typeof pv.lastSeen === 'string' ? pv.lastSeen : 'everyone', photo: typeof pv.photo === 'string' ? pv.photo : 'everyone' };
+          // Allowlist like emojiStatus: arbitrary strings (up to the
+          // 600KB body cap) must never park in the account record.
+          const PRIVACY = ['everyone', 'contacts', 'nobody'];
+          me.privacy = {
+            lastSeen: PRIVACY.includes(pv.lastSeen as string) ? (pv.lastSeen as string) : 'everyone',
+            photo: PRIVACY.includes(pv.photo as string) ? (pv.photo as string) : 'everyone',
+          };
         }
         if (typeof b.block === 'string' && /^[A-Za-z0-9_]{3,24}$/.test(b.block.trim())) {
           // Cap the list: the account record is loaded on every auth
           // check, so unbounded growth would slow every request.
-          me.blocked = [...new Set([...(me.blocked || []), b.block.trim()])].slice(0, 500);
+          // Case-insensitive dedupe; at the cap the newest block
+          // wins (oldest rotates out) instead of silently dropping.
+          const nb = b.block.trim();
+          me.blocked = [...(me.blocked || []).filter((u) => u.toLowerCase() !== nb.toLowerCase()), nb].slice(-500);
         }
         if (typeof b.unblock === 'string') { const t = b.unblock.trim().toLowerCase(); me.blocked = (me.blocked || []).filter((u) => u.toLowerCase() !== t); }
         await this.state.storage.put(key, me);
@@ -552,9 +614,9 @@ export class AuthDurableObject {
       }
       if (!group) return json({ error: 'Could not allocate group. Retry.' }, 503);
       await this.state.storage.put(`group:${group.id}`, group);
-      await this.state.storage.put(`roomidx:${group.roomCode}`, { kind: 'group', id: group.id });
+      await this.state.storage.put(`roomidx:${group.roomCode}`, { kind: 'group', id: group.id, createdAt: Date.now() });
       await this.state.storage.put(`invite:${group.inviteCode}`, group.id);
-      if (requestId) await this.state.storage.put(`idem:${createdBy.toLowerCase()}:${requestId}`, { kind: 'group', id: group.id });
+      if (requestId) await this.state.storage.put(`idem:${createdBy.toLowerCase()}:${requestId}`, { kind: 'group', id: group.id, createdAt: Date.now() });
       return json({ group: viewGroup(group, createdBy) }, 201);
     }
     // Product model: public groups are discoverable and joinable by id
@@ -719,14 +781,32 @@ export class AuthDurableObject {
     // Phase 6: stories (24h) + bots
     if (url.pathname === '/stories' && request.method === 'GET') {
       if (!(await authUser())) return json({ error: 'Login required' }, 401);
-      const all = await this.state.storage.list<{ id: string; username: string; text: string; photo?: string; createdAt: number }>({ prefix: 'story:' });
+      // Single story (photo fetched on open): photos live under
+      // storyphoto:<id>, never in the list — the list used to return
+      // up to 200 x 400KB data URIs (~80MB worst case) to every client.
+      const wantId = url.searchParams.get('id') || '';
+      if (wantId) {
+        if (!/^story-[a-z0-9]{12}$/.test(wantId)) return json({ error: 'Story not found' }, 404);
+        const st = await this.state.storage.get<{ id: string; username: string; text: string; photo?: string; hasPhoto?: boolean; createdAt: number }>(`story:${wantId}`);
+        if (!st) return json({ error: 'Story not found' }, 404);
+        if (Date.now() - st.createdAt >= 24 * 3600_000) {
+          await this.state.storage.delete([`story:${wantId}`, `storyphoto:${wantId}`]);
+          return json({ error: 'Story not found' }, 404);
+        }
+        const photo = st.photo || (await this.state.storage.get<string>(`storyphoto:${wantId}`));
+        return json({ story: { id: st.id, username: st.username, text: st.text, photo, hasPhoto: Boolean(photo), createdAt: st.createdAt } });
+      }
+      const all = await this.state.storage.list<{ id: string; username: string; text: string; photo?: string; hasPhoto?: boolean; createdAt: number }>({ prefix: 'story:' });
       const stories = [];
       for (const [k, st] of all.entries()) {
-        if (Date.now() - st.createdAt >= 24 * 3600_000) await this.state.storage.delete(k); // sweep: expired stories are deleted, not just hidden
-        else stories.push(st);
+        if (Date.now() - st.createdAt >= 24 * 3600_000) {
+          await this.state.storage.delete([k, `storyphoto:${st.id}`]); // sweep: expired stories are deleted, not just hidden
+        } else {
+          stories.push({ id: st.id, username: st.username, text: st.text, hasPhoto: Boolean(st.hasPhoto || st.photo), createdAt: st.createdAt });
+        }
       }
       stories.sort((a, b) => b.createdAt - a.createdAt);
-      return json({ stories: stories.slice(0, 200) });
+      return json({ stories: stories.slice(0, 50) });
     }
     if (url.pathname === '/stories' && request.method === 'POST') {
       const me = await authUser();
@@ -738,13 +818,14 @@ export class AuthDurableObject {
       if (!this.creationLimiter.check(`story:${me.username.toLowerCase()}`).allowed) {
         return json({ error: 'Too many stories. Try later.' }, 429);
       }
-      const allStories = await this.state.storage.list<{ createdAt: number }>({ prefix: 'story:' });
+      const allStories = await this.state.storage.list<{ id: string; createdAt: number }>({ prefix: 'story:' });
       for (const [k, st] of allStories.entries()) {
-        if (Date.now() - st.createdAt >= 24 * 3600_000) await this.state.storage.delete(k);
+        if (Date.now() - st.createdAt >= 24 * 3600_000) await this.state.storage.delete([k, `storyphoto:${st.id}`]);
       }
-      const story = { id: `story-${randomCode('', 12).toLowerCase()}`, username: me.username, text, photo, createdAt: Date.now() };
+      const story = { id: `story-${randomCode('', 12).toLowerCase()}`, username: me.username, text, hasPhoto: Boolean(photo), createdAt: Date.now() };
       await this.state.storage.put(`story:${story.id}`, story);
-      return json({ story }, 201);
+      if (photo) await this.state.storage.put(`storyphoto:${story.id}`, photo);
+      return json({ story: { ...story, photo } }, 201);
     }
     // Channel registry (Phase 2): name, owner, subscribers, internal roomCode.
     if (url.pathname === '/channels' && request.method === 'GET') {
@@ -790,8 +871,8 @@ export class AuthDurableObject {
       }
       if (!channel) return json({ error: 'Could not allocate channel. Retry.' }, 503);
       await this.state.storage.put(`channel:${channel.id}`, channel);
-      await this.state.storage.put(`roomidx:${channel.roomCode}`, { kind: 'channel', id: channel.id });
-      if (requestId) await this.state.storage.put(`idem:${owner.toLowerCase()}:${requestId}`, { kind: 'channel', id: channel.id });
+      await this.state.storage.put(`roomidx:${channel.roomCode}`, { kind: 'channel', id: channel.id, createdAt: Date.now() });
+      if (requestId) await this.state.storage.put(`idem:${owner.toLowerCase()}:${requestId}`, { kind: 'channel', id: channel.id, createdAt: Date.now() });
       return json({ channel }, 201);
     }
     if (url.pathname === '/channels/subscribe' && request.method === 'POST') {
