@@ -439,7 +439,7 @@ export class RoomDurableObject {
       if (!this.isInitialized() || this.isExpired()) {
         return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
       }
-      type PollRecord = { id: string; question: string; options: string[]; votes: number[]; voters: Record<string, number>; createdBy: string; createdAt: number; clientRequestId?: string };
+      type PollRecord = { id: string; question: string; options: string[]; votes: number[]; voters: Record<string, number>; createdBy: string; createdAt: number; clientRequestId?: string; version?: number };
       // Idempotent create: a retry with the same client requestId (same
       // creator) returns the existing poll instead of a duplicate poll +
       // duplicate chatlog message. Dedupe window = retained polls (100).
@@ -450,7 +450,7 @@ export class RoomDurableObject {
           if (existing) return { poll: existing, duplicate: true };
         }
         const pollId = `poll-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        const poll: PollRecord = { id: pollId, question, options, votes: options.map(() => 0), voters: {}, createdBy: senderName, createdAt: Date.now(), ...(requestId ? { clientRequestId: requestId } : {}) };
+        const poll: PollRecord = { id: pollId, question, options, votes: options.map(() => 0), voters: {}, createdBy: senderName, createdAt: Date.now(), version: 0, ...(requestId ? { clientRequestId: requestId } : {}) };
         polls[pollId] = poll;
         const ids = Object.keys(polls);
         if (ids.length > 100) for (const id of ids.slice(0, ids.length - 100)) delete polls[id];
@@ -477,16 +477,21 @@ export class RoomDurableObject {
       const username = (request.headers.get('X-Username') || '').slice(0, 60);
       if (!username) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
       if (!this.userAllowed(username)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      // Same expiry/init guard as create: a vote accepted into an
+      // expired ephemeral room would vanish silently on alarm wipe.
+      if (!this.isInitialized() || this.isExpired()) {
+        return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+      }
       const b = (await request.json().catch(() => ({}))) as { pollId?: unknown; option?: unknown };
       const pollId = typeof b.pollId === 'string' ? b.pollId.slice(0, 80) : '';
       const option = typeof b.option === 'number' && Number.isInteger(b.option) ? b.option : -1;
       const result = await this.enqueueWrite(async () => {
-        const polls = (await this.state.storage.get<Record<string, { id: string; options: string[]; votes: number[]; voters: Record<string, number> }>>('polls')) || {};
+        const polls = (await this.state.storage.get<Record<string, { id: string; options: string[]; votes: number[]; voters: Record<string, number>; version?: number }>>('polls')) || {};
         const poll = polls[pollId];
         if (!poll || option < 0 || option >= poll.options.length) return null;
         const prev = poll.voters[username];
         if (prev !== undefined && prev !== option) poll.votes[prev] = Math.max(0, poll.votes[prev] - 1);
-        if (prev !== option) poll.votes[option] += 1;
+        if (prev !== option) { poll.votes[option] += 1; poll.version = (poll.version || 0) + 1; }
         poll.voters[username] = option;
         polls[pollId] = poll;
         await this.state.storage.put('polls', polls);
@@ -495,7 +500,8 @@ export class RoomDurableObject {
       const poll = result;
       if (!poll) return new Response(JSON.stringify({ error: 'Invalid vote' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       const totalVotes = poll.votes.reduce((a, v) => a + v, 0);
-      this.broadcast({ type: 'poll-update', pollId, votes: poll.votes, totalVotes });
+      await this.touchActivity();
+      this.broadcast({ type: 'poll-update', pollId, votes: poll.votes, totalVotes, version: poll.version || 0 });
       return new Response(JSON.stringify({ poll, totalVotes }), { headers: { 'Content-Type': 'application/json' } });
     }
 
