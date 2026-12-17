@@ -22,6 +22,14 @@ export default function App() {
   const [displayName, setDisplayName] = useState<string>(() => safeGet('local', 'voidchat-user') || '');
   const [authed, setAuthed] = useState<boolean>(() => Boolean(safeGet('local', 'voidchat-user')));
   const [participantId, setParticipantId] = useState<string>('');
+  const newParticipantId = () => {
+    // Fresh per account: the previous account's id in the same tab made
+    // its messages/reactions look like the new account's own.
+    const id = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    setParticipantId(id);
+  };
   const [chatKind, setChatKind] = useState<'chat' | 'channel' | 'saved'>('chat');
   const [chatTitle, setChatTitle] = useState<string>('');
   const [chatSubtitle, setChatSubtitle] = useState<string>('');
@@ -59,6 +67,7 @@ export default function App() {
           // Session expiry is an exit path too: purge drafts/scheduled/
           // mute/invite so nothing leaks to the next account here.
           purgeUserStorage();
+          newParticipantId();
           setAuthed(false);
         }
       });
@@ -178,6 +187,7 @@ export default function App() {
     return (
       <ToastProvider>
         <AuthPage onAuth={(name) => {
+          newParticipantId();
           setDisplayName(name); setAuthed(true);
           const invite = safeGet('session', 'voidchat-pending-invite');
           if (invite) {
