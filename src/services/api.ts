@@ -553,7 +553,7 @@ export async function groupByInvite(code: string): Promise<ChatGroup> {
 }
 
 /** Phase 6: stories. */
-export interface Story { id: string; username: string; text: string; photo?: string; createdAt: number }
+export interface Story { id: string; username: string; text: string; photo?: string; hasPhoto?: boolean; createdAt: number }
 function asStory(v: unknown): Story | null {
   if (!isRecord(v) || typeof v.id !== 'string' || typeof v.username !== 'string') return null;
   return {
@@ -561,6 +561,7 @@ function asStory(v: unknown): Story | null {
     username: v.username,
     text: typeof v.text === 'string' ? v.text : '',
     photo: typeof v.photo === 'string' ? v.photo : undefined,
+    hasPhoto: v.hasPhoto === true || typeof v.photo === 'string',
     createdAt: isFiniteNumber(v.createdAt) ? v.createdAt : 0,
   };
 }
@@ -568,6 +569,11 @@ export async function listStories(): Promise<Story[]> {
   const data = await apiJson('/api/stories');
   const stories = isRecord(data) && Array.isArray(data.stories) ? data.stories : [];
   return stories.map(asStory).filter((x): x is Story => x !== null);
+}
+/** Photo is fetched only when a story is opened (list is metadata). */
+export async function getStory(id: string): Promise<Story | null> {
+  const data = await apiJson(`/api/stories?id=${encodeURIComponent(id)}`);
+  return asStory(isRecord(data) ? data.story : undefined);
 }
 export async function postStory(text: string, photo?: string): Promise<Story> {
   const data = await apiJson('/api/stories', { method: 'POST', body: JSON.stringify({ text, photo }) });
