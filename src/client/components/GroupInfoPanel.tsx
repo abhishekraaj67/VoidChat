@@ -124,7 +124,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
         </div>
 
         {/* Telegram Shared Content Tabs */}
-        <div className="flex border-b border-black/30 px-3 text-xs font-medium bg-[#17212B]" role="tablist" aria-label="Shared content">
+        <div className="flex border-b border-black/30 px-3 text-xs font-medium bg-[#17212B] overflow-x-auto no-scrollbar" role="tablist" aria-label="Shared content">
           {([
             ['info', 'Info'],
             ['media', `Media (${shared.media.length})`],
@@ -138,7 +138,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
               role="tab"
               aria-selected={tab === id}
               onClick={() => setTab(id)}
-              className={`px-2.5 py-2.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-2.5 py-2.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 tab === id ? 'border-[#3390EC] text-[#6AB3F3]' : 'border-transparent text-[#8B9BAB] hover:text-white'
               }`}
             >

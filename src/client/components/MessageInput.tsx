@@ -95,6 +95,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const [sendOptionsOpen, setSendOptionsOpen] = useState(false);
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState('');
+  const [pollError, setPollError] = useState('');
   const [scheduledNote, setScheduledNote] = useState('');
   const sendRef = useRef(onSendMessage); sendRef.current = onSendMessage;
   const disabledRef = useRef(disabled); disabledRef.current = disabled;
@@ -291,7 +292,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
     const ext = file.name.split('.').pop()?.toLowerCase() || '';
     if ((file.type && !ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) || !ALLOWED_FILE_EXTENSIONS.has(ext)) {
-      setFileError('Unsupported file type. Allowed formats: JPG, PNG, WEBP, GIF, PDF, TXT.');
+      setFileError('Unsupported file type. Allowed formats: JPG, PNG, WEBP, GIF, PDF, TXT, MP3, WAV, OGG, M4A, WEBM.');
       return;
     }
 
@@ -738,10 +739,11 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               <div className="text-[11px] text-[#8B9BAB] mt-1">Built-in animated GIF set (free, no external pack)</div>
             </div>}
             {panel === 'poll' && <div className="space-y-2">
-              <input value={pollQ} onChange={(e) => setPollQ(e.target.value)} placeholder="Poll question" className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
-              <textarea value={pollOpts} onChange={(e) => setPollOpts(e.target.value)} placeholder={'Options, one per line'} rows={3} className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
+              <input value={pollQ} onChange={(e) => { setPollQ(e.target.value); setPollError(''); }} placeholder="Poll question" aria-label="Poll question" maxLength={200} className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
+              <textarea value={pollOpts} onChange={(e) => { setPollOpts(e.target.value); setPollError(''); }} placeholder={'Options, one per line (2-10)'} aria-label="Poll options, one per line" rows={3} className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
+              {pollError && <p role="alert" className="text-xs text-rose-300">{pollError}</p>}
               <button type="button" disabled={disabled} className="bg-[#3390EC] rounded-full px-4 py-1.5 text-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                onClick={() => { const opts = pollOpts.split('\n').map((o) => o.trim()).filter(Boolean); if (!disabled && pollQ.trim() && opts.length >= 2 && onCreatePoll) { onCreatePoll(pollQ.trim(), opts); setPollQ(''); setPollOpts(''); setPanel(null); } }}>Create poll</button>
+                onClick={() => { const opts = pollOpts.split('\n').map((o) => o.trim()).filter(Boolean); if (disabled) return; if (!pollQ.trim()) { setPollError('Add a question first.'); return; } if (opts.length < 2) { setPollError('Add at least 2 options, one per line.'); return; } if (opts.length > 10) { setPollError('A poll can have at most 10 options.'); return; } if (!onCreatePoll) { setPollError('Polls are not available in this chat.'); return; } onCreatePoll(pollQ.trim(), opts); setPollQ(''); setPollOpts(''); setPollError(''); setPanel(null); }}>Create poll</button>
             </div>}
           </div>
         )}

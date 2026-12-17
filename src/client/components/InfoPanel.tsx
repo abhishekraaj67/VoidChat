@@ -80,6 +80,16 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.5',
+    date: '18 December 2026',
+    notes: [
+      'Create poll now explains what is missing (question or at least 2 options) instead of doing nothing when tapped',
+      'Light mode: warning and error text and the pinned-message bar stay readable; Group info tabs scroll sideways on narrow phones instead of clipping',
+      'Login timeouts show a clear connection message; story photo and profile load failures say so instead of loading forever',
+      'Forwarded and poll status notes clear themselves after a few seconds instead of staying above the composer',
+    ],
+  },
+  {
     version: '1.2.4',
     date: '17 December 2026',
     notes: [
