@@ -4,6 +4,7 @@
 
 import { RoomInfoResponse, RoomMode } from '../types/protocol.ts';
 import { normalizeRoomCode } from '../utils/room-code.ts';
+import { purgeUserStorage, safeGet } from '../utils/storage.ts';
 
 export interface CreateRoomResponse {
   roomCode: string;
@@ -94,7 +95,7 @@ async function fetchWithTimeout(input: string, init: RequestInit): Promise<Respo
 function authHeaders(): Record<string, string> {
   let token = '';
   try {
-    token = typeof localStorage !== 'undefined' ? localStorage.getItem('voidchat-token') || '' : '';
+    token = safeGet('local', 'voidchat-token') || '';
   } catch {
     token = '';
   }
@@ -405,37 +406,60 @@ export async function getStoredAttachment(roomCode: string, ref: string, chunks:
 }
 
 /** Phase 3: polls. */
-export interface ChatPoll { id: string; question: string; options: string[]; votes: number[]; voters: Record<string, number>; createdBy: string }
+export interface ChatPoll { id: string; question: string; options: string[]; votes: number[]; voters: Record<string, number>; createdBy: string; version: number }
 function asPoll(v: unknown): ChatPoll | null {
   if (!isRecord(v) || typeof v.id !== 'string' || typeof v.question !== 'string') return null;
   return {
     id: v.id,
     question: v.question,
     options: stringArray(v.options),
-    votes: Array.isArray(v.votes) ? v.votes.filter(isFiniteNumber) : [],
+    votes: Array.isArray(v.votes) ? v.votes.map((n) => (isFiniteNumber(n) ? n : 0)) : [],
     voters: isRecord(v.voters)
       ? Object.fromEntries(Object.entries(v.voters).filter(([, n]) => isFiniteNumber(n)) as Array<[string, number]>)
       : {},
     createdBy: typeof v.createdBy === 'string' ? v.createdBy : '',
+    version: isFiniteNumber(v.version) ? v.version : 0,
   };
 }
 export async function createPoll(roomCode: string, question: string, options: string[], _senderName?: string, _senderId?: string, requestId?: string): Promise<ChatPoll> {
   const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/poll`, { method: 'POST', body: JSON.stringify({ question, options, requestId }) });
   const poll = asPoll(isRecord(data) ? data.poll : undefined);
   if (!poll) throw new ApiError('Server returned an invalid response (no poll).');
+  invalidatePolls(roomCode);
   return poll;
 }
 export async function votePoll(roomCode: string, pollId: string, option: number, _username?: string): Promise<ChatPoll> {
   const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/poll-vote`, { method: 'POST', body: JSON.stringify({ pollId, option }) });
   const poll = asPoll(isRecord(data) ? data.poll : undefined);
   if (!poll) throw new ApiError('Server returned an invalid response (no poll).');
+  invalidatePolls(roomCode);
   return poll;
 }
-export async function listPolls(roomCode: string): Promise<ChatPoll[]> {
-  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/polls`);
-  const polls = isRecord(data) && Array.isArray(data.polls) ? data.polls : [];
-  return polls.map(asPoll).filter((p): p is ChatPoll => p !== null);
+// Every PollCard mounts its own fetch; without coalescing a chat with
+// 30 polls fires 30 identical /polls requests and exhausts the rate
+// bucket. One in-flight request + 5s cache per room; vote/create and
+// forced refetch (WS reconnect) bypass.
+const pollsCache = new Map<string, { at: number; polls: ChatPoll[] }>();
+const pollsInflight = new Map<string, Promise<ChatPoll[]>>();
+export async function listPolls(roomCode: string, force = false): Promise<ChatPoll[]> {
+  const code = normalizeRoomCode(roomCode);
+  if (!force) {
+    const hit = pollsCache.get(code);
+    if (hit && Date.now() - hit.at < 5000) return hit.polls;
+    const pending = pollsInflight.get(code);
+    if (pending) return pending;
+  }
+  const req = (async () => {
+    const data = await apiJson(`/api/rooms/${code}/polls`);
+    const polls = isRecord(data) && Array.isArray(data.polls) ? data.polls : [];
+    const parsed = polls.map(asPoll).filter((p): p is ChatPoll => p !== null);
+    pollsCache.set(code, { at: Date.now(), polls: parsed });
+    return parsed;
+  })();
+  pollsInflight.set(code, req);
+  try { return await req; } finally { if (pollsInflight.get(code) === req) pollsInflight.delete(code); }
 }
+function invalidatePolls(roomCode: string): void { pollsCache.delete(normalizeRoomCode(roomCode)); }
 
 /** Phase 4: profile / privacy / blocked / sessions / 2FA. */
 export interface Profile { username: string; displayName: string; bio: string; photo: string; emojiStatus: string; privacy: { lastSeen: string; photo: string }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number }
@@ -498,16 +522,9 @@ export async function regenerateRecoveryCodes(code: string, password: string): P
 export async function disable2fa(code: string, password: string): Promise<void> { await apiJson('/api/2fa/disable', { method: 'POST', body: JSON.stringify({ code, password }) }); }
 export async function logout(): Promise<void> {
   await apiJson('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => undefined);
-  // Shared-browser safety: drafts + scheduled messages must not leak to
-  // the next account that logs in on this device.
-  try {
-    for (const store of [localStorage, sessionStorage]) {
-      for (let i = store.length - 1; i >= 0; i -= 1) {
-        const k = store.key(i);
-        if (k && (k.startsWith('voidchat-draft:') || k.startsWith('voidchat-scheduled') || k.startsWith('voidchat-secure:'))) store.removeItem(k);
-      }
-    }
-  } catch { /* storage unavailable */ }
+  // Shared-browser safety: drafts/scheduled/mute/list/invite must not
+  // leak to the next account that logs in on this device.
+  purgeUserStorage();
 }
 
 /** Phase 5: group management. */
