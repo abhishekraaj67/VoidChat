@@ -267,7 +267,7 @@ export async function getRoomHistory(code: string, opts?: { limit?: number; befo
   };
 }
 
-export interface ChatGroup { id: string; name: string; createdBy: string; members: string[]; memberCount?: number; roomCode: string; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string; visibility?: 'public' | 'private' }
+export interface ChatGroup { id: string; name: string; createdBy: string; members: string[]; memberCount?: number; roomCode: string; admins?: string[]; onlyAdminsPost?: boolean; topics?: string[]; inviteCode?: string; visibility?: 'public' | 'private'; banned?: string[] }
 async function apiJson(path: string, init?: RequestInit): Promise<unknown> {
   let res: Response;
   try {
@@ -322,6 +322,7 @@ function asGroup(v: unknown): ChatGroup | null {
     topics: stringArray(v.topics),
     inviteCode: typeof v.inviteCode === 'string' ? v.inviteCode : undefined,
     visibility: v.visibility === 'private' ? 'private' : 'public',
+    banned: stringArray(v.banned),
   };
 }
 function asChannel(v: unknown): ChatChannel | null {
