@@ -240,14 +240,50 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     }
   }, [activeMatchMessageId]);
 
-  const scrollToMessage = (messageId: string) => {
-    const el = document.getElementById(`msg-container-${messageId}`);
+  // Reply-quote jump: the quoted original may sit in an older history
+  // page that is not loaded yet — tapping used to do nothing at all.
+  // Load older pages (bounded) until it renders; if it still is not
+  // there, say so instead of a silent dead click.
+  const [jumpNote, setJumpNote] = useState('');
+  const jumpNoteTimer = useRef<number | undefined>(undefined);
+  const jumpingRef = useRef(false);
+  const hasMoreRef = useRef(hasMoreHistory);
+  hasMoreRef.current = hasMoreHistory;
+  const onLoadOlderRef = useRef(onLoadOlder);
+  onLoadOlderRef.current = onLoadOlder;
+  const showJumpNote = (text: string) => {
+    window.clearTimeout(jumpNoteTimer.current);
+    setJumpNote(text);
+    if (text) jumpNoteTimer.current = window.setTimeout(() => setJumpNote(''), 5000);
+  };
+  const scrollToMessage = async (messageId: string) => {
+    if (!messageId || jumpingRef.current) return;
+    const find = () => document.getElementById(`msg-container-${messageId}`);
+    let el = find();
+    if (!el && onLoadOlderRef.current) {
+      jumpingRef.current = true;
+      showJumpNote('Loading the original message…');
+      try {
+        for (let page = 0; page < 5 && !el && hasMoreRef.current; page++) {
+          await onLoadOlderRef.current();
+          // Let the prepended page render before looking again.
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          el = find();
+        }
+      } catch { /* fall through to the not-found note */ }
+      jumpingRef.current = false;
+    }
     if (el) {
+      showJumpNote('');
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el.classList.add('ring-2', 'ring-[#3390EC]', 'bg-[#3390EC]/10');
       setTimeout(() => {
         el.classList.remove('ring-2', 'ring-[#3390EC]', 'bg-[#3390EC]/10');
       }, 1500);
+    } else {
+      showJumpNote(hasMoreRef.current
+        ? 'Original message is further up — scroll up to load more history, then tap the quote again.'
+        : 'Original message could not be found — it may have been deleted.');
     }
   };
 
@@ -317,6 +353,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       {(loadingOlderHistory || (hasMoreHistory && timeline.length > 0)) && (
         <div className="flex justify-center py-2" role="status" aria-label={loadingOlderHistory ? 'Loading older messages' : 'Older messages available'}>
           <span className="text-xs text-[#8B9BAB]">{loadingOlderHistory ? 'Loading older messages…' : 'Scroll up for older messages'}</span>
+        </div>
+      )}
+
+      {jumpNote && (
+        <div className="sticky top-0 z-10 flex justify-center py-1" role="status">
+          <span className="text-xs text-[#6AB3F3] bg-[#17212B] border border-[#242F3D] rounded-full px-3 py-1 shadow">{jumpNote}</span>
         </div>
       )}
 

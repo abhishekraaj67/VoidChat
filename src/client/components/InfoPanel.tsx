@@ -80,6 +80,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.7',
+    date: '18 December 2026',
+    notes: [
+      'Tapping a reply quote now loads older history until the original message appears — and says so clearly if it was deleted, instead of doing nothing',
+      'Tapping a pinned message that is not in the loaded history now explains what to do instead of a silent dead click',
+    ],
+  },
+  {
     version: '1.2.6',
     date: '18 December 2026',
     notes: [
