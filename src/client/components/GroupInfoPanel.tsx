@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { clearChatHistory, listGroups, manageGroup, ChatGroup } from '../../services/api.ts';
+import { clearChatHistory, listGroups, listUsers, manageGroup, ChatGroup } from '../../services/api.ts';
 import { TimelineItem } from '../../types/protocol.ts';
 import { VoiceNotePlayer } from './VoiceNotePlayer.tsx';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
@@ -46,6 +46,9 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   const [group, setGroup] = useState<ChatGroup | null>(null);
   const [tab, setTab] = useState<InfoTab>('info');
   const [addName, setAddName] = useState('');
+  const [addResults, setAddResults] = useState<string[]>([]);
+  const [addSearchError, setAddSearchError] = useState(false);
+  const [addSearching, setAddSearching] = useState(false);
   const [topic, setTopic] = useState('');
   const [note, setNote] = useState('');
   const [confirm, setConfirm] = useState<{ title: string; description: string; confirmLabel: string; run: () => void } | null>(null);
@@ -88,6 +91,27 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   }, [messages]);
 
   const isAdmin = Boolean(group && (group.createdBy === username || (group.admins || []).includes(username)));
+  // Add-member autocomplete: same username search as New Chat. Members,
+  // banned users, yourself and bots never appear; a failed search says so
+  // instead of looking like "no such user".
+  useEffect(() => {
+    let alive = true;
+    const q = addName.trim();
+    if (!isAdmin || !group || !q) { setAddResults([]); setAddSearchError(false); setAddSearching(false); return; }
+    setAddSearching(true);
+    const t = setTimeout(() => {
+      listUsers(q)
+        .then((u) => {
+          if (!alive) return;
+          const taken = new Set([...group.members, ...(group.banned || []), username].map((x) => x.toLowerCase()));
+          setAddResults(u.filter((x) => !taken.has(x.toLowerCase()) && !x.endsWith('_bot')));
+          setAddSearchError(false);
+        })
+        .catch(() => { if (alive) { setAddResults([]); setAddSearchError(true); } })
+        .finally(() => { if (alive) setAddSearching(false); });
+    }, 200);
+    return () => { alive = false; clearTimeout(t); };
+  }, [addName, isAdmin, group, username]);
   const invite = group?.inviteCode ? `${window.location.origin}/?invite=${group.inviteCode}` : '';
   const heading = group ? group.name : chatTitle || (chatKind === 'channel' ? 'Channel info' : chatKind === 'saved' ? 'Saved Messages' : 'Chat info');
 
@@ -199,9 +223,30 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                   ))}
                   <h4 className="font-medium text-sm mt-3 mb-1">Add member</h4>
                   {isAdmin ? (
-                    <div className="flex gap-2">
-                      <input value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="Username" aria-label="Add member username" className="flex-1 min-w-0 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                      <button type="button" disabled={actBusy} className="bg-[#3390EC] rounded-xl px-3 cursor-pointer disabled:opacity-50" onClick={() => { const name = addName.trim(); if (name) void act('add', name).then((ok) => { if (ok) setAddName(''); }); }}>Add</button>
+                    <div>
+                      <div className="flex gap-2">
+                        <input value={addName} onChange={(e) => setAddName(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const name = addName.trim(); if (name) void act('add', name).then((ok) => { if (ok) setAddName(''); }); } }}
+                          placeholder="Search username to add" aria-label="Add member username" className="flex-1 min-w-0 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                        <button type="button" disabled={actBusy || !addName.trim()} className="bg-[#3390EC] rounded-xl px-3 cursor-pointer disabled:opacity-50" onClick={() => { const name = addName.trim(); if (name) void act('add', name).then((ok) => { if (ok) setAddName(''); }); }}>Add</button>
+                      </div>
+                      {addSearchError && <p role="alert" className="text-xs text-red-400 mt-1.5">Search failed — check your connection and try again.</p>}
+                      {!addSearchError && addName.trim() && !addSearching && addResults.length === 0 && (
+                        <p className="text-xs text-[#8B9BAB] mt-1.5">No matching user to add.</p>
+                      )}
+                      {addResults.length > 0 && (
+                        <div className="mt-1.5 max-h-40 overflow-y-auto rounded-xl bg-[#0E1621]/60 p-1">
+                          {addResults.map((u) => (
+                            <button key={u} type="button" disabled={actBusy} aria-label={`Add ${u} to group`}
+                              onClick={() => void act('add', u, undefined, `${u} added ✓`).then((ok) => { if (ok) setAddName(''); })}
+                              className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-[#202B36] cursor-pointer text-left disabled:opacity-50">
+                              <span className="tc-avatar w-8 h-8 rounded-full shrink-0 bg-[#3390EC] flex items-center justify-center text-xs font-bold">{u.slice(0, 2).toUpperCase()}</span>
+                              <span className="flex-1 truncate text-sm">{u}</span>
+                              <span className="text-xs text-[#6AB3F3] shrink-0">Add</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <p className="text-xs text-[#8B9BAB]">Only admins can add members and view the invite link. Ask an admin to add someone.</p>

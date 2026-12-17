@@ -80,6 +80,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.3',
+    date: '17 December 2026',
+    notes: [
+      'Group info Add member now searches usernames as you type — tap a person to add them; existing and banned members never appear',
+      'If a people search fails, the app now says so instead of looking like nobody exists',
+    ],
+  },
+  {
     version: '1.2.2',
     date: '17 December 2026',
     notes: [
