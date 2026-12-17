@@ -96,7 +96,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
       <div ref={trapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={heading} className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[85dvh] sm:max-h-[82vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center px-5 pt-4 pb-3 border-b border-black/30">
           <h2 className="font-semibold text-lg truncate">{heading}</h2>
-          <button type="button" aria-label="Close info" onClick={onClose} className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer">✕</button>
+          <button type="button" aria-label="Close group info" onClick={onClose} className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
 
         {/* Telegram Shared Content Tabs */}

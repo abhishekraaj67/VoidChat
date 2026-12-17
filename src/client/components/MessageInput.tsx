@@ -700,7 +700,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             </label>
             <button type="button" onClick={() => setSilent((v) => !v)} disabled={disabled} aria-label={silent ? 'Silent on' : 'Send silently'} aria-pressed={silent}
               className={`flex items-center gap-1.5 cursor-pointer ${silent ? 'text-[#3390EC]' : 'hover:text-white'}`}><BellOff className="w-[18px] h-[18px]" /> Silent</button>
-            <button type="button" onClick={() => setSendOptionsOpen(false)} aria-label="Close send options" className="ml-auto hover:text-white cursor-pointer px-1">✕</button>
+            <button type="button" onClick={() => setSendOptionsOpen(false)} aria-label="Close send options" className="ml-auto hover:text-white cursor-pointer px-1"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
           </div>
         )}
         {scheduledNote && <div className="mb-1 text-[11px] text-[#8B9BAB]">🕐 {scheduledNote}</div>}
@@ -718,7 +718,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                   {label}
                 </button>
               ))}
-              <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer px-2">✕</button>
+              <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer px-2"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
             {panel === 'emoji' && <div className="grid grid-cols-8 gap-1 text-2xl">
               {['😀','😂','❤️','👍','🔥','🎉','😮','😢','🙏','👏','💯','🚀','⭐','🍕','⚽','🎵','😎','🤔','👀','✅','❌','🙌','💪','🌙'].map((e) => (
@@ -809,7 +809,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                   ? isViewOnce
                     ? 'Add a caption...'
                     : 'Add file caption...'
-                  : chatKind === 'channel' ? 'Silent broadcast...' : 'Message'
+                  : chatKind === 'channel' ? 'Write a broadcast message...' : 'Message'
               }
               className="flex-1 min-w-0 bg-transparent text-white text-base leading-[21px] placeholder-[#8B9BAB] focus:outline-none resize-none px-1 py-2 min-h-[40px] max-h-[160px] self-center disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Message"
             />

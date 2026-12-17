@@ -80,6 +80,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.1',
+    date: '17 December 2026',
+    notes: [
+      'Close buttons now use a crisp icon everywhere instead of a text glyph that some phones showed as an empty box',
+      'New group form no longer clips the Cancel button on narrow screens; channel composer placeholder and remaining error copy are clear English',
+    ],
+  },
+  {
     version: '1.2.0',
     date: '17 December 2026',
     notes: [
@@ -248,7 +256,7 @@ export const InfoPanel: React.FC<{
           )}
           <h2 className="font-semibold text-[17px] flex-1">{TITLES[section]}</h2>
           <button type="button" onClick={onClose} aria-label="Close"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer">✕</button>
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
 
         <div className="flex-1 overflow-auto select-text break-words">
