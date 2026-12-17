@@ -1687,7 +1687,7 @@ export function useRoomSocket({
         messageType: (m.attachment ? 'file' : 'text') as 'file' | 'text',
         isVoiceNote: m.isVoiceNote, voiceDurationSec: m.voiceDurationSec,
         isEdited: m.isEdited === true, isDeleted: m.deleted === true,
-        pendingAttachment: m.attachment || undefined,
+        pendingAttachment: m.deleted ? undefined : m.attachment || undefined,
         timestamp: m.timestamp,
         // displayName here is the account username; also accept the
         // ephemeral participantId for same-tab stored posts.
@@ -1698,7 +1698,7 @@ export function useRoomSocket({
     if (fresh.length > 0) {
       updateTimeline((prev) => [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp));
       for (const m of history) {
-        if (!m.attachment || existingIds.has(m.messageId)) continue;
+        if (!m.attachment || m.deleted || existingIds.has(m.messageId)) continue;
         loadStoredAttachment(m.messageId, m.attachment, code);
       }
     }
