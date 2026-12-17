@@ -89,12 +89,25 @@ export async function secureSet(key: string, value: unknown): Promise<void> {
   localStorage.setItem(key, JSON.stringify({ v: 2, iv: b64(iv), data: b64(cipher) }));
 }
 
-export async function secureGet<T>(key: string): Promise<T | null> {
-  const raw = localStorage.getItem(key);
-  if (!raw) return null;
+export type SecureGetResult<T> = { ok: true; value: T | null } | { ok: false; value: null };
+
+/**
+ * Distinguishes "nothing stored" (ok, null) from "could not read"
+ * (not ok). Callers doing read-modify-write MUST abort on !ok —
+ * treating a decrypt/storage error as an empty queue and writing back
+ * silently deletes every other pending item.
+ */
+export async function secureGetResult<T>(key: string): Promise<SecureGetResult<T>> {
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(key);
+  } catch {
+    return { ok: false, value: null };
+  }
+  if (!raw) return { ok: true, value: null };
   try {
     const parsed = JSON.parse(raw) as { v?: number; iv?: string; data?: string };
-    if ((parsed.v !== 1 && parsed.v !== 2) || !parsed.iv || !parsed.data) return null; // legacy plaintext: caller migrates
+    if ((parsed.v !== 1 && parsed.v !== 2) || !parsed.iv || !parsed.data) return { ok: false, value: null }; // legacy/corrupt: never overwrite blind
     const cryptoKey = await deviceKey();
     const plain = await crypto.subtle.decrypt(
       {
@@ -106,8 +119,13 @@ export async function secureGet<T>(key: string): Promise<T | null> {
       cryptoKey,
       unb64(parsed.data) as BufferSource
     );
-    return JSON.parse(new TextDecoder().decode(plain)) as T;
+    return { ok: true, value: JSON.parse(new TextDecoder().decode(plain)) as T };
   } catch {
-    return null;
+    return { ok: false, value: null };
   }
+}
+
+export async function secureGet<T>(key: string): Promise<T | null> {
+  const r = await secureGetResult<T>(key);
+  return r.ok ? r.value : null;
 }
