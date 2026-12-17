@@ -19,10 +19,10 @@ export function fakeState() {
         delete: async (k: string | string[]) =>
           Array.isArray(k) ? k.filter((x) => map.delete(x)).length : map.delete(k),
         deleteAll: async () => { map.clear(); },
-        list: async (o?: { prefix?: string; limit?: number; startAfter?: string }) =>
+        list: async (o?: { prefix?: string; limit?: number; startAfter?: string; end?: string; reverse?: boolean }) =>
           new Map([...map.entries()]
-            .filter(([k]) => (!o?.prefix || k.startsWith(o.prefix)) && (!o?.startAfter || k > o.startAfter))
-            .sort(([a], [b]) => (a < b ? -1 : 1))
+            .filter(([k]) => (!o?.prefix || k.startsWith(o.prefix)) && (!o?.startAfter || k > o.startAfter) && (!o?.end || k < o.end))
+            .sort(([a], [b]) => (a < b ? -1 : 1) * (o?.reverse ? -1 : 1))
             .slice(0, o?.limit ?? Number.POSITIVE_INFINITY)
             .map(([k, v]) => [k, structuredClone(v)] as const)),
         setAlarm: async (t: number) => { alarm = t; },
