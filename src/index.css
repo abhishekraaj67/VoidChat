@@ -102,6 +102,7 @@ html[data-theme="light"] [class~="bg-[#242F3D]"],
 html[data-theme="light"] [class~="bg-[#202B36]"],
 html[data-theme="light"] [class~="bg-[#121B24]/90"],
 html[data-theme="light"] [class~="bg-slate-800"] { background-color: #EEF2F5 !important; }
+html[data-theme="light"] [class~="hover:bg-[#1B2836]"]:hover,
 html[data-theme="light"] [class~="hover:bg-[#202B36]"]:hover,
 html[data-theme="light"] [class~="hover:bg-[#242F3D]"]:hover,
 html[data-theme="light"] [class~="hover:bg-[#17212B]"]:hover,
@@ -155,10 +156,12 @@ html[data-theme="light"] .tc-sender-name { color: color-mix(in srgb, var(--sende
 /* Own bubble stays dark blue in both themes: lighten instead. */
 html[data-theme] [class~="bg-[#2B5278]"] .tc-sender-name { color: color-mix(in srgb, var(--sender, #6AB3F3) 40%, white); }
 html[data-theme="light"] .text-rose-400, html[data-theme="light"] .text-rose-300,
+html[data-theme="light"] [class~="text-rose-300/80"],
 html[data-theme="light"] .text-rose-200, html[data-theme="light"] .text-red-400,
 html[data-theme="light"] [class~="hover:text-rose-300"]:hover,
 html[data-theme="light"] [class~="hover:text-rose-400"]:hover { color: #C81E3F !important; }
 html[data-theme="light"] .text-amber-400, html[data-theme="light"] .text-amber-300,
+html[data-theme="light"] [class~="text-amber-400/90"],
 html[data-theme="light"] [class~="hover:text-amber-300"]:hover { color: #96600F !important; }
 html[data-theme="light"] .text-emerald-400 { color: #0B7A55 !important; }
 html[data-theme="light"] .text-cyan-300, html[data-theme="light"] .text-cyan-400 { color: #0E7490 !important; }
@@ -191,6 +194,7 @@ html[data-theme="light"] :is([class~="bg-black/85"], [class~="backdrop-blur-xl"]
   [class~="text-[#8B9BAB]"] { color: #8B9BAB !important; }
 html[data-theme="light"] [class~="bg-black/85"] .text-slate-400 { color: #94A3B8 !important; }
 html[data-theme="light"] [class~="bg-black/85"] .text-slate-200 { color: #E2E8F0 !important; }
+html[data-theme="light"] [class~="backdrop-blur-xl"] [class~="text-amber-400/90"] { color: rgb(251 191 36 / .9) !important; }
 html[data-theme="light"] [class~="bg-black/85"] [class~="bg-slate-800"] { background-color: #1E293B !important; }
 
 /* Telegram Desktop dark doodle wallpaper */
