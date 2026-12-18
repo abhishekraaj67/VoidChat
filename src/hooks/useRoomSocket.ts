@@ -1493,8 +1493,13 @@ export function useRoomSocket({
 
   const enqueueServerFrame = useCallback(
     (frame: ServerMessage) => {
-      if (inboundDepthRef.current >= MAX_INBOUND_QUEUE && frame.type !== 'message') {
-        return; // shed typing/presence load before it backlogs the tab
+      // Shed only ephemeral frames under flood; real messages and control
+      // frames (stored-message, error, room-expired, history-cleared,
+      // poll-update) must never drop silently with no resync.
+      if (inboundDepthRef.current >= MAX_INBOUND_QUEUE &&
+        (frame.type === 'typing' || frame.type === 'pong' ||
+         frame.type === 'peer-joined' || frame.type === 'peer-left')) {
+        return;
       }
       inboundDepthRef.current += 1;
       inboundQueueRef.current = inboundQueueRef.current
