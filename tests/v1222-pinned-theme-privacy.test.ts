@@ -50,12 +50,12 @@ describe('v1.2.22 theme-init + privacy honesty + block gate', () => {
   it('delete-message joins the personal block gate', () => {
     expect(read('worker/index.ts')).toContain("action === 'delete-message' || action === 'clear-history'");
   });
-  it('version is 1.2.27 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.27'");
-    expect(read('package.json')).toContain('"version": "1.2.27"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.27');
+  it('version is 1.2.28 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.28'");
+    expect(read('package.json')).toContain('"version": "1.2.28"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.28');
     const info = read('src/client/components/InfoPanel.tsx');
-    expect(info).toContain("version: '1.2.27'");
+    expect(info).toContain("version: '1.2.28'");
     expect(info.match(/version: '1\.2\.22'/g)).toHaveLength(1);
     expect(info).toContain("version: '1.2.21'");
   });
