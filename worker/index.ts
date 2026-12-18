@@ -72,12 +72,19 @@ function isOriginAllowed(origin: string | null, url: URL): boolean {
 type AuthInfo = { username: string; blocked: string[] };
 async function verifyAuth(request: Request, env: Env): Promise<AuthInfo | null> {
   const stub = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
-  const res = await stub.fetch(new Request('https://do/verify', {
-    headers: {
-      Authorization: request.headers.get('Authorization') || '',
-      Cookie: request.headers.get('Cookie') || '',
-    },
-  }));
+  let res: Response;
+  try {
+    res = await stub.fetch(new Request('https://do/verify', {
+      headers: {
+        Authorization: request.headers.get('Authorization') || '',
+        Cookie: request.headers.get('Cookie') || '',
+      },
+    }));
+  } catch (err) {
+    // Auth DO throw (restart/overload) = unauthenticated, never a 500.
+    console.error(JSON.stringify({ level: 'error', event: 'verify_auth_failed', error: String(err) }));
+    return null;
+  }
   if (!res.ok) return null;
   return (await res.json()) as AuthInfo;
 }
@@ -121,8 +128,15 @@ function tooLarge(headers: Headers): Response {
 type RoomAccess = { allowed?: boolean; canPost?: boolean; known?: boolean };
 async function roomAccess(env: Env, roomCode: string, username: string): Promise<RoomAccess> {
   const accounts = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
-  const res = await accounts.fetch(new Request(
-    `https://do/room-access?roomCode=${encodeURIComponent(roomCode)}&u=${encodeURIComponent(username)}`));
+  let res: Response;
+  try {
+    res = await accounts.fetch(new Request(
+      `https://do/room-access?roomCode=${encodeURIComponent(roomCode)}&u=${encodeURIComponent(username)}`));
+  } catch (err) {
+    // Exception path fails closed too, exactly like !res.ok below.
+    console.error(JSON.stringify({ level: 'error', event: 'room_access_failed', error: String(err) }));
+    return { known: true, allowed: false, canPost: false };
+  }
   // Fail closed: only an explicit 200 {known:false} means "unknown
   // room". An Auth DO error must never read as unknown — that would
   // open group history/post to any logged-in user (WS twin was

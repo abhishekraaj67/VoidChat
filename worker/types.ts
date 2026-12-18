@@ -20,6 +20,7 @@ export interface DurableObjectState {
   acceptWebSocket?(ws: WebSocket): void;
   getWebSockets?(): WebSocket[];
   setWebSocketAutoResponse?(pair: { request: string; response: string }): void;
+  getWebSocketAutoResponseTimestamp?(ws: WebSocket): Date | null;
   blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
 }
 

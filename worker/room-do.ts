@@ -23,6 +23,7 @@ import {
 import { validateClientMessage, validateStoredAttachment } from './validation.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 import { DurableObjectState } from './types.ts';
+import { toAttachment, fromAttachment } from './session-attachment.ts';
 
 function safeDecode(v: string): string { try { return decodeURIComponent(v); } catch { return v; } }
 
@@ -337,6 +338,11 @@ export class RoomDurableObject {
           this.lastActiveAt = alarmAt - this.inactivityTimeoutMs;
         }
       }
+      // Hibernation wake: rebuild sessions from socket attachments so
+      // broadcast/evict/info/alarm see hibernated peers (prep v1.2.12;
+      // no hibernating sockets exist until the atomic acceptWebSocket
+      // migration, so this is a no-op in prod today).
+      if (this.isInitialized() && !this.isExpired()) this.ensureSessions();
     });
   }
 
@@ -895,6 +901,39 @@ export class RoomDurableObject {
    * 25s ping) for 90s. Without this, a half-open mobile socket can hold a
    * private room "full" long after the participant disappeared.
    */
+  /** Rebuild in-memory sessions from hibernated sockets' attachments.
+   *  Merge-only: a live session is never overwritten. Pre-join or
+   *  garbage-attachment sockets are skipped (they may still join).
+   *  lastSeenAt takes the auto-response ping timestamp when present —
+   *  the attachment value is frozen at join, and pruning on it would
+   *  kick a peer that has been auto-ponging happily for an hour. */
+  private ensureSessions(): void {
+    let sockets: WebSocket[] = [];
+    try { sockets = this.state.getWebSockets?.() ?? []; } catch { return; }
+    for (const ws of sockets) {
+      if (this.sessions.has(ws)) continue;
+      let att = null;
+      try { att = fromAttachment((ws as CFWebSocket).deserializeAttachment?.()); } catch { att = null; }
+      if (!att) continue;
+      let autoTs = 0;
+      try { autoTs = this.state.getWebSocketAutoResponseTimestamp?.(ws)?.getTime() ?? 0; } catch { autoTs = 0; }
+      this.sessions.set(ws, {
+        participant: { id: att.participantId, displayName: att.displayName, joinedAt: att.joinedAt },
+        verifiedUsername: att.verifiedUsername,
+        canPost: att.canPost,
+        ws,
+        // Fresh limiter on wake: the 10s window is not persisted.
+        rateLimiter: new SlidingWindowRateLimiter({
+          windowMs: 10 * 1000,
+          maxRequests: 30 * (maxParticipantsForMode(this.mode) - 1),
+        }),
+        lastTypingBroadcast: 0,
+        lastTypingStopBroadcast: 0,
+        lastSeenAt: Math.max(att.lastSeenAt, autoTs),
+      });
+    }
+  }
+
   private pruneStaleSessions(exceptWs?: WebSocket): void {
     const cutoff = Date.now() - 90_000;
     for (const [ws, session] of Array.from(this.sessions.entries())) {
@@ -1175,6 +1214,9 @@ export class RoomDurableObject {
         };
 
         this.sessions.set(ws, session);
+        // Ride identity in the socket attachment for hibernation wake.
+        // Guarded: standard-accept sockets may throw here.
+        try { (ws as CFWebSocket).serializeAttachment?.(toAttachment(session)); } catch { /* not hibernating */ }
         await this.touchActivity();
 
         // Send current room state to newly joined participant
