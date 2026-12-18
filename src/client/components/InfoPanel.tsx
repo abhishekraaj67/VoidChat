@@ -82,6 +82,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.28',
+    date: '19 December 2026',
+    notes: [
+      'Pin, archive and mute are now stored one chat at a time on this device: using VoidChat in two tabs can no longer make one tab silently undo another tab\'s pin, archive or mute',
+      'Fixed a mute that came back by itself: unmuting a personal or Saved chat from the list now stays unmuted when you reopen the chat',
+    ],
+  },
+  {
     version: '1.2.27',
     date: '19 December 2026',
     notes: [
