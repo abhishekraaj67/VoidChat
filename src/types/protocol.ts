@@ -159,6 +159,15 @@ export type ServerMessage =
       expiresAt?: number;
     }
   | {
+      /** Stored pin/reaction applied server-side, broadcast live. */
+      type: 'stored-message-meta';
+      messageId: string;
+      senderName: string;
+      isPinned: boolean;
+      reactions: Record<string, string[]>;
+      expiresAt?: number;
+    }
+  | {
       /** Admin/owner cleared stored history for everyone. */
       type: 'history-cleared';
       senderName: string;
