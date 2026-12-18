@@ -71,6 +71,7 @@ const FAQ: { q: string; a: string }[] = [
 
 const PRIVACY: string[] = [
   'Cloud chats (personal, group, channel, Saved Messages): text, files, photos, and voice notes are stored on the server so offline recipients receive them — the Telegram cloud model. Consequently, these chats are not zero-knowledge; server operators can access stored cloud data. History stays restricted to authenticated chat members.',
+  'View once (1×) exists only in encrypted ad-hoc rooms. Cloud chats keep photos and voice notes in history, so no view-once option is offered there.',
   'Encrypted route: ad-hoc code rooms and live encrypted key exchanges run ECDH + AES-256-GCM inside your browser; verify peers using safety numbers in Chat Info.',
   'Passwords: plaintext passwords are never stored — only salted PBKDF2 hashes. Web sessions stay in HttpOnly cookies with hashed server tokens.',
   '2FA recovery codes: only hashes are stored on the server; plain codes are shown once for you to save offline.',
@@ -80,6 +81,14 @@ const PRIVACY: string[] = [
   'Ads & tracking: VoidChat runs zero ads and never sells user data.',];
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
+  {
+    version: '1.2.27',
+    date: '19 December 2026',
+    notes: [
+      'View-once honesty fix: the 1× toggle no longer appears in cloud chats (personal, group, channel, Saved), where photos stay in history — before, it silently sent a normal permanent photo',
+      'View once still works in encrypted rooms; a view-once send into a cloud chat is now refused with a clear message instead of being stored',
+    ],
+  },
   {
     version: '1.2.26',
     date: '18 December 2026',

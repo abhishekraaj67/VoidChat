@@ -69,6 +69,10 @@ interface MessageInputProps {
   onCreatePoll?: (question: string, options: string[]) => Promise<boolean> | void;
   roomCode?: string;
   chatKind?: 'chat' | 'channel' | 'saved';
+  /** View-once only exists in encrypted ad-hoc rooms. Stored (cloud)
+   * chats keep media in history, so the toggle must not be offered
+   * there — it used to silently send a normal permanent photo. */
+  allowViewOnce?: boolean;
 }
 
 export const MessageInput: React.FC<MessageInputProps> = ({
@@ -84,6 +88,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   onCreatePoll,
   roomCode = '',
   chatKind = 'chat',
+  allowViewOnce = false,
 }) => {
   const [text, setText] = useState('');
   const [stagedFile, setStagedFile] = useState<EncryptedFileAttachment | null>(null);
@@ -212,6 +217,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const [isRecording, setIsRecording] = useState(false);
   const [recordDuration, setRecordDuration] = useState(0);
   const [isVoiceViewOnce, setIsVoiceViewOnce] = useState(false);
+  useEffect(() => {
+    if (!allowViewOnce) { setIsViewOnce(false); setIsVoiceViewOnce(false); }
+  }, [allowViewOnce]);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -406,7 +414,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         .finally(() => { schedBusyRef.current = false; });
       return;
     } else {
-      onSendMessage(outgoing, stagedFile || undefined, replyingTo || undefined, isViewOnce);
+      onSendMessage(outgoing, stagedFile || undefined, replyingTo || undefined, allowViewOnce && isViewOnce);
     }
     setSilent(false);
 
@@ -521,7 +529,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               dataUrl: reader.result,
             },
             replyingTo || undefined,
-            isVoiceViewOnce,
+            allowViewOnce && isVoiceViewOnce,
             true,
             finalDuration
           );
@@ -673,12 +681,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               <span className="font-medium truncate">{stagedFile.name}</span>
               <span className="text-[#8B9BAB] shrink-0">({formatFileSize(stagedFile.size)})</span>
 
-              {isStagedFileImage && (
+              {isStagedFileImage && allowViewOnce && (
                 <button type="button" onClick={() => setIsViewOnce((v) => !v)} aria-pressed={isViewOnce}
                   title={isViewOnce ? 'View once on — photo can be opened one time' : 'Send as view once'}
                   className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer shrink-0 ${isViewOnce ? 'bg-[#3390EC] text-white' : 'bg-[#242F3D] text-[#8B9BAB] hover:text-white'}`}>
                   <Eye className="w-3.5 h-3.5" /> 1×
                 </button>
+              )}
+              {isStagedFileImage && !allowViewOnce && (
+                <span className="text-[11px] text-[#8B9BAB] shrink-0" title="View once is only available in encrypted rooms; photos in this chat stay in history">
+                  Stays in history
+                </span>
               )}
             </div>
 
