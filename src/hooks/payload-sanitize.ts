@@ -9,6 +9,7 @@ import {
   ReplyReference,
   EncryptedV2Payload,
 } from '../types/protocol.ts';
+import { normalizeForwardedFrom } from '../utils/message-text.ts';
 
 export const MAX_TEXT_LENGTH = 2000;
 export const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
@@ -245,6 +246,7 @@ export function sanitizeInnerPayload(raw: unknown, senderId: string): EncryptedV
         isEdited?: boolean;
         isPinned?: boolean;
         historyEpoch?: number;
+        forwardedFrom?: string | null;
       }> = [];
       const epochOf = (v: unknown) =>
         typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1_000_000 ? v : undefined;
@@ -270,6 +272,9 @@ export function sanitizeInnerPayload(raw: unknown, senderId: string): EncryptedV
           isEdited: Boolean(entry.isEdited),
           isPinned: Boolean(entry.isPinned),
           historyEpoch: epochOf(entry.historyEpoch),
+          // Attribution is unverified in sync either way; keep the
+          // tri-state so a synced typed marker stays literal text.
+          forwardedFrom: normalizeForwardedFrom(entry.forwardedFrom),
         });
       }
       if (messages.length === 0) return null;

@@ -31,6 +31,7 @@ import {
 import { AadMetadata } from '../crypto/types.ts';
 import { getWebSocketUrl, getRoomHistory, postStoredMessage, getStoredAttachment, deleteStoredMessage, editStoredMessage, pinStoredMessage, reactStoredMessage, deleteForMeStoredMessage, sanitizeReactions } from '../services/api.ts';
 import { safeGet } from '../utils/storage.ts';
+import { displayParts, normalizeForwardedFrom } from '../utils/message-text.ts';
 import { useCryptoSession } from './useCryptoSession.ts';
 // Defined here (not imported from a UI component) to keep the hook layer
 // independent of client components; VoiceCallModal's union is identical.
@@ -188,6 +189,7 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
         isVoiceNote: raw.isVoiceNote === true,
         voiceDurationSec: isNum(raw.voiceDurationSec) ? raw.voiceDurationSec : undefined,
         historyEpoch: epochField(raw.historyEpoch),
+        forwardedFrom: normalizeForwardedFrom(raw.forwardedFrom),
       };
     case 'stored-message-update':
       if (!isStr(raw.messageId, 128) || !isStr(raw.senderName, 64)) return null;
@@ -200,6 +202,7 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
         text: isStr(raw.text, 10_000) ? raw.text : undefined,
         isEdited: raw.isEdited === true,
         expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined,
+        forwardedFrom: normalizeForwardedFrom(raw.forwardedFrom),
       };
     case 'stored-message-meta':
       if (!isStr(raw.messageId, 128) || !isStr(raw.senderName, 64)) return null;
@@ -679,6 +682,7 @@ export function useRoomSocket({
           isEdited: item.isEdited,
           isPinned: item.isPinned,
           historyEpoch: item.historyEpoch ?? historyEpochRef.current ?? undefined,
+          forwardedFrom: item.forwardedFrom,
         }));
       if (messages.length === 0) return;
       await sendEncryptedPayload(
@@ -1048,6 +1052,10 @@ export function useRoomSocket({
             isViewOnce: payload.isViewOnce,
             isVoiceNote: payload.isVoiceNote,
             voiceDurationSec: payload.voiceDurationSec,
+            // Legit forwards arrive as stored messages with a structured
+            // field; an encrypted chat_message claiming [[FWD: in text
+            // is literal text, never a label.
+            forwardedFrom: null,
             ttlMs,
             expiresAt: ttlMs > 0 ? receivedAt + ttlMs : undefined,
           };
@@ -1089,7 +1097,7 @@ export function useRoomSocket({
               item.id === payload.messageId &&
               item.senderId === senderId &&
               !item.isDeleted
-                ? { ...item, text: payload.newText, isEdited: true }
+                ? { ...item, text: payload.newText, isEdited: true, forwardedFrom: item.forwardedFrom === undefined ? displayParts(item.text || '', undefined).forwardedFrom : item.forwardedFrom }
                 : item
             )
           );
@@ -1219,6 +1227,7 @@ export function useRoomSocket({
               isEdited: m.isEdited,
               isPinned: m.isPinned,
               historyEpoch: m.historyEpoch ?? historyEpochRef.current ?? undefined,
+              forwardedFrom: m.forwardedFrom,
             }));
           if (fresh.length > 0) {
             for (const m of fresh) markSeen(m.id);
@@ -1441,6 +1450,7 @@ export function useRoomSocket({
             isVoiceNote: frame.isVoiceNote, voiceDurationSec: frame.voiceDurationSec,
             pendingAttachment: frame.attachment || undefined,
             historyEpoch: frame.historyEpoch ?? historyEpochRef.current ?? undefined,
+            forwardedFrom: frame.forwardedFrom,
           };
           updateTimeline((prev) => [...prev, baseItem].sort((a, b) => a.timestamp - b.timestamp));
           if (frame.attachment) loadStoredAttachment(frame.messageId, frame.attachment, roomCode);
@@ -1468,9 +1478,9 @@ export function useRoomSocket({
               // senderName is the verified username on stored copies.
               if ((item.senderName || '').toLowerCase() !== frame.senderName.toLowerCase() && !item.isOwn) return item;
               if (frame.deleted) {
-                return { ...item, isDeleted: true, text: undefined, attachment: undefined, replyTo: undefined, reactions: {}, isPinned: false };
+                return { ...item, isDeleted: true, text: undefined, attachment: undefined, replyTo: undefined, reactions: {}, isPinned: false, forwardedFrom: null };
               }
-              return item.isDeleted ? item : { ...item, text: frame.text, isEdited: true };
+              return item.isDeleted ? item : { ...item, text: frame.text, isEdited: true, forwardedFrom: frame.forwardedFrom === undefined ? (item.forwardedFrom === undefined ? displayParts(item.text || '', undefined).forwardedFrom : item.forwardedFrom) : frame.forwardedFrom };
             })
           );
           return;
@@ -1802,6 +1812,7 @@ export function useRoomSocket({
         reactions: m.deleted ? {} : (m.reactions || {}),
         isPinned: m.deleted ? false : m.isPinned === true,
         historyEpoch: m.historyEpoch ?? pageEpoch,
+        forwardedFrom: m.deleted ? null : m.forwardedFrom,
       }));
     if (fresh.length > 0) {
       updateTimeline((prev) => [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp));
@@ -1941,7 +1952,7 @@ export function useRoomSocket({
         const timestamp = Date.now();
         updateTimeline((prev) => [...prev.filter((i) => !(i.kind === 'message' && i.id === messageId)), {
           kind: 'message', id: messageId, senderId: participantId, senderName: displayName,
-          text: trimmed || undefined, attachment: file, messageType: file ? 'file' : 'text', timestamp, isOwn: true, status: 'sending',
+          text: trimmed || undefined, attachment: file, messageType: file ? 'file' : 'text', timestamp, isOwn: true, status: 'sending', forwardedFrom: null,
           isVoiceNote: Boolean(isVoiceNote), voiceDurationSec,
           replyTo, reactions: {}, recipientIds: [], deliveredBy: [], readBy: [], failedRecipientIds: [],
         }]);
@@ -1977,6 +1988,7 @@ export function useRoomSocket({
         timestamp,
         isOwn: true,
         status: 'sending',
+        forwardedFrom: null,
         replyTo,
         reactions: {},
         isViewOnce: Boolean(isViewOnce),
@@ -2163,10 +2175,11 @@ export function useRoomSocket({
       if (!target || target.kind !== 'message' || !(target.senderId === participantId || target.isOwn || (displayNameRef.current && target.senderName.toLowerCase() === displayNameRef.current.toLowerCase())) || target.isDeleted) return;
       const previousText = target.text;
       const wasEdited = target.isEdited;
+      const previousForwardedFrom = target.forwardedFrom;
       updateTimeline((prev) =>
         prev.map((item) =>
           item.kind === 'message' && item.id === messageId
-            ? { ...item, text: trimmed, isEdited: true }
+            ? { ...item, text: trimmed, isEdited: true, forwardedFrom: item.forwardedFrom === undefined ? displayParts(item.text || '', undefined).forwardedFrom : item.forwardedFrom }
             : item
         )
       );
@@ -2174,7 +2187,7 @@ export function useRoomSocket({
         updateTimeline((prev) =>
           prev.map((item) =>
             item.kind === 'message' && item.id === messageId && item.text === trimmed
-              ? { ...item, text: previousText, isEdited: wasEdited }
+              ? { ...item, text: previousText, isEdited: wasEdited, forwardedFrom: previousForwardedFrom }
               : item
           )
         );
