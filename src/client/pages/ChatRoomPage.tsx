@@ -85,6 +85,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     loadingOlderHistory,
     loadOlderHistory,
     clearTimelineLocally,
+    applyHistoryEpoch,
     peerTyping,
     peerLastSeen,
     blockedParticipantIds,
@@ -229,7 +230,16 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
 
   useEffect(() => {
     if (!previewKey || !displayName) return;
-    const onCleared = (e: Event) => { if ((e as CustomEvent).detail === roomCode) clearInboxPreview(displayName, previewKey); };
+    const onCleared = (e: Event) => {
+      if ((e as CustomEvent).detail !== roomCode) return;
+      clearInboxPreview(displayName, previewKey);
+      setServerPins([]);
+      setReplyingTo(null);
+      setEditingMessage(null);
+      setForwardMsg(null);
+      previewSeededRef.current = false;
+      previewLastIdRef.current = '';
+    };
     window.addEventListener('voidchat-history-cleared', onCleared);
     return () => window.removeEventListener('voidchat-history-cleared', onCleared);
   }, [previewKey, displayName, roomCode]);
@@ -275,9 +285,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   useEffect(() => {
     if (!storedChat) { setServerPins([]); return; }
     let live = true;
-    getPinnedMessages(roomCode).then((pins) => { if (live) setServerPins(pins); }).catch(() => { /* bar falls back to loaded pins */ });
+    getPinnedMessages(roomCode).then(({ pins, historyEpoch }) => { if (live && !applyHistoryEpoch(historyEpoch)) setServerPins(pins); }).catch(() => { /* bar falls back to loaded pins */ });
     return () => { live = false; };
-  }, [roomCode, storedChat]);
+  }, [roomCode, storedChat, applyHistoryEpoch]);
   const pinnedMessages = useMemo(() => {
     const loaded = filteredTimeline.filter(
       (item): item is Extract<import('../../types/protocol.ts').TimelineItem, { kind: 'message' }> => item.kind === 'message' && Boolean(item.isPinned) && !item.isDeleted
@@ -469,13 +479,13 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     title: 'Clear history?',
     description: 'All messages and files in this chat will be deleted for everyone. This cannot be undone.',
     confirmLabel: 'Clear history',
-    run: () => { void clearChatHistory(roomCode).then(() => { clearTimelineLocally(); if (previewKey) clearInboxPreview(displayName, previewKey); setDangerNote('History cleared ✓'); }).catch((e) => setDangerNote(e instanceof Error ? e.message : 'Failed')); },
+    run: () => { void clearChatHistory(roomCode).then((epoch) => { applyHistoryEpoch(epoch); clearTimelineLocally(); setServerPins([]); setReplyingTo(null); setEditingMessage(null); setForwardMsg(null); if (previewKey) clearInboxPreview(displayName, previewKey); setDangerNote('History cleared ✓'); }).catch((e) => setDangerNote(e instanceof Error ? e.message : 'Failed')); },
   });
   const confirmDeleteChat = () => setDangerConfirm({
     title: 'Delete chat?',
     description: 'This chat and its history will be deleted for everyone. This cannot be undone.',
     confirmLabel: 'Delete chat',
-    run: () => { void clearChatHistory(roomCode).then(() => { clearTimelineLocally(); if (previewKey) clearInboxPreview(displayName, previewKey); leaveRoom(); onLeave(); }).catch((e) => setDangerNote(e instanceof Error ? e.message : 'Failed')); },
+    run: () => { void clearChatHistory(roomCode).then((epoch) => { applyHistoryEpoch(epoch); clearTimelineLocally(); setServerPins([]); setReplyingTo(null); setEditingMessage(null); setForwardMsg(null); if (previewKey) clearInboxPreview(displayName, previewKey); leaveRoom(); onLeave(); }).catch((e) => setDangerNote(e instanceof Error ? e.message : 'Failed')); },
   });
 
   const handleConfirmLeave = () => {
