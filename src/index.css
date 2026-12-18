@@ -177,6 +177,10 @@ html[data-theme="light"] [style*="rgb(51, 144, 236)"].text-white,
 html[data-theme="light"] .tc-avatar,
 html[data-theme="light"] .tc-avatar * { color: #FFFFFF !important; }
 html[data-theme="light"] [data-selected-row="true"] { background-color: var(--accent-solid) !important; color: #FFFFFF !important; }
+/* Accent/rose buttons that inherit (no own text-white) stayed dark-on-blue
+   in light mode; the button surface itself forces white text. */
+html[data-theme="light"] :is([class~="bg-[#3390EC]"], .bg-rose-500, .bg-rose-600) { color: #FFFFFF !important; }
+html[data-theme="light"] mark[class~="text-sky-200"] { color: #075985 !important; }
 html[data-theme="light"] [data-selected-row="true"]:hover { background-color: var(--accent-solid) !important; }
 html[data-theme="light"] [data-selected-row="true"] :is(.text-white, b, [class~="text-[#8B9BAB]"], [class~="text-white/85"], [class~="text-[#6AB3F3]"], [class~="text-[#5D7285]"], svg) { color: #FFFFFF !important; }
 html[data-theme="light"] [data-selected-row="true"] .text-rose-200 { color: #FFE4E6 !important; }
