@@ -3,13 +3,13 @@ import { readFileSync } from 'node:fs';
 import { makeAuth, req, fakeState } from './do-fake.ts';
 import { AuthDurableObject, sessionStorageKey } from '../worker/auth-do.ts';
 
-// v1.2.19 per-key queue slice-4: the whole account family
+// v1.2.20 per-key queue slice-4: the whole account family
 // (login/signup/logout/profile/change-password/session revoke/2FA)
 // runs on account:<username-lower>. Same-account whole-record
 // writes stay serialized; different accounts no longer block each
 // other; legacy-session migration serializes on the account key so
 // a revoke sweep can never be undone by a concurrent migration.
-describe('v1.2.19 per-key account queues', () => {
+describe('v1.2.20 per-key account queues', () => {
   it('parallel same-user profile updates lose neither field', async () => {
     const { auth, signup } = await makeAuth();
     const alice = await signup('alice');
@@ -96,10 +96,10 @@ describe('v1.2.19 per-key account queues', () => {
     expect(src).toContain('GC stays global-only');
   });
 
-  it('version is 1.2.19 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.19'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.19"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.19');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.19'");
+  it('version is 1.2.20 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.20'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.20"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.20');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.20'");
   });
 });

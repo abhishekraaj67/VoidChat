@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fakeState, req } from './do-fake.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 
-// v1.2.19: (1) block gate — an already-open personal chat froze visible
+// v1.2.20: (1) block gate — an already-open personal chat froze visible
 // writes after either side blocked the other (worker gate, source-level
 // + internal allowed-users endpoint unit). (2) POLL marker spoofing —
 // user-typed [[POLL:id]] rejected on post/edit; only /poll creates it.
@@ -19,7 +19,7 @@ async function history(r: RoomDurableObject, user = 'bob') {
   return (await res.json()) as { messages: Array<Record<string, unknown>> };
 }
 
-describe('v1.2.19 block gate + poll marker', () => {
+describe('v1.2.20 block gate + poll marker', () => {
   it('allowed-users internal endpoint returns the personal pair', async () => {
     const r = await room();
     const res = await r.fetch(req('/allowed-users', { method: 'GET' }));
@@ -32,6 +32,7 @@ describe('v1.2.19 block gate + poll marker', () => {
     expect(src).toContain('/^P[0-9A-F]{11}$/.test(roomCode)');
     expect(src).toContain("action === 'post' || action === 'poll' || action === 'poll-vote'");
     expect(src).toContain("action === 'edit-message' || action === 'pin' || action === 'react'");
+    expect(src).toContain("action === 'clear-history'))");
     expect(src).toContain('https://do/allowed-users');
     expect(src).toContain('peerBlockedMe');
     expect(src).toContain("error: 'Chat unavailable' }), { status: 403");
@@ -85,10 +86,10 @@ describe('v1.2.19 block gate + poll marker', () => {
     expect(String(h.messages[h.messages.length - 1].plainText)).toMatch(/^\[\[POLL:/);
   });
 
-  it('version is 1.2.19 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.19'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.19"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.19');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.19'");
+  it('version is 1.2.20 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.20'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.20"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.20');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.20'");
   });
 });
