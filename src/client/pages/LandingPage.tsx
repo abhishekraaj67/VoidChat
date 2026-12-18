@@ -14,7 +14,8 @@ import { APP_VERSION } from '../../version.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { useLongPress } from '../../hooks/useLongPress.ts';
-import { safeGet, safeSet, parseListState } from '../../utils/storage.ts';
+import { safeGet, safeSet, type ListState } from '../../utils/storage.ts';
+import { loadListState, setListFlag, hasListFlag } from '../../utils/list-state.ts';
 import { loadInboxPreviews, INBOX_PREVIEW_EVENT, INBOX_CLEAR_EVENT, InboxPreviewMap, withServerSavedPreview, previewTextFor } from '../../utils/inbox-preview.ts';
 import { MUTE_CHANGED_EVENT } from '../../utils/mute.ts';
 import { getChatInitials } from '../../utils/format.ts';
@@ -33,7 +34,6 @@ interface LandingPageProps {
 type Folder = 'all' | 'unread' | 'personal' | 'channels' | 'groups' | 'contacts';
 type Kind = 'saved' | 'personal' | 'group' | 'channel';
 interface Entry { key: string; kind: Kind; name: string; preview: string; roomCode?: string; time?: number; unread: number; joined?: boolean; open: () => void }
-interface ListState { pinned: string[]; archived: string[]; muted: string[] }
 
 // Avatar fills: white initials on every color pass WCAG AA (>=4.5:1).
 const COLORS = ['#1877C9', '#A65E08', '#3E7C1F', '#7B61C9', '#C93A44', '#2574A8', '#C93D7C', '#1F7A7E'];
@@ -151,10 +151,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const storageKey = `voidchat-list-${username.toLowerCase()}`;
-  // Shape-validated: corrupt stored JSON ({"pinned":123}) used to
-  // crash the list at render via pinned.includes on a non-array.
-  const [listState, setListState] = useState<ListState>(() => parseListState(safeGet('local', storageKey)));
+  // Pin/archive/mute flags: one storage key per flag per chat
+  // (utils/list-state.ts) so tabs cannot overwrite each other's flags;
+  // legacy whole-map state is merged in on load.
+  const [listState, setListState] = useState<ListState>(() => loadListState(username));
   // Device-local last-message previews (see utils/inbox-preview.ts):
   // refreshed when an opened chat records one, on cross-tab storage
   // writes, and when the tab regains focus.
@@ -175,7 +175,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     return () => { alive = false; };
   }, [username]);
   useEffect(() => {
-    const reload = () => { setInboxPreviews(loadInboxPreviews(username)); setListState(parseListState(safeGet('local', storageKey))); };
+    const reload = () => { setInboxPreviews(loadInboxPreviews(username)); setListState(loadListState(username)); };
     const onClear = (e: Event) => { if ((e as CustomEvent).detail === 'saved') setSavedSeed(null); reload(); };
     reload();
     window.addEventListener(INBOX_PREVIEW_EVENT, reload);
@@ -192,16 +192,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [username]);
-  const saveListState = (next: ListState) => {
-    setListState(next);
-    safeSet('local', storageKey, JSON.stringify(next));
-  };
   const toggleIn = (field: keyof ListState, key: string, roomCode?: string) => {
-    const has = listState[field].includes(key);
-    saveListState({ ...listState, [field]: has ? listState[field].filter((k) => k !== key) : [...listState[field], key] });
-    // One mute system: the roomCode key is what Header + notifications read.
+    // Decide from fresh storage, not this tab's possibly stale state,
+    // and write only this chat's flag key (cross-tab lost-update fix).
+    const next = !hasListFlag(username, field, key);
+    setListFlag(username, field, key, next);
+    setListState(loadListState(username));
     if (field === 'muted') {
-      if (roomCode) safeSet('local', `voidchat-muted-${roomCode}`, has ? '0' : '1');
+      // Legacy roomCode key kept in sync for Header/notification
+      // fallback reads; foldLegacyMute clears it once folded.
+      if (roomCode) safeSet('local', `voidchat-muted-${roomCode}`, next ? '1' : '0');
       try { window.dispatchEvent(new Event(MUTE_CHANGED_EVENT)); } catch { /* non-browser */ }
     }
     setRowMenu(null);
