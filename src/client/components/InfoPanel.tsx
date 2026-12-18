@@ -80,6 +80,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.15',
+    date: '18 December 2026',
+    notes: [
+      'Group join, group settings and channel subscribe now run per group/channel on the server instead of one shared queue — a busy group no longer slows down everyone else, and join-vs-ban order inside a group is still exact',
+    ],
+  },
+  {
     version: '1.2.14',
     date: '18 December 2026',
     notes: [
