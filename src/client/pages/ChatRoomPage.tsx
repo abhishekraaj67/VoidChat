@@ -832,6 +832,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             onCreatePoll={handleCreatePoll}
             roomCode={roomCode}
             chatKind={chatKind}
+            allowViewOnce={!storedChat}
           />
         </main>
 
