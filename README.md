@@ -9,7 +9,7 @@
   ╚═══╝   ╚═════╝ ╚═╝╚═════╝  ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝   
 ```
 
-### **VoidChat v1.2.26**
+### **VoidChat v1.2.27**
 ### **CLOUD CHATS • GROUPS • CHANNELS • ENCRYPTED ROOMS**
 
 [![Live Deployment](https://img.shields.io/badge/Live-voidchat.bholu12.workers.dev-38BDF8?style=for-the-badge&logo=cloudflare&logoColor=white)](https://voidchat.bholu12.workers.dev)
@@ -39,7 +39,7 @@
 | **✅ Delivery States** | Real-time state transitions (`sending` → `sent` → `delivered` → `read`) with retry support. | Encrypted client-to-client delivery and read receipt frames. |
 | **🟢 Presence & Last Seen** | Real-time peer online indicator and last-seen status. | Ephemeral WebSocket lifecycle presence. |
 | **💬 Quoted Replies** | Reply context banner in composer with click-to-scroll and highlight. | Encrypted inside payload envelope with parent ID and snippet. |
-| **👁️ 1× View-Once Media** | Ephemeral photo viewer that self-destructs upon close, revokes memory blobs, and sends view ACK. | Client-side memory blob; zero disk caching; recipient ACK locks card. |
+| **👁️ 1× View-Once Media** | Encrypted ad-hoc rooms only: ephemeral photo viewer that self-destructs upon close, revokes memory blobs, and sends view ACK. Cloud chats (personal/group/channel/Saved) keep media in history, so no view-once option is offered there and the server rejects view-once posts. | Client-side memory blob; zero disk caching; recipient ACK locks card. |
 | **🔥 Reactions & Polls** | Quick reaction bar (`❤️`, `👍`, `😂`, `😮`, `😢`, `🔥`) and live interactive polls (`PollCard`). | Transmitted via authenticated encrypted envelopes. |
 | **🎙️ Voice Notes & Calls** | In-chat voice note recording/playback (`VoiceNotePlayer`) and voice call modal (`VoiceCallModal`, WebRTC media). | Client-side media capture & WebSocket signaling. |
 | **✏️ Message Editing & Deletion** | In-place text editing with `(edited)` tags, **"Delete for me"**, and **"Delete for everyone"**. | Encrypted edit/deletion frames; author-only validation. |
