@@ -435,6 +435,19 @@ export async function openChannel(channel: ChatChannel, _username?: string): Pro
 export async function openSavedMessages(_me?: string): Promise<string> {
   return requireRoomCode(await apiJson('/api/saved', { method: 'POST', body: '{}' }));
 }
+export interface SavedPreview {
+  messageId: string; text: string; timestamp: number;
+  isVoiceNote?: boolean; voiceDurationSec?: number;
+  attachment?: { name: string; type: string } | null;
+}
+/** Last Saved note from the server, so the chat list preview is right
+ *  even on a device that never opened Saved. Null = no saved note. */
+export async function getSavedPreview(): Promise<SavedPreview | null> {
+  const data = await apiJson('/api/saved/preview') as { preview?: SavedPreview | null };
+  const pv = data?.preview;
+  if (!pv || typeof pv.timestamp !== 'number' || !pv.timestamp) return null;
+  return pv;
+}
 /** Stored post: channel post/comment or Saved Messages note (no peer needed). */
 export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: { name: string; size: number; type: string; dataUrl: string }; isVoiceNote?: boolean; voiceDurationSec?: number }): Promise<void> {
   const { messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec } = body;
