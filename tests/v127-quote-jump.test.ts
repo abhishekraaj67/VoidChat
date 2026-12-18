@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
-describe('v1.2.11 reply-quote / pinned jump feedback', () => {
+describe('v1.2.12 reply-quote / pinned jump feedback', () => {
   it('quote jump loads older pages (bounded) and notes when not found', () => {
     const c = readFileSync('src/client/components/ChatArea.tsx', 'utf8');
     expect(c).toContain('page < 5');
@@ -13,10 +13,10 @@ describe('v1.2.11 reply-quote / pinned jump feedback', () => {
     const r = readFileSync('src/client/pages/ChatRoomPage.tsx', 'utf8');
     expect(r).toContain('Pinned message could not be found in the loaded history');
   });
-  it('version is 1.2.11 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.11'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.11"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.11');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.11'");
+  it('version is 1.2.12 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.12'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.12"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.12');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.12'");
   });
 });

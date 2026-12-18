@@ -5,7 +5,7 @@ import path from 'node:path';
 const root = path.resolve(__dirname, '..');
 const read = (rel: string) => readFileSync(path.join(root, rel), 'utf8');
 
-describe('v1.2.11 leave group / clear history / delete chat', () => {
+describe('v1.2.12 leave group / clear history / delete chat', () => {
   it('server: member can leave, ownership passes, last member deletes group', () => {
     const auth = read('worker/auth-do.ts');
     expect(auth).toContain("action === 'leave'");
@@ -55,10 +55,10 @@ describe('v1.2.11 leave group / clear history / delete chat', () => {
     expect(modal).toContain('flex flex-wrap');
   });
 
-  it('version is 1.2.11 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.11'");
-    expect(read('package.json')).toContain('"version": "1.2.11"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.11');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.11'");
+  it('version is 1.2.12 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.12'");
+    expect(read('package.json')).toContain('"version": "1.2.12"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.12');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.12'");
   });
 });

@@ -53,7 +53,7 @@ function streamed(pathname: string, text: string, headers: Record<string, string
   } as RequestInit);
 }
 
-describe('v1.2.11 streaming byte body cap', () => {
+describe('v1.2.12 streaming byte body cap', () => {
   it('multi-byte body over the byte cap is 413 even under the char count', async () => {
     // 6000 euro signs: 6000 UTF-16 units (< 16K old check) but 18000 bytes.
     const res = await worker.fetch(streamed('/api/auth/login', JSON.stringify({ username: '€'.repeat(6000), password: 'x' })), env() as never);
@@ -82,7 +82,7 @@ describe('v1.2.11 streaming byte body cap', () => {
   });
 });
 
-describe('v1.2.11 fold overflow + poll/story/sender fixes', () => {
+describe('v1.2.12 fold overflow + poll/story/sender fixes', () => {
   it('channel bubble and poll card min-widths cannot exceed their container', () => {
     expect(read('src/client/components/ChatArea.tsx')).toContain('min-w-[min(240px,92%)]');
     expect(read('src/client/components/PollCard.tsx')).toContain('min-w-[min(220px,100%)]');
@@ -99,10 +99,10 @@ describe('v1.2.11 fold overflow + poll/story/sender fixes', () => {
     expect(landing).toContain('setStoryError');
     expect(landing).toContain('{storyError && <p role="alert"');
   });
-  it('version is 1.2.11 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.11'");
-    expect(read('package.json')).toContain('"version": "1.2.11"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.11');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.11'");
+  it('version is 1.2.12 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.12'");
+    expect(read('package.json')).toContain('"version": "1.2.12"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.12');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.12'");
   });
 });

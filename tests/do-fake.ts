@@ -2,11 +2,46 @@ import { AuthDurableObject } from '../worker/auth-do.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 
 /** In-memory Durable Object state for behaviour tests. */
+export interface FakeWs {
+  sent: string[];
+  closes: { code?: number; reason?: string }[];
+  attachment: unknown;
+  autoResponseAt: Date | null;
+  accept(): void;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(): void;
+  serializeAttachment(value: unknown): void;
+  deserializeAttachment(): unknown;
+}
+
+/** Hibernation-capable fake socket: attachment survives a simulated
+ *  DO wake (new RoomDurableObject over the same fakeState). */
+export function fakeWs(): FakeWs {
+  const ws: FakeWs = {
+    sent: [],
+    closes: [],
+    attachment: undefined,
+    autoResponseAt: null,
+    accept() { /* no-op */ },
+    send(data: string) { ws.sent.push(data); },
+    close(code?: number, reason?: string) { ws.closes.push({ code, reason }); },
+    addEventListener() { /* no-op */ },
+    serializeAttachment(value: unknown) { ws.attachment = structuredClone(value); },
+    deserializeAttachment() { return structuredClone(ws.attachment); },
+  };
+  return ws;
+}
+
 export function fakeState() {
   const map = new Map<string, unknown>();
   let alarm: number | null = null;
+  const sockets: FakeWs[] = [];
+  let autoResponse: { request: string; response: string } | null = null;
   return {
     map,
+    sockets,
+    get autoResponse() { return autoResponse; },
     state: {
       id: { toString: () => 'test' },
       storage: {
@@ -30,6 +65,13 @@ export function fakeState() {
         deleteAlarm: async () => { alarm = null; },
       },
       blockConcurrencyWhile: async (fn: () => Promise<unknown>) => fn(),
+      // WebSocket Hibernation surface (v1.2.12 prep): registry +
+      // auto-response, so wake rebuild is testable before the atomic
+      // acceptWebSocket migration ships.
+      acceptWebSocket: (ws: FakeWs) => { if (!sockets.includes(ws)) sockets.push(ws); },
+      getWebSockets: () => [...sockets],
+      setWebSocketAutoResponse: (pair: { request: string; response: string }) => { autoResponse = pair; },
+      getWebSocketAutoResponseTimestamp: (ws: FakeWs) => ws.autoResponseAt,
     },
   };
 }
