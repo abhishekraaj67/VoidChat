@@ -81,6 +81,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.26',
+    date: '18 December 2026',
+    notes: [
+      'Chat-list previews are now stored one chat at a time on this device: using VoidChat in two tabs can no longer make one tab silently erase another chat\'s preview or unread badge',
+      'Existing previews carry over automatically; clearing a chat\'s history removes its preview for good',
+    ],
+  },
+  {
     version: '1.2.25',
     date: '18 December 2026',
     notes: [
