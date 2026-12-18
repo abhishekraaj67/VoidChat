@@ -317,6 +317,49 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       return new Response(JSON.stringify({ roomCode, mode: 'group' }), { headers });
     }
 
+    // Saved Messages last-message preview for the chat list: the list
+    // preview is device-local, so a saved note from another device (or
+    // after logout purge) showed the generic label until Saved was
+    // opened on this device. Read-only: never creates the room.
+    if (url.pathname === '/api/saved/preview' && request.method === 'GET') {
+      const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      applySecurityHeaders(headers, effectiveCorsOrigin);
+      const auth = await verifyAuth(request, env);
+      if (!auth) return unauthorized(headers);
+      const me = auth.username.toLowerCase();
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`saved:${me}`));
+      const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+      const roomCode = `S${hex.slice(0, 11)}`;
+      const stub = roomsNs(env).get(roomsNs(env).idFromName(roomCode));
+      const hist = await stub.fetch(new Request('https://do/history?limit=20', {
+        headers: { 'X-Username': me },
+      }));
+      if (!hist.ok) return new Response(JSON.stringify({ preview: null }), { headers });
+      const data = (await hist.json().catch(() => ({}))) as { messages?: Array<Record<string, unknown>> };
+      const msgs = Array.isArray(data.messages) ? data.messages : [];
+      // Latest previewable note; deleted/empty entries never preview.
+      for (let i = msgs.length - 1; i >= 0; i -= 1) {
+        const m = msgs[i];
+        if (!m || m.deleted === true) continue;
+        const text = typeof m.plainText === 'string' ? m.plainText.trim() : '';
+        const att = (m.attachment && typeof m.attachment === 'object')
+          ? m.attachment as { name?: unknown; type?: unknown } : null;
+        if (!text && !att && m.isVoiceNote !== true) continue;
+        return new Response(JSON.stringify({ preview: {
+          messageId: typeof m.messageId === 'string' ? m.messageId : '',
+          text: text.slice(0, 200),
+          timestamp: typeof m.timestamp === 'number' ? m.timestamp : 0,
+          isVoiceNote: m.isVoiceNote === true,
+          voiceDurationSec: typeof m.voiceDurationSec === 'number' ? m.voiceDurationSec : undefined,
+          attachment: att ? {
+            name: typeof att.name === 'string' ? att.name.slice(0, 120) : 'file',
+            type: typeof att.type === 'string' ? att.type.slice(0, 80) : '',
+          } : null,
+        } }), { headers });
+      }
+      return new Response(JSON.stringify({ preview: null }), { headers });
+    }
+
     // Saved Messages: personal self-chat, deterministic room, owner-bound.
     if (url.pathname === '/api/saved' && request.method === 'POST') {
       const headers = new Headers({ 'Content-Type': 'application/json' });

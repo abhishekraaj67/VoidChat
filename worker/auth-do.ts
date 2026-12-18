@@ -277,14 +277,14 @@ export class AuthDurableObject {
       if (pathname === '/login' || pathname === '/signup') {
         const pre = await this.precomputeAuth(request, pathname);
         if (pre instanceof Response) return pre; // validation error
-        return this.enqueue('global', async () => { await this.maybeGc(); return this.handleFetch(request, pre); });
+        return this.enqueue('global', async () => { await this.maybeGc(); return this.handleFetch(request, pre, undefined, true); });
       }
       // Re-auth PBKDF2 (verify + new-password hash) runs BEFORE the
       // queue like login: one user's password check must not block
       // every other POST. Commit still re-verifies session + fresh
       // account state inside the queue (see verifyPassword).
       const reauth = REAUTH_PATHS.has(pathname) ? await this.precomputeReauth(request, pathname) : undefined;
-      return this.enqueue('global', async () => { await this.maybeGc(); return this.handleFetch(request, undefined, reauth); });
+      return this.enqueue('global', async () => { await this.maybeGc(); return this.handleFetch(request, undefined, reauth, true); });
     }
     return this.handleFetch(request);
   }
@@ -359,7 +359,7 @@ export class AuthDurableObject {
     return out;
   }
 
-  private async handleFetch(request: Request, pre?: AuthPrecompute, reauth?: ReauthPrecompute): Promise<Response> {
+  private async handleFetch(request: Request, pre?: AuthPrecompute, reauth?: ReauthPrecompute, inQueue = false): Promise<Response> {
     const url = new URL(request.url);
     const authSession = async (): Promise<{ me: Account; sessionKey: string } | null> => {
       const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
@@ -367,15 +367,33 @@ export class AuthDurableObject {
       const token = bearer || safeDecode(cookie);
       if (!token) return null;
       const hashedKey = await sessionStorageKey(token);
-      let sess = await this.state.storage.get<{ username: string; createdAt?: number; expiresAt?: number }>(hashedKey);
+      type Sess = { username: string; createdAt?: number; expiresAt?: number };
+      let sess: Sess | null | undefined = await this.state.storage.get<Sess>(hashedKey);
       if (!sess) {
         // Legacy plaintext key: migrate on hit so old sessions survive
         // the upgrade but the bearer token stops living in storage.
-        const legacy = await this.state.storage.get<{ username: string; createdAt?: number; expiresAt?: number }>(`session:${token}`);
-        if (!legacy) return null;
-        sess = legacy;
-        await this.state.storage.put(hashedKey, legacy);
-        await this.state.storage.delete(`session:${token}`);
+        // The migration WRITE goes through the write queue (unless this
+        // request already holds it): a queued logout/revoke/change-
+        // password sweep must never be undone by a concurrent GET
+        // putting the hashed key back after the sweep deleted both
+        // keys. Inside the queue everything is re-read fresh — if the
+        // legacy key is gone, the revocation won and we return null.
+        const migrate = async (): Promise<Sess | null> => {
+          const current = await this.state.storage.get<Sess>(hashedKey);
+          if (current) return current;
+          const legacy = await this.state.storage.get<Sess>(`session:${token}`);
+          if (!legacy) return null;
+          const exp = legacy.expiresAt ?? ((legacy.createdAt || 0) + SESSION_TTL_MS);
+          if (Date.now() > exp) { await this.state.storage.delete(`session:${token}`); return null; }
+          await this.state.storage.put(hashedKey, legacy);
+          await this.state.storage.delete(`session:${token}`);
+          return legacy;
+        };
+        // Cheap pre-check so normal (non-legacy) GETs never enqueue.
+        const legacyPeek = await this.state.storage.get<Sess>(`session:${token}`);
+        if (!legacyPeek) return null;
+        sess = inQueue ? await migrate() : await this.enqueue('global', migrate);
+        if (!sess) return null;
       }
       const expiresAt = sess.expiresAt ?? ((sess.createdAt || 0) + SESSION_TTL_MS);
       if (Date.now() > expiresAt) { await this.state.storage.delete(hashedKey); return null; }
