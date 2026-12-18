@@ -783,7 +783,13 @@ export class RoomDurableObject {
       const senderName = (request.headers.get('X-Username') || '').slice(0, 60);
       if (!senderName) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
       if (!this.userAllowed(senderName)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
-      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown; attachment?: unknown; isVoiceNote?: unknown; voiceDurationSec?: unknown; forwardedFrom?: unknown };
+      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown; attachment?: unknown; isVoiceNote?: unknown; voiceDurationSec?: unknown; forwardedFrom?: unknown; isViewOnce?: unknown };
+      // Stored chats keep media in history, so view-once cannot be
+      // honoured here. Reject loudly: silently storing a permanent
+      // copy of a photo the sender marked view-once is a privacy lie.
+      if (b.isViewOnce === true) {
+        return new Response(JSON.stringify({ error: 'View once is not available in stored chats' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
       const rawText = typeof b.text === 'string' ? b.text.trim() : '';
       if (rawText.length > 2000) return new Response(JSON.stringify({ error: 'Message too long (2000 characters max)' }), { status: 413, headers: { 'Content-Type': 'application/json' } });
       const text = rawText;
