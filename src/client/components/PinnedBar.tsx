@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { Pin, X, ChevronRight, ChevronLeft } from 'lucide-react';
 import { ChatMessage } from '../../types/protocol.ts';
+import { displayParts } from '../../utils/message-text.ts';
 
 interface PinnedBarProps {
   pinnedMessages: ChatMessage[];
@@ -49,7 +50,7 @@ export const PinnedBar: React.FC<PinnedBarProps> = ({
         <span className="min-w-0">
           <span className="block text-[#6AB3F3] font-medium leading-4">Pinned Message{pinnedMessages.length > 1 ? ` ${validIndex + 1}/${pinnedMessages.length}${hasMoreHistory ? '+' : ''}` : hasMoreHistory ? ' (loaded)' : ''}</span>
           <span className="block text-white/90 truncate leading-4">
-          {currentMsg.text || (currentMsg.attachment ? currentMsg.attachment.name : 'Message')}
+          {displayParts(currentMsg.text || '', currentMsg.forwardedFrom).body || (currentMsg.attachment ? currentMsg.attachment.name : 'Message')}
           </span>
         </span>
       </button>

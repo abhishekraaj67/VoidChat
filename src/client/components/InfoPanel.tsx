@@ -81,6 +81,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.24',
+    date: '18 December 2026',
+    notes: [
+      'Forwarded-from labels are now real message data, not typed text — nobody can fake a "Forwarded from" label by typing it into a message',
+      'Old forwarded messages keep their label; forwarding keeps the original sender name and gives the full message length back',
+    ],
+  },
+  {
     version: '1.2.23',
     date: '18 December 2026',
     notes: [

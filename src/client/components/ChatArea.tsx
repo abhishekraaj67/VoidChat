@@ -1,6 +1,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
-import { parsePrefixes } from '../../utils/message-text.ts';
+import { displayParts } from '../../utils/message-text.ts';
 import { TimelineItem, ChatMessage } from '../../types/protocol.ts';
 import { formatTimestamp, formatFileSize } from '../../utils/format.ts';
 import { MessageActionMenu } from './MessageActionMenu.tsx';
@@ -83,17 +83,22 @@ function getFileIcon(filename: string, mimeType: string) {
 
 function renderSpecialText(msg: ChatMessage, roomCode: string, username: string, searchQuery?: string): React.ReactNode {
   const text = msg.text || '';
-  // Marker UI only for exact structured shapes our own composer emits;
-  // anything else renders as plain text so typed markers can't spoof UI.
-  const poll = text.match(/^\[\[POLL:([A-Za-z0-9_-]{1,64})\]\](\s[\s\S]*)?$/);
-  if (poll) return <PollCard roomCode={roomCode} pollId={poll[1]} username={username} />;
-  const sticker = text.match(/^\[\[STICKER\]\](\p{Extended_Pictographic}\uFE0F?)$/u);
-  if (sticker) return <span className="text-6xl leading-none">{sticker[1]}</span>;
-  const gif = text.match(/^\[\[GIF\]\](\p{Extended_Pictographic}\uFE0F?)$/u);
-  if (gif) return <span className="inline-block text-6xl leading-none animate-bounce" title="GIF">{gif[1]}</span>;
-  const parsed = parsePrefixes(text);
+  // Forward label comes from the structured field on new messages
+  // (legacy prefix only when the field is absent), so a typed [[FWD:
+  // marker renders as literal text, never as attribution.
+  const parsed = displayParts(text, msg.forwardedFrom);
   const body = parsed.body;
   const prefix = <>{parsed.silent && <span title="Silent message">🔕 </span>}{parsed.forwardedFrom && <span className="block text-[11px] text-[#6AB3F3] italic">Forwarded from {parsed.forwardedFrom}</span>}</>;
+  // Marker UI only for exact structured shapes our own composer emits;
+  // anything else renders as plain text so typed markers can't spoof UI.
+  // A forwarded poll is question text (buildForward strips the marker),
+  // so a poll marker with a forward label is never a live poll card.
+  const poll = parsed.forwardedFrom ? null : body.match(/^\[\[POLL:([A-Za-z0-9_-]{1,64})\]\](\s[\s\S]*)?$/);
+  if (poll) return <>{prefix}<PollCard roomCode={roomCode} pollId={poll[1]} username={username} /></>;
+  const sticker = body.match(/^\[\[STICKER\]\](\p{Extended_Pictographic}\uFE0F?)$/u);
+  if (sticker) return <>{prefix}<span className="text-6xl leading-none">{sticker[1]}</span></>;
+  const gif = body.match(/^\[\[GIF\]\](\p{Extended_Pictographic}\uFE0F?)$/u);
+  if (gif) return <>{prefix}<span className="inline-block text-6xl leading-none animate-bounce" title="GIF">{gif[1]}</span></>;
   return <>{prefix}{renderFormattedMessageText(body, searchQuery)}</>;
 }
 
