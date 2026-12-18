@@ -665,7 +665,7 @@ export class AuthDurableObject {
     if (url.pathname === '/groups' && request.method === 'GET') {
       const me = await authUser();
       if (!me) return json({ error: 'Login required' }, 401);
-      return json({ groups: await this.listGroups(me.username) });
+      return json({ groups: await this.listGroups(me.username, url.searchParams) });
     }
     if (url.pathname === '/groups' && request.method === 'POST') {
       const creator = await authUser();
@@ -943,12 +943,16 @@ export class AuthDurableObject {
       if (!me) return json({ error: 'Login required' }, 401);
       const q = (url.searchParams.get('q') || '').toLowerCase();
       const all = await this.state.storage.list<{ id: string; name: string; owner: string; subscribers: string[]; roomCode: string; createdAt?: number }>({ prefix: 'channel:' });
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 500, 1), 500);
+      const offset = Math.max(Number(url.searchParams.get('offset')) || 0, 0);
       const channels = [...all.values()]
         .filter((c) => !q || c.name.toLowerCase().includes(q))
+        // Subscribed first: the 500 cap must never hide the user's own channels.
+        .sort((a, b) => Number(b.subscribers.includes(me.username)) - Number(a.subscribers.includes(me.username)) || (a.createdAt || 0) - (b.createdAt || 0))
+        .slice(offset, offset + limit)
         .map((c) => c.subscribers.includes(me.username)
           ? { ...c, subscriberCount: c.subscribers.length }
-          : { ...c, subscribers: [], roomCode: '', subscriberCount: c.subscribers.length })
-        .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+          : { ...c, subscribers: [], roomCode: '', subscriberCount: c.subscribers.length });
       return json({ channels });
     }
     if (url.pathname === '/channels' && request.method === 'POST') {
@@ -1099,14 +1103,19 @@ export class AuthDurableObject {
     return json({ error: 'Not found' }, 404);
   }
 
-  private async listGroups(username: string) {
+  private async listGroups(username: string, params?: URLSearchParams) {
     const all = await this.state.storage.list<GroupRecord>({ prefix: 'group:' });
-    const groups = [...all.values()]
+    const q = (params?.get('q') || '').toLowerCase();
+    const limit = Math.min(Math.max(Number(params?.get('limit')) || 500, 1), 500);
+    const offset = Math.max(Number(params?.get('offset')) || 0, 0);
+    const joined = (g: GroupRecord) => (g.members || []).includes(username) || g.createdBy === username;
+    return [...all.values()]
       // Private groups are invisible to non-members (not even the name).
-      .filter((g) => !isBanned(g, username) && (g.visibility !== 'private' || (g.members || []).includes(username) || g.createdBy === username))
-      .map((g) => viewGroup(g, username))
-      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    return groups;
+      .filter((g) => !isBanned(g, username) && (g.visibility !== 'private' || joined(g)) && (!q || g.name.toLowerCase().includes(q)))
+      // Joined first: the 500 cap must never hide the user's own chats.
+      .sort((a, b) => Number(joined(b)) - Number(joined(a)) || (a.createdAt || 0) - (b.createdAt || 0))
+      .slice(offset, offset + limit)
+      .map((g) => viewGroup(g, username));
   }
 
   private async makeToken(username: string): Promise<string> {
