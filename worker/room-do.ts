@@ -85,6 +85,16 @@ export class RoomDurableObject {
   /** Persistent chats (personal/saved/group/channel) never expire;
    *  only ad-hoc code rooms are ephemeral (15-min inactivity wipe). */
   private persistent: boolean = false;
+  /** Clear-history generation (v1.2.23): bumped on every clear, stamped
+   *  on every stored entry, surfaced in room-state/history/broadcasts.
+   *  A peer that was offline during a clear learns the new epoch on
+   *  reconnect and drops its stale timeline/preview instead of
+   *  resurrecting cleared messages (also via peer history_sync). */
+  private historyEpoch: number = 0;
+  private epochOf(e: Record<string, unknown>): number {
+    const v = e.historyEpoch;
+    return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0;
+  }
   /** Serializes chatlog/poll read-modify-write so parallel frames cannot lose entries. */
   private writeQueue: Promise<unknown> = Promise.resolve();
   private enqueueWrite<T>(fn: () => Promise<T>): Promise<T> {
@@ -176,13 +186,18 @@ export class RoomDurableObject {
   /** Append one history entry as its own key (no giant-value rewrite).
    *  Entry size is capped: oversized ciphertext/plainText are not stored. */
   /** True when stored, false when this sender+messageId already exists. */
-  private async appendChatlog(entry: Record<string, unknown>): Promise<boolean> {
+  private async appendChatlog(entry: Record<string, unknown>, capturedEpoch: number = this.historyEpoch): Promise<boolean> {
     const capped: Record<string, unknown> = { ...entry };
     if (typeof capped.plainText === 'string') capped.plainText = capped.plainText.slice(0, 2000);
     if (typeof capped.ciphertext === 'string' && capped.ciphertext.length > 65536) capped.ciphertext = null;
     const dedupe = `${String(capped.senderId)}:${String(capped.recipientId ?? '')}:${String(capped.messageId)}`;
     const key = `msg:${String(capped.storedAt).padStart(15, '0')}:${dedupe}`;
     return this.enqueueWrite(async () => {
+      // A clear landed while this message was in flight (relay/chunk
+      // writes happen outside the queue): storing it now would
+      // resurrect cleared history on reload. Drop it.
+      if (capturedEpoch < this.historyEpoch) return false;
+      capped.historyEpoch = capturedEpoch;
       const index = await this.ensureMsgIndex();
       if (index.has(dedupe)) return false; // duplicate
       await this.state.storage.put(key, capped);
@@ -216,6 +231,7 @@ export class RoomDurableObject {
     const merged: Record<string, unknown>[] = [];
     for (const e of [...(legacy || []), ...[...perMessage.entries()].sort().map(([, v]) => v)]) {
       const dedupe = `${String(e.senderId)}:${String(e.recipientId ?? '')}:${String(e.messageId)}`;
+      if (this.epochOf(e) < this.historyEpoch) continue; // cleared generation
       if (seen.has(dedupe)) continue;
       seen.add(dedupe);
       merged.push(e);
@@ -247,12 +263,28 @@ export class RoomDurableObject {
       // the old unknown-cursor rule (newest page, never empty thread).
       if (!end || !end.startsWith('msg:')) end = undefined;
     }
-    const entries = await this.state.storage.list<Record<string, unknown>>({
-      prefix: 'msg:', reverse: true, limit: limit + 1, ...(end ? { end } : {}),
-    });
-    const desc = [...entries.entries()];
-    const hasMore = desc.length > limit;
-    const page = desc.slice(0, limit).reverse();
+    // Filter cleared-generation entries (race leftovers; clear deletes
+    // physically, so this loop normally runs once): keep fetching
+    // older batches until limit+1 VISIBLE entries or exhaustion, so
+    // hasMore/nextCursor stay honest.
+    const visibleDesc: Array<[string, Record<string, unknown>]> = [];
+    let cursorEnd = end;
+    let exhausted = false;
+    for (let batch = 0; batch < 20 && visibleDesc.length <= limit && !exhausted; batch += 1) {
+      const want = limit + 1 - visibleDesc.length + 50;
+      const entries = await this.state.storage.list<Record<string, unknown>>({
+        prefix: 'msg:', reverse: true, limit: want, ...(cursorEnd ? { end: cursorEnd } : {}),
+      });
+      const desc = [...entries.entries()];
+      if (desc.length < want) exhausted = true;
+      if (!desc.length) break;
+      cursorEnd = desc[desc.length - 1][0];
+      for (const [k, e] of desc) {
+        if (this.epochOf(e) >= this.historyEpoch) visibleDesc.push([k, e]);
+      }
+    }
+    const hasMore = visibleDesc.length > limit;
+    const page = visibleDesc.slice(0, limit).reverse();
     const messages = page.map(([, e]) => {
       const { iv: _iv, ciphertext: _ct, ...rest } = e;
       return rest;
@@ -324,6 +356,7 @@ export class RoomDurableObject {
         if (!dedupe.endsWith(`:${messageId}`)) continue;
         const entry = await this.state.storage.get<Record<string, unknown>>(key);
         if (!entry || String(entry.messageId) !== messageId) continue;
+        if (this.epochOf(entry) < this.historyEpoch) continue; // cleared: 404
         if (!owner(entry)) { sawForeign = true; continue; }
         const r = await apply(entry);
         if (r) { early = early ?? r; continue; }
@@ -335,6 +368,7 @@ export class RoomDurableObject {
         let legacyMutated = false;
         for (const entry of legacy) {
           if (String(entry.messageId) !== messageId) continue;
+          if (this.epochOf(entry) < this.historyEpoch) continue;
           if (!owner(entry)) { sawForeign = true; continue; }
           const r = await apply(entry);
           if (r) { early = early ?? r; continue; }
@@ -369,6 +403,7 @@ export class RoomDurableObject {
       let reactions: Record<string, string[]> = {};
       const run = async (e: Record<string, unknown>, persist: () => Promise<void>) => {
         if (String(e.messageId) !== messageId) return;
+        if (this.epochOf(e) < this.historyEpoch) return; // cleared: 404
         found = true;
         if (e.deleted === true) { deleted = true; return; }
         if (apply(e)) { changed = true; await persist(); }
@@ -405,7 +440,17 @@ export class RoomDurableObject {
     return new Set([...keys.keys()].map((k) => k.slice(prefix.length)));
   }
 
-  private async clearStoredHistory(): Promise<void> {
+  /** Wipe stored history. 'bump' = a real clear (new epoch first, so a
+   *  crash mid-wipe still hides the old generation); 'reset' = fresh
+   *  room reuse (epoch back to 0 with the new room). */
+  private async clearStoredHistory(mode: 'bump' | 'reset' = 'bump'): Promise<number> {
+    if (mode === 'bump') {
+      this.historyEpoch += 1;
+      await this.state.storage.put('historyEpoch', this.historyEpoch);
+    } else {
+      this.historyEpoch = 0;
+      await this.state.storage.delete('historyEpoch');
+    }
     this.msgIndex = null;
     await this.state.storage.delete('chatlog');
     await this.state.storage.delete('polls');
@@ -415,6 +460,7 @@ export class RoomDurableObject {
     for (const k of atts.keys()) await this.state.storage.delete(k);
     const delme = await this.state.storage.list({ prefix: 'delme:' });
     for (const k of delme.keys()) await this.state.storage.delete(k);
+    return this.historyEpoch;
   }
 
   constructor(state: DurableObjectState, env: Record<string, unknown>) {
@@ -467,6 +513,8 @@ export class RoomDurableObject {
           this.lastActiveAt = alarmAt - this.inactivityTimeoutMs;
         }
       }
+      const epoch = await this.state.storage.get<number>('historyEpoch');
+      this.historyEpoch = typeof epoch === 'number' && Number.isInteger(epoch) && epoch >= 0 ? epoch : 0;
       // Hibernation wake: rebuild sessions from socket attachments so
       // broadcast/evict/info/alarm see hibernated peers.
       if (this.isInitialized() && !this.isExpired()) this.ensureSessions();
@@ -546,7 +594,7 @@ export class RoomDurableObject {
       }
 
       // Expired/new room must not inherit the previous room's history.
-      await this.clearStoredHistory();
+      await this.clearStoredHistory('reset');
       this.roomCode = requestedCode;
       this.allowedUsers = allowedUsers?.length ? allowedUsers : null;
       this.persistent = body.persistent === true || Boolean(this.allowedUsers);
@@ -643,7 +691,7 @@ export class RoomDurableObject {
             ? keyed.messages.filter((m) => !hidden.has(String(m.messageId)))
             : keyed.messages;
           return new Response(JSON.stringify({
-            roomCode: this.roomCode, count: visible.length, messages: visible,
+            roomCode: this.roomCode, count: visible.length, messages: visible, historyEpoch: this.historyEpoch,
             hasMore: keyed.hasMore, nextCursor: keyed.nextCursor,
           }), { headers: { 'Content-Type': 'application/json' } });
         }
@@ -671,11 +719,11 @@ export class RoomDurableObject {
         const page = stripped.slice(Math.max(0, end - limit), end);
         const hasMore = end - page.length > 0;
         return new Response(JSON.stringify({
-          roomCode: this.roomCode, count: page.length, messages: page,
+          roomCode: this.roomCode, count: page.length, messages: page, historyEpoch: this.historyEpoch,
           hasMore, nextCursor: hasMore && page.length ? historyCursor(page[0]) : null,
         }), { headers: { 'Content-Type': 'application/json' } });
       }
-      return new Response(JSON.stringify({ roomCode: this.roomCode, count: stripped.length, messages: stripped }), {
+      return new Response(JSON.stringify({ roomCode: this.roomCode, count: stripped.length, messages: stripped, historyEpoch: this.historyEpoch }), {
         headers: { 'Content-Type': 'application/json' },
       });
     }
@@ -705,12 +753,13 @@ export class RoomDurableObject {
       }
       pinned.sort((a, b) => Number(a.timestamp ?? 0) - Number(b.timestamp ?? 0));
       const capped = pinned.slice(-100);
-      return new Response(JSON.stringify({ roomCode: this.roomCode, count: capped.length, messages: capped }), {
+      return new Response(JSON.stringify({ roomCode: this.roomCode, count: capped.length, messages: capped, historyEpoch: this.historyEpoch }), {
         headers: { 'Content-Type': 'application/json' },
       });
     }
 
     if (url.pathname === '/post' && request.method === 'POST') {
+      const postEpoch = this.historyEpoch; // capture before chunk writes
       // Stored post for channels / Saved Messages (Phase 2): owner posts and
       // subscriber comments work with nobody else online. Text is stored
       // word-to-word in chatlog (same as group plainText) and broadcast live.
@@ -787,7 +836,7 @@ export class RoomDurableObject {
           attachment: attachmentMeta,
           isVoiceNote: b.isVoiceNote === true,
           voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined,
-        });
+        }, postEpoch);
       } catch (err) {
         console.error(JSON.stringify({ level: 'error', event: 'chatlog_store_failed', error: String(err) }));
         return new Response(JSON.stringify({ error: 'Could not store message. Retry.' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
@@ -797,8 +846,8 @@ export class RoomDurableObject {
         if (attachmentMeta) for (let i = 0; i < attachmentMeta.chunks; i += 1) await this.state.storage.delete(`att:${attachmentMeta.ref}:${i}`);
         return new Response(JSON.stringify({ ok: true, messageId, duplicate: true }), { headers: { 'Content-Type': 'application/json' } });
       }
-      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined, expiresAt: this.expiresAt() });
-      return new Response(JSON.stringify({ ok: true, messageId, timestamp, attachment: attachmentMeta }), { headers: { 'Content-Type': 'application/json' } });
+      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined, expiresAt: this.expiresAt(), historyEpoch: postEpoch });
+      return new Response(JSON.stringify({ ok: true, messageId, timestamp, attachment: attachmentMeta, historyEpoch: postEpoch }), { headers: { 'Content-Type': 'application/json' } });
     }
 
 
@@ -932,10 +981,10 @@ export class RoomDurableObject {
       const username = (request.headers.get('X-Username') || '').slice(0, 60);
       if (!username) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
       if (!this.userAllowed(username)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
-      await this.enqueueWrite(async () => { await this.clearStoredHistory(); });
+      const epoch = await this.enqueueWrite(async () => this.clearStoredHistory('bump'));
       await this.touchActivity();
-      this.broadcast({ type: 'history-cleared', senderName: username, expiresAt: this.expiresAt() });
-      return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } });
+      this.broadcast({ type: 'history-cleared', senderName: username, expiresAt: this.expiresAt(), historyEpoch: epoch });
+      return new Response(JSON.stringify({ ok: true, historyEpoch: epoch }), { headers: { 'Content-Type': 'application/json' } });
     }
 
     if (url.pathname === '/attachment') {
@@ -966,6 +1015,7 @@ export class RoomDurableObject {
       return new Response(JSON.stringify({ polls: Object.values(polls) }), { headers: { 'Content-Type': 'application/json' } });
     }
     if (url.pathname === '/poll' && request.method === 'POST') {
+      const pollEpoch = this.historyEpoch;
       const senderName = (request.headers.get('X-Username') || '').slice(0, 60);
       if (!senderName) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
       if (!this.userAllowed(senderName)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
@@ -1001,13 +1051,13 @@ export class RoomDurableObject {
       const messageId = `msg-${pollId}`;
       const text = `[[POLL:${pollId}]] ${poll.question}`;
       try {
-        await this.appendChatlog({ messageId, senderId: senderName, senderName, recipientId: null, iv: null, ciphertext: null, plainText: text, timestamp: Date.now(), storedAt: Date.now() });
+        await this.appendChatlog({ messageId, senderId: senderName, senderName, recipientId: null, iv: null, ciphertext: null, plainText: text, timestamp: Date.now(), storedAt: Date.now() }, pollEpoch);
       } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'poll_chatlog_store_failed', error: String(err) })); }
       // Duplicate retry: chatlog append above already dedupes (repairs a
       // first attempt that stored the poll but failed the chatlog), and
       // no second broadcast goes out.
-      if (!outcome.duplicate) {
-        this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp: Date.now(), expiresAt: this.expiresAt() });
+      if (!outcome.duplicate && pollEpoch >= this.historyEpoch) {
+        this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp: Date.now(), expiresAt: this.expiresAt(), historyEpoch: pollEpoch });
       }
       return new Response(JSON.stringify({ poll, ...(outcome.duplicate ? { duplicate: true } : {}) }), { status: outcome.duplicate ? 200 : 201, headers: { 'Content-Type': 'application/json' } });
     }
@@ -1130,6 +1180,7 @@ export class RoomDurableObject {
       this.lastPersistedAt = 0;
       this.allowedUsers = null;
       this.persistent = false;
+      this.historyEpoch = 0;
       // Ephemeral means ephemeral: chatlog and polls die with the room.
       this.msgIndex = null;
       await this.state.storage.deleteAll();
@@ -1414,6 +1465,7 @@ export class RoomDurableObject {
             participants: Array.from(this.sessions.values()).map((entry) => entry.participant),
             createdAt: this.createdAt,
             expiresAt: this.expiresAt(),
+            historyEpoch: this.historyEpoch,
           });
           return false;
         }
@@ -1555,6 +1607,7 @@ export class RoomDurableObject {
           participants,
           createdAt: this.createdAt,
           expiresAt: this.expiresAt(),
+          historyEpoch: this.historyEpoch,
         });
 
         // Notify peer about the new participant
@@ -1611,6 +1664,7 @@ export class RoomDurableObject {
       }
 
       case 'message': {
+        const frameEpoch = this.historyEpoch; // pre-relay capture
         const session = this.sessions.get(ws);
         if (!session) {
           this.sendTo(ws, {
@@ -1751,7 +1805,7 @@ export class RoomDurableObject {
             plainText: this.mode === 'group' && typeof msg.plainText === 'string' && !/^\[\[POLL:/.test(msg.plainText) ? msg.plainText : null,
             timestamp: msg.timestamp,
             storedAt: Date.now(),
-          });
+          }, frameEpoch);
         } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'chatlog_store_failed', error: String(err) })); }
         return true;
       }
