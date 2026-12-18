@@ -51,7 +51,7 @@ describe('v1.2.16 legacy session migration race', () => {
 
   it('migration write is queue-routed with in-queue re-reads', () => {
     const src = read('worker/auth-do.ts');
-    expect(src).toContain('account:${legacyPeek.username.toLowerCase()}'); // v1.2.26: account key, not global
+    expect(src).toContain('account:${legacyPeek.username.toLowerCase()}'); // v1.2.27: account key, not global
     expect(src).toContain('inQueue');
   });
 });

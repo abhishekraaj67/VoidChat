@@ -83,12 +83,12 @@ describe('v1.2.25 preview/unread trio', () => {
     expect(util).not.toContain('countUnread');
   });
 
-  it('version 1.2.26 synced with Update Log entry', () => {
-    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.26'");
-    expect(JSON.parse(read('package.json')).version).toBe('1.2.26');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.26');
+  it('version 1.2.27 synced with Update Log entry', () => {
+    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.27'");
+    expect(JSON.parse(read('package.json')).version).toBe('1.2.27');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.27');
     const panel = read('src/client/components/InfoPanel.tsx');
-    expect(panel.indexOf("version: '1.2.26'")).toBeGreaterThan(-1);
-    expect(panel.indexOf("version: '1.2.26'")).toBeLessThan(panel.indexOf("version: '1.2.24'"));
+    expect(panel.indexOf("version: '1.2.27'")).toBeGreaterThan(-1);
+    expect(panel.indexOf("version: '1.2.27'")).toBeLessThan(panel.indexOf("version: '1.2.24'"));
   });
 });
