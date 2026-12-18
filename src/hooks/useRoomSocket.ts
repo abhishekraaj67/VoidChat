@@ -29,7 +29,7 @@ import {
   RoomMode,
 } from '../types/protocol.ts';
 import { AadMetadata } from '../crypto/types.ts';
-import { getWebSocketUrl, getRoomHistory, postStoredMessage, getStoredAttachment, deleteStoredMessage, editStoredMessage } from '../services/api.ts';
+import { getWebSocketUrl, getRoomHistory, postStoredMessage, getStoredAttachment, deleteStoredMessage, editStoredMessage, pinStoredMessage, reactStoredMessage, deleteForMeStoredMessage, sanitizeReactions } from '../services/api.ts';
 import { safeGet } from '../utils/storage.ts';
 import { useCryptoSession } from './useCryptoSession.ts';
 // Defined here (not imported from a UI component) to keep the hook layer
@@ -194,6 +194,16 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
         deleted: raw.deleted === true,
         text: isStr(raw.text, 10_000) ? raw.text : undefined,
         isEdited: raw.isEdited === true,
+        expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined,
+      };
+    case 'stored-message-meta':
+      if (!isStr(raw.messageId, 128) || !isStr(raw.senderName, 64)) return null;
+      return {
+        type: 'stored-message-meta',
+        messageId: raw.messageId,
+        senderName: raw.senderName,
+        isPinned: raw.isPinned === true,
+        reactions: sanitizeReactions(raw.reactions),
         expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined,
       };
     case 'history-cleared':
@@ -1396,6 +1406,17 @@ export function useRoomSocket({
           );
           return;
         }
+        case 'stored-message-meta': {
+          updateExpiresAt(frame.expiresAt);
+          updateTimeline((prev) =>
+            prev.map((item) =>
+              item.kind === 'message' && item.id === frame.messageId && !item.isDeleted
+                ? { ...item, isPinned: frame.isPinned, reactions: frame.reactions }
+                : item
+            )
+          );
+          return;
+        }
         case 'poll-update': {
           window.dispatchEvent(new CustomEvent('voidchat-poll-update', { detail: frame }));
           return;
@@ -1706,7 +1727,8 @@ export function useRoomSocket({
         // ephemeral participantId for same-tab stored posts.
         isOwn: Boolean(displayNameRef.current) && m.senderName.toLowerCase() === displayNameRef.current.toLowerCase(),
         status: 'sent' as const,
-        reactions: {},
+        reactions: m.deleted ? {} : (m.reactions || {}),
+        isPinned: m.deleted ? false : m.isPinned === true,
       }));
     if (fresh.length > 0) {
       updateTimeline((prev) => [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp));
@@ -2012,7 +2034,12 @@ export function useRoomSocket({
     async (messageId: string, emoji: string) => {
       const target = timelineRef.current.find((item) => item.kind === 'message' && item.id === messageId);
       if (!target || target.kind !== 'message') return;
-      const alreadyMine = (target.reactions?.[emoji] || []).includes(participantId);
+      // Stored chats key reactions by verified username (participantId
+      // dies with the session); encrypted rooms keep participantId.
+      const myId = storedChat && displayNameRef.current
+        ? displayNameRef.current.toLowerCase() : participantId;
+      const alreadyMine = (target.reactions?.[emoji] || [])
+        .some((id) => id === participantId || id === myId);
       const action = alreadyMine ? 'remove' : 'add';
       const previousReactions = target.reactions;
       updateTimeline((prev) =>
@@ -2020,28 +2047,36 @@ export function useRoomSocket({
           if (item.kind !== 'message' || item.id !== messageId) return item;
           const reactions: Record<string, string[]> = {};
           for (const [key, ids] of Object.entries(item.reactions || {}) as Array<[string, string[]]>) {
-            const filtered = ids.filter((id) => id !== participantId);
+            const filtered = ids.filter((id) => id !== participantId && id !== myId);
             if (filtered.length > 0) reactions[key] = filtered;
           }
-          if (action === 'add') reactions[emoji] = [...(reactions[emoji] || []), participantId];
+          if (action === 'add') reactions[emoji] = [...(reactions[emoji] || []), myId];
           return { ...item, reactions };
         })
       );
+      const rollbackReactions = () =>
+        updateTimeline((prev) =>
+          prev.map((item) =>
+            item.kind === 'message' && item.id === messageId
+              ? { ...item, reactions: previousReactions }
+              : item
+          )
+        );
+      if (storedChat) {
+        try {
+          const meta = await reactStoredMessage(roomCode, messageId, emoji, action);
+          updateTimeline((prev) => prev.map((item) =>
+            item.kind === 'message' && item.id === messageId && !item.isDeleted
+              ? { ...item, isPinned: meta.isPinned, reactions: meta.reactions } : item));
+        } catch { rollbackReactions(); showError('Reaction not saved. Check your connection and try again.'); }
+        return;
+      }
       await dispatchAction(
         { version: 2, kind: 'reaction', messageId, emoji, action, participantId },
-        // Targeted inverse: restore only this message's reactions, never
-        // the whole timeline (concurrent arrivals must survive rollback).
-        () =>
-          updateTimeline((prev) =>
-            prev.map((item) =>
-              item.kind === 'message' && item.id === messageId
-                ? { ...item, reactions: previousReactions }
-                : item
-            )
-          )
+        rollbackReactions
       );
     },
-    [dispatchAction, participantId, updateTimeline]
+    [dispatchAction, participantId, roomCode, showError, storedChat, updateTimeline]
   );
 
   const sendEdit = useCallback(
@@ -2083,7 +2118,21 @@ export function useRoomSocket({
   const sendDelete = useCallback(
     async (messageId: string, deleteType: 'me' | 'everyone') => {
       if (deleteType === 'me') {
+        const idx = timelineRef.current.findIndex((item) => item.kind === 'message' && item.id === messageId);
+        const removed = idx >= 0 ? timelineRef.current[idx] : null;
         updateTimeline((prev) => prev.filter((item) => !(item.kind === 'message' && item.id === messageId)));
+        if (storedChat) {
+          // Server tombstone: reopen par wapas nahi aayega.
+          try { await deleteForMeStoredMessage(roomCode, messageId); }
+          catch {
+            if (removed) updateTimeline((prev) => {
+              const next = [...prev];
+              next.splice(Math.min(idx, next.length), 0, removed);
+              return next;
+            });
+            showError('Delete not saved. Check your connection and try again.');
+          }
+        }
         return;
       }
       const target = timelineRef.current.find((item) => item.kind === 'message' && item.id === messageId);
@@ -2124,17 +2173,26 @@ export function useRoomSocket({
           item.kind === 'message' && item.id === messageId ? { ...item, isPinned } : item
         )
       );
-      await dispatchAction({ version: 2, kind: 'pin', messageId, isPinned }, () =>
+      const rollbackPin = () =>
         updateTimeline((prev) =>
           prev.map((item) =>
             item.kind === 'message' && item.id === messageId && item.isPinned === isPinned
               ? { ...item, isPinned: wasPinned }
               : item
           )
-        )
-      );
+        );
+      if (storedChat) {
+        try {
+          const meta = await pinStoredMessage(roomCode, messageId, isPinned);
+          updateTimeline((prev) => prev.map((item) =>
+            item.kind === 'message' && item.id === messageId && !item.isDeleted
+              ? { ...item, isPinned: meta.isPinned, reactions: meta.reactions } : item));
+        } catch { rollbackPin(); showError('Pin not saved. Check your connection and try again.'); }
+        return;
+      }
+      await dispatchAction({ version: 2, kind: 'pin', messageId, isPinned }, rollbackPin);
     },
-    [dispatchAction, updateTimeline]
+    [dispatchAction, roomCode, showError, storedChat, updateTimeline]
   );
 
   const sendViewOnceAck = useCallback(
