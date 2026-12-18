@@ -40,6 +40,10 @@ interface CFWebSocket extends WebSocket {
   deserializeAttachment?(): unknown;
 }
 
+declare class WebSocketRequestResponsePair {
+  constructor(request: string, response: string);
+}
+
 declare class WebSocketPair {
   0: CFWebSocket;
   1: CFWebSocket;
@@ -69,6 +73,11 @@ export class RoomDurableObject {
   private createdAt: number = 0;
   private lastActiveAt: number = 0;
   private sessions: Map<CFWebSocket | WebSocket, ParticipantSession> = new Map();
+  /** Cookie token per socket, this DO lifetime only. Never persisted
+   *  (credential) and never in the hibernation attachment: after a
+   *  wake, joins rely on the authToken the client sends in the join
+   *  frame; already-joined sessions rebuild from the attachment. */
+  private cookieTokens: Map<WebSocket, string> = new Map();
   private inactivityTimeoutMs: number = DEFAULT_INACTIVITY_TIMEOUT_MS;
   private lastPersistedAt: number = 0;
   /** Personal/Saved rooms: only these usernames may read/post/join. */
@@ -309,6 +318,18 @@ export class RoomDurableObject {
       this.inactivityTimeoutMs = timeoutEnv;
     }
 
+    // Hibernation auto-response: the client's 25s heartbeat is the
+    // exact bytes {"type":"ping"}; answer {"type":"pong"} without
+    // waking the DO. Pong carries no expiresAt (static response) —
+    // the client ignores a missing value and keeps the last deadline
+    // from join/message frames; expiry is enforced by the alarm.
+    try {
+      const pair = typeof WebSocketRequestResponsePair !== 'undefined'
+        ? new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}')
+        : ({ request: '{"type":"ping"}', response: '{"type":"pong"}' } as unknown);
+      this.state.setWebSocketAutoResponse?.(pair);
+    } catch { /* older runtime: ping frames wake the DO as before */ }
+
     // Restore persistent metadata if available
     this.state.blockConcurrencyWhile(async () => {
       const stored = await this.state.storage.get<{
@@ -339,9 +360,7 @@ export class RoomDurableObject {
         }
       }
       // Hibernation wake: rebuild sessions from socket attachments so
-      // broadcast/evict/info/alarm see hibernated peers (prep v1.2.12;
-      // no hibernating sockets exist until the atomic acceptWebSocket
-      // migration, so this is a no-op in prod today).
+      // broadcast/evict/info/alarm see hibernated peers.
       if (this.isInitialized() && !this.isExpired()) this.ensureSessions();
     });
   }
@@ -355,6 +374,9 @@ export class RoomDurableObject {
    */
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // Belt-and-braces wake rebuild (constructor already ran it):
+    // merge-only, so evict/info/init see hibernated peers.
+    if (this.isInitialized() && !this.isExpired()) this.ensureSessions();
 
     if (url.pathname === '/init' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as { roomCode?: string; mode?: unknown; allowedUsers?: unknown; persistent?: unknown };
@@ -830,18 +852,25 @@ export class RoomDurableObject {
       return;
     }
     if (now - this.lastActiveAt >= this.inactivityTimeoutMs) {
+      // Rebuild even though expired (constructor skips expired rooms)
+      // and close EVERY registered socket — hibernated and pre-join
+      // sockets are not all in sessions, and must not zombie on.
+      this.ensureSessions();
       this.broadcast({
         type: 'room-expired',
         message: 'This room has expired due to inactivity.',
       });
 
-      for (const [ws] of this.sessions.entries()) {
+      let registered: WebSocket[] = [];
+      try { registered = this.state.getWebSockets?.() ?? []; } catch { registered = []; }
+      for (const ws of new Set<WebSocket>([...registered, ...this.sessions.keys()])) {
         try {
           ws.close(4000, 'Room expired');
         } catch {
           // ignore close error
         }
       }
+      this.cookieTokens.clear();
 
       this.sessions.clear();
       this.roomCode = '';
@@ -912,6 +941,8 @@ export class RoomDurableObject {
     try { sockets = this.state.getWebSockets?.() ?? []; } catch { return; }
     for (const ws of sockets) {
       if (this.sessions.has(ws)) continue;
+      // Closing/closed sockets still in the registry must not resurrect.
+      if (ws.readyState === 2 || ws.readyState === 3) continue;
       let att = null;
       try { att = fromAttachment((ws as CFWebSocket).deserializeAttachment?.()); } catch { att = null; }
       if (!att) continue;
@@ -937,6 +968,12 @@ export class RoomDurableObject {
   private pruneStaleSessions(exceptWs?: WebSocket): void {
     const cutoff = Date.now() - 90_000;
     for (const [ws, session] of Array.from(this.sessions.entries())) {
+      // Auto-ponged pings never reach processMessage, so an awake DO
+      // would see a live pinging peer's lastSeenAt go stale and kick
+      // them at 90s. The auto-response timestamp is the real liveness.
+      let autoTs = 0;
+      try { autoTs = this.state.getWebSocketAutoResponseTimestamp?.(ws)?.getTime() ?? 0; } catch { autoTs = 0; }
+      if (autoTs > session.lastSeenAt) session.lastSeenAt = autoTs;
       if (ws === exceptWs || session.lastSeenAt > cutoff) continue;
       this.sessions.delete(ws);
       try {
@@ -955,81 +992,108 @@ export class RoomDurableObject {
   }
 
   private handleWebSocket(ws: CFWebSocket | WebSocket, cookieToken = ''): void {
+    if (cookieToken) this.cookieTokens.set(ws, cookieToken);
+    if (this.state.acceptWebSocket) {
+      // Hibernation API: idle sockets cost nothing and survive DO
+      // eviction; frames arrive via webSocketMessage/Close/Error.
+      this.state.acceptWebSocket(ws as WebSocket);
+      return;
+    }
+    // Fallback for runtimes without hibernation (tests/older).
     if ('accept' in ws && typeof (ws as CFWebSocket).accept === 'function') {
       (ws as CFWebSocket).accept();
     }
+    ws.addEventListener('message', (event: MessageEvent) => {
+      void this.webSocketMessage(ws as WebSocket, typeof event.data === 'string' ? event.data : '');
+    });
+    ws.addEventListener('close', () => { void this.webSocketClose(ws as WebSocket, 1000, ''); });
+    ws.addEventListener('error', () => { void this.webSocketError(ws as WebSocket); });
+  }
 
-    ws.addEventListener('message', async (event: MessageEvent) => {
-      try {
-        const rawData = typeof event.data === 'string' ? event.data : '';
-        // 1. Max frame size limit check (8 MB)
-        if (rawData.length > 8 * 1024 * 1024) {
-          this.sendTo(ws, {
-            type: 'error',
-            code: 'INVALID_PAYLOAD',
-            message: 'Message frame exceeds maximum size limit (8MB)',
-          });
-          return;
-        }
-
-        // 2. Strict JSON parsing
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(rawData);
-        } catch {
-          this.sendTo(ws, {
-            type: 'error',
-            code: 'INVALID_PAYLOAD',
-            message: 'Malformed JSON frame',
-          });
-          return;
-        }
-
-        // 3. Schema and payload validation
-        const validation = validateClientMessage(parsed);
-        if (!validation.valid || !validation.sanitized) {
-          const rawMessageId =
-            parsed && typeof parsed === 'object' && 'messageId' in parsed
-              ? (parsed as { messageId?: unknown }).messageId
-              : undefined;
-          this.sendTo(ws, {
-            type: 'error',
-            code: 'INVALID_PAYLOAD',
-            message: validation.error || 'Invalid message structure',
-            ...(typeof rawMessageId === 'string' ? { messageId: rawMessageId } : {}),
-          });
-          return;
-        }
-
-        // Activity/deadline handling lives in processMessage so frames that
-        // carry expiresAt report the new deadline, not the previous one.
-        const msg: ClientMessage = validation.sanitized;
-        await this.processMessage(ws, msg, cookieToken);
-      } catch (err) {
+  /** Hibernation entry: a frame woke the DO (constructor already
+   *  rebuilt sessions from attachments inside blockConcurrencyWhile). */
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (this.isInitialized() && !this.isExpired()) this.ensureSessions();
+    try {
+      const rawData = typeof message === 'string' ? message : '';
+      // 1. Max frame size limit check (8 MB)
+      if (rawData.length > 8 * 1024 * 1024) {
         this.sendTo(ws, {
           type: 'error',
-          code: 'SERVER_ERROR',
-          message: 'Failed to process message',
+          code: 'INVALID_PAYLOAD',
+          message: 'Message frame exceeds maximum size limit (8MB)',
         });
+        return;
       }
-    });
 
-    const handleCloseOrError = () => {
-      const session = this.sessions.get(ws);
-      if (session) {
-        this.sessions.delete(ws);
-        this.broadcast({
-          type: 'peer-left',
-          participantId: session.participant.id,
-          displayName: session.participant.displayName,
-          participantCount: this.sessions.size,
-          expiresAt: this.expiresAt(),
+      // 2. Strict JSON parsing
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawData);
+      } catch {
+        this.sendTo(ws, {
+          type: 'error',
+          code: 'INVALID_PAYLOAD',
+          message: 'Malformed JSON frame',
         });
+        return;
       }
-    };
 
-    ws.addEventListener('close', handleCloseOrError);
-    ws.addEventListener('error', handleCloseOrError);
+      // 3. Schema and payload validation
+      const validation = validateClientMessage(parsed);
+      if (!validation.valid || !validation.sanitized) {
+        const rawMessageId =
+          parsed && typeof parsed === 'object' && 'messageId' in parsed
+            ? (parsed as { messageId?: unknown }).messageId
+            : undefined;
+        this.sendTo(ws, {
+          type: 'error',
+          code: 'INVALID_PAYLOAD',
+          message: validation.error || 'Invalid message structure',
+          ...(typeof rawMessageId === 'string' ? { messageId: rawMessageId } : {}),
+        });
+        return;
+      }
+
+      // Activity/deadline handling lives in processMessage so frames that
+      // carry expiresAt report the new deadline, not the previous one.
+      const msg: ClientMessage = validation.sanitized;
+      await this.processMessage(ws, msg, this.cookieTokens.get(ws) || '');
+    } catch (err) {
+      this.sendTo(ws, {
+        type: 'error',
+        code: 'SERVER_ERROR',
+        message: 'Failed to process message',
+      });
+    }
+  }
+
+  private handleSocketGone(ws: WebSocket): void {
+    this.cookieTokens.delete(ws);
+    if (this.isInitialized() && !this.isExpired()) this.ensureSessions();
+    const session = this.sessions.get(ws);
+    if (session) {
+      this.sessions.delete(ws);
+      this.broadcast({
+        type: 'peer-left',
+        participantId: session.participant.id,
+        displayName: session.participant.displayName,
+        participantCount: this.sessions.size,
+        expiresAt: this.expiresAt(),
+      });
+    }
+  }
+
+  async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    this.handleSocketGone(ws);
+    // Echo the close to complete the handshake; 1005/1006 are not
+    // valid on the wire.
+    try { ws.close(code >= 1000 && code !== 1005 && code !== 1006 ? code : 1000, reason); } catch { /* already gone */ }
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    this.handleSocketGone(ws);
+    try { ws.close(1011, 'WebSocket error'); } catch { /* already gone */ }
   }
 
   private async processMessage(ws: WebSocket, msg: ClientMessage, cookieToken = ''): Promise<boolean> {
@@ -1486,6 +1550,10 @@ export class RoomDurableObject {
       }
     }
     for (const [ws, session] of dead) {
+      // Close too: a hibernation-registered socket left open would
+      // resurrect from its attachment on the next wake.
+      this.cookieTokens.delete(ws);
+      try { ws.close(1011, 'Send failed'); } catch { /* already gone */ }
       if (!this.sessions.delete(ws)) continue;
       this.broadcastExcept(null, {
         type: 'peer-left',

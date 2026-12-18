@@ -33,10 +33,12 @@ const MAX_ATTACHMENT_JSON = 2048;
 export function toAttachment(s: SessionLike): SessionAttachment {
   return {
     v: 1,
-    participantId: s.participant.id,
-    displayName: s.participant.displayName,
+    // Defensive caps: toAttachment output must never fail
+    // fromAttachment validation (a dropped session cannot re-join).
+    participantId: s.participant.id.slice(0, 64),
+    displayName: s.participant.displayName.slice(0, 64),
     joinedAt: s.participant.joinedAt,
-    ...(s.verifiedUsername ? { verifiedUsername: s.verifiedUsername } : {}),
+    ...(s.verifiedUsername ? { verifiedUsername: s.verifiedUsername.slice(0, 64) } : {}),
     canPost: s.canPost,
     lastSeenAt: s.lastSeenAt,
     lastTypingBroadcast: s.lastTypingBroadcast,
