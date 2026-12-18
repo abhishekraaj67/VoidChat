@@ -150,6 +150,9 @@ export type ServerMessage =
       isVoiceNote?: boolean;
       voiceDurationSec?: number;
       historyEpoch?: number;
+      /** Structured forward origin: string = forwarded from that name,
+          null = new-era non-forward, absent = legacy (prefix in text). */
+      forwardedFrom?: string | null;
     }
   | {
       /** Stored delete/edit applied server-side, broadcast live. */
@@ -160,6 +163,8 @@ export type ServerMessage =
       text?: string;
       isEdited?: boolean;
       expiresAt?: number;
+      /** Origin after the edit (legacy entries migrate on edit). */
+      forwardedFrom?: string | null;
     }
   | {
       /** Stored pin/reaction applied server-side, broadcast live. */
@@ -243,6 +248,11 @@ export interface ChatMessage {
   expiresAt?: number;
   /** Clear-history generation this message belongs to. */
   historyEpoch?: number;
+  /** Structured forward origin (tri-state, see message-text.ts):
+      string = forwarded from that name, null = new-era non-forward
+      (typed [[FWD: in text is literal), undefined = legacy message
+      whose origin, if any, is the old [[FWD:name]] text prefix. */
+  forwardedFrom?: string | null;
   ttlMs?: number;
   /** Group-mode delivery tracking: who should receive / has acked. */
   recipientIds?: string[];
@@ -340,6 +350,7 @@ export type EncryptedV2Payload =
         isEdited?: boolean;
         isPinned?: boolean;
         historyEpoch?: number;
+        forwardedFrom?: string | null;
       }>;
     }
   | {
