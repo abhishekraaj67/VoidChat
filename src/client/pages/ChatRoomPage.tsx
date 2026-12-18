@@ -575,17 +575,17 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             <span className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
               {callState === 'incoming' ? (
                 <>
-                  <button type="button" aria-label="Accept call" className="bg-white/20 hover:bg-white/30 rounded-full p-1.5 cursor-pointer" onClick={acceptCall}><Phone className="w-4 h-4" /></button>
-                  <button type="button" aria-label="Reject call" className="bg-rose-600 hover:bg-rose-500 rounded-full p-1.5 cursor-pointer" onClick={rejectCall}><PhoneOff className="w-4 h-4" /></button>
+                  <button type="button" aria-label="Accept call" className="bg-white/20 hover:bg-white/30 rounded-full w-10 h-10 grid place-items-center cursor-pointer" onClick={acceptCall}><Phone className="w-4 h-4" /></button>
+                  <button type="button" aria-label="Reject call" className="bg-rose-600 hover:bg-rose-500 rounded-full w-10 h-10 grid place-items-center cursor-pointer" onClick={rejectCall}><PhoneOff className="w-4 h-4" /></button>
                 </>
               ) : (
                 <>
                   {callState === 'connected' && (
-                    <button type="button" aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'} className="bg-white/20 hover:bg-white/30 rounded-full p-1.5 cursor-pointer" onClick={toggleMute}>
+                    <button type="button" aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'} className="bg-white/20 hover:bg-white/30 rounded-full w-10 h-10 grid place-items-center cursor-pointer" onClick={toggleMute}>
                       {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                     </button>
                   )}
-                  <button type="button" aria-label="End call" className="bg-rose-600 hover:bg-rose-500 rounded-full p-1.5 cursor-pointer" onClick={endCall}><PhoneOff className="w-4 h-4" /></button>
+                  <button type="button" aria-label="End call" className="bg-rose-600 hover:bg-rose-500 rounded-full w-10 h-10 grid place-items-center cursor-pointer" onClick={endCall}><PhoneOff className="w-4 h-4" /></button>
                 </>
               )}
             </span>

@@ -525,7 +525,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <Search className="w-4 h-4 text-[#8B9BAB] shrink-0" />
             <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search"
               aria-label="Search users, groups and channels"
-              className="bg-transparent outline-none text-[14px] w-full placeholder:text-[#8B9BAB]" />
+              className="bg-transparent outline-none text-base sm:text-sm w-full placeholder:text-[#8B9BAB]" />
             {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="text-[#8B9BAB] hover:text-white cursor-pointer shrink-0"><X className="w-4 h-4" /></button>}
           </label>
           <button type="button" aria-label="Add story" title="Add story" onClick={addStory}
