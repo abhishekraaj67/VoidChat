@@ -54,6 +54,9 @@ describe('v1.2.22 theme-init + privacy honesty + block gate', () => {
     expect(read('src/version.ts')).toContain("'1.2.22'");
     expect(read('package.json')).toContain('"version": "1.2.22"');
     expect(read('public/sw.js')).toContain('voidchat-1.2.22');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.22'");
+    const info = read('src/client/components/InfoPanel.tsx');
+    expect(info).toContain("version: '1.2.22'");
+    expect(info.match(/version: '1\.2\.22'/g)).toHaveLength(1);
+    expect(info).toContain("version: '1.2.21'");
   });
 });
