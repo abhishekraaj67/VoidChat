@@ -236,8 +236,8 @@ export function sanitizeReactions(raw: unknown): Record<string, string[]> {
   }
   return out;
 }
-export interface HistoryEntry { messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean; isPinned?: boolean; reactions?: Record<string, string[]> }
-export interface HistoryPage { messages: HistoryEntry[]; hasMore: boolean; nextCursor: string | null }
+export interface HistoryEntry { messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean; isPinned?: boolean; reactions?: Record<string, string[]>; historyEpoch?: number }
+export interface HistoryPage { messages: HistoryEntry[]; hasMore: boolean; nextCursor: string | null; historyEpoch?: number }
 
 /** Stored chat history (word-to-word), newest page first via cursor:
  *  pass limit for the latest page, then before=nextCursor to walk
@@ -259,7 +259,7 @@ export async function getRoomHistory(code: string, opts?: { limit?: number; befo
     const data = await res.json().catch(() => ({})) as { error?: string };
     throw new ApiError(data.error || 'Could not load chat history', res.status);
   }
-  const data = await res.json().catch(() => null) as { messages?: unknown[]; hasMore?: unknown; nextCursor?: unknown } | null;
+  const data = await res.json().catch(() => null) as { messages?: unknown[]; hasMore?: unknown; nextCursor?: unknown; historyEpoch?: unknown } | null;
   if (!data || !Array.isArray(data.messages)) {
     throw new ApiError('History server returned an invalid response.', res.status);
   }
@@ -280,6 +280,7 @@ export async function getRoomHistory(code: string, opts?: { limit?: number; befo
     messages,
     hasMore: data.hasMore === true,
     nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
+    historyEpoch: typeof data.historyEpoch === 'number' && Number.isInteger(data.historyEpoch) && data.historyEpoch >= 0 ? data.historyEpoch : undefined,
   };
 }
 
@@ -493,16 +494,18 @@ export async function pinStoredMessage(roomCode: string, messageId: string, isPi
   return { isPinned: data.isPinned === true, reactions: sanitizeReactions(data.reactions) };
 }
 /** Every pinned message in the room, not just the loaded page. */
-export async function getPinnedMessages(roomCode: string): Promise<HistoryEntry[]> {
-  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/pinned`, { method: 'GET' }) as { messages?: unknown };
-  if (!Array.isArray(data.messages)) return [];
-  return data.messages.filter((m): m is HistoryEntry =>
+export async function getPinnedMessages(roomCode: string): Promise<{ pins: HistoryEntry[]; historyEpoch?: number }> {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/pinned`, { method: 'GET' }) as { messages?: unknown; historyEpoch?: unknown };
+  const historyEpoch = typeof data?.historyEpoch === 'number' && Number.isInteger(data.historyEpoch) ? data.historyEpoch : undefined;
+  if (!Array.isArray(data.messages)) return { pins: [], historyEpoch };
+  const pins = data.messages.filter((m): m is HistoryEntry =>
     !!m && typeof m === 'object' &&
     typeof (m as { messageId?: unknown }).messageId === 'string' &&
     typeof (m as { senderName?: unknown }).senderName === 'string' &&
     isFiniteNumber((m as { timestamp?: unknown }).timestamp))
     .map((m) => ({ ...m, senderId: typeof m.senderId === 'string' ? m.senderId : '', plainText: typeof m.plainText === 'string' ? m.plainText : null, isPinned: true, reactions: sanitizeReactions(m.reactions) }))
     .slice(-100);
+  return { pins, historyEpoch };
 }
 export async function reactStoredMessage(roomCode: string, messageId: string, emoji: string, action: 'add' | 'remove'): Promise<{ isPinned: boolean; reactions: Record<string, string[]> }> {
   const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/react`, {
@@ -518,8 +521,9 @@ export async function deleteForMeStoredMessage(roomCode: string, messageId: stri
 }
 
 /** Clear history / delete chat: server wipes stored messages + files. */
-export async function clearChatHistory(roomCode: string): Promise<void> {
-  await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/clear-history`, { method: 'POST', body: JSON.stringify({}) });
+export async function clearChatHistory(roomCode: string): Promise<number | undefined> {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/clear-history`, { method: 'POST', body: JSON.stringify({}) }) as { historyEpoch?: unknown };
+  return typeof data?.historyEpoch === 'number' && Number.isInteger(data.historyEpoch) ? data.historyEpoch : undefined;
 }
 
 export async function getStoredAttachment(roomCode: string, ref: string, chunks: number): Promise<string> {
