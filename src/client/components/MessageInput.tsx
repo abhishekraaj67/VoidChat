@@ -98,6 +98,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const [pollError, setPollError] = useState('');
   const [scheduledNote, setScheduledNote] = useState('');
   const sendRef = useRef(onSendMessage); sendRef.current = onSendMessage;
+  const schedBusyRef = useRef(false);
   const disabledRef = useRef(disabled); disabledRef.current = disabled;
   // Scheduled queue hardening: stable id (server dedupes retries),
   // owner binding (never sends as the next account), claim state
@@ -371,6 +372,11 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
     const outgoing = silent ? `[[SILENT]]${trimmed}` : trimmed;
     if (scheduleMin > 0 && !stagedFile) {
+      // In-flight guard: persist is async and the composer clears only
+      // after it, so a double Enter/tap queued the same text twice
+      // under different ids (server dedupe cannot catch that).
+      if (schedBusyRef.current) return;
+      schedBusyRef.current = true;
       const item: SchedItem = {
         id: newSchedId(), text: outgoing, at: Date.now() + scheduleMin * 60_000,
         owner: owner(), attempts: 0, state: 'pending',
@@ -390,7 +396,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         setText('');
         if (onCancelReply) onCancelReply();
         onTyping(false);
-      }).catch(() => setScheduledNote('Could not save the scheduled message — your text is still here.'));
+      }).catch(() => setScheduledNote('Could not save the scheduled message — your text is still here.'))
+        .finally(() => { schedBusyRef.current = false; });
       return;
     } else {
       onSendMessage(outgoing, stagedFile || undefined, replyingTo || undefined, isViewOnce);

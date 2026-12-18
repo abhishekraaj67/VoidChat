@@ -80,6 +80,17 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.13',
+    date: '18 December 2026',
+    notes: [
+      'Idle chats now sleep on the server without dropping anyone — connections survive server restarts and wake instantly when a message arrives',
+      'Double-tapping Send on a scheduled message no longer queues it twice',
+      'A failed invite link now has a Retry button instead of a dead end',
+      'Story limit is honestly 200 characters everywhere (longer stories were silently cut)',
+      'Call screen text stays readable in light mode',
+    ],
+  },
+  {
     version: '1.2.12',
     date: '18 December 2026',
     notes: [
