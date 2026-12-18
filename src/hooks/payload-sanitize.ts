@@ -244,14 +244,20 @@ export function sanitizeInnerPayload(raw: unknown, senderId: string): EncryptedV
         timestamp: number;
         isEdited?: boolean;
         isPinned?: boolean;
+        historyEpoch?: number;
       }> = [];
+      const epochOf = (v: unknown) =>
+        typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1_000_000 ? v : undefined;
       for (const entry of raw.messages.slice(0, 100)) {
         if (!isRecord(entry)) continue;
         if (!validMessageId(entry.messageId) || !validMessageId(entry.senderId)) continue;
         const senderName = cleanShortString(entry.senderName, 32);
         const text = typeof entry.text === 'string' ? entry.text.slice(0, MAX_TEXT_LENGTH) : '';
+        // Future timestamps would pin a fake message at the timeline
+        // end (and in the inbox preview) forever: reject beyond skew.
         const timestamp =
           typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp) && entry.timestamp > 0
+            && entry.timestamp <= Date.now() + 5 * 60_000
             ? entry.timestamp
             : null;
         if (!senderName || !text || !timestamp) continue;
@@ -263,10 +269,11 @@ export function sanitizeInnerPayload(raw: unknown, senderId: string): EncryptedV
           timestamp,
           isEdited: Boolean(entry.isEdited),
           isPinned: Boolean(entry.isPinned),
+          historyEpoch: epochOf(entry.historyEpoch),
         });
       }
       if (messages.length === 0) return null;
-      return { version: 2, kind: 'history_sync', messages };
+      return { version: 2, kind: 'history_sync', historyEpoch: epochOf(raw.historyEpoch), messages };
     }
     case 'webrtc_signal': {
       const signalType = raw.signalType;

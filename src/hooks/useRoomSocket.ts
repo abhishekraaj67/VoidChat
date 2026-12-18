@@ -88,6 +88,9 @@ function sanitizeParticipant(v: unknown): Participant | null {
  * Runtime validation of relay frames. A malformed/hostile frame must be
  * dropped, never crash onmessage or poison state with wrong-typed fields.
  */
+function epochField(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1_000_000 ? v : undefined;
+}
 function sanitizeServerFrame(raw: unknown): ServerMessage | null {
   if (!isRec(raw) || typeof raw.type !== 'string') return null;
   switch (raw.type) {
@@ -106,6 +109,7 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
         participants,
         createdAt: isNum(raw.createdAt) ? raw.createdAt : 0,
         expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : 0,
+        historyEpoch: epochField(raw.historyEpoch),
       };
     }
     case 'peer-joined': {
@@ -183,6 +187,7 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
           ? raw.attachment as { name: string; size: number; type: string; ref: string; chunks: number } : null,
         isVoiceNote: raw.isVoiceNote === true,
         voiceDurationSec: isNum(raw.voiceDurationSec) ? raw.voiceDurationSec : undefined,
+        historyEpoch: epochField(raw.historyEpoch),
       };
     case 'stored-message-update':
       if (!isStr(raw.messageId, 128) || !isStr(raw.senderName, 64)) return null;
@@ -208,7 +213,7 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
       };
     case 'history-cleared':
       if (!isStr(raw.senderName, 64)) return null;
-      return { type: 'history-cleared', senderName: raw.senderName, expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined };
+      return { type: 'history-cleared', senderName: raw.senderName, expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined, historyEpoch: epochField(raw.historyEpoch) };
     case 'poll-update':
       if (!isStr(raw.pollId, 128) || !Array.isArray(raw.votes)) return null;
       return {
@@ -288,6 +293,8 @@ export function useRoomSocket({
   const hasConnectedOnceRef = useRef(false);
   const roomKeyRef = useRef<string | null>(null);
   const historyCursorRef = useRef<string | null>(null);
+  /** Clear-history generation last seen from server (null = unknown). */
+  const historyEpochRef = useRef<number | null>(null);
   const historyLoadingRef = useRef(false);
   const roomCodeRef = useRef(roomCode);
   roomCodeRef.current = roomCode;
@@ -369,7 +376,29 @@ export function useRoomSocket({
     setHasMoreHistory(false);
     seenMessageIdsRef.current.clear();
     seenOrderRef.current = [];
+    // Pre-clear frames queued for key-exchange replay / history sync /
+    // unread acks must not resurrect cleared messages after a clear.
+    pendingEncryptedRef.current.clear();
+    pendingHistoryRef.current.clear();
+    unreadReceivedRef.current.clear();
   }, [setTimeline]);
+
+  /** Epoch gate (v1.2.23): returns true when the incoming epoch is
+   *  STALE (older than known) and the frame/page must be dropped.
+   *  A newer epoch means history was cleared while we were away:
+   *  drop the local timeline + inbox preview, then accept. */
+  const applyHistoryEpoch = useCallback((epoch: number | undefined): boolean => {
+    if (epoch === undefined) return false;
+    const known = historyEpochRef.current;
+    if (known === null) { historyEpochRef.current = epoch; return false; }
+    if (epoch < known) return true;
+    if (epoch > known) {
+      historyEpochRef.current = epoch;
+      clearTimelineLocally();
+      try { window.dispatchEvent(new CustomEvent('voidchat-history-cleared', { detail: roomCodeRef.current })); } catch { /* non-browser */ }
+    }
+    return false;
+  }, [clearTimelineLocally]);
 
   const setRoomMode = useCallback((next: RoomMode) => {
     roomModeRef.current = next;
@@ -412,6 +441,7 @@ export function useRoomSocket({
     setPeerTyping(null);
     setPeerLastSeen(null);
     historyCursorRef.current = null;
+    historyEpochRef.current = null;
     historyLoadingRef.current = false;
     setHasMoreHistory(false);
     setLoadingOlderHistory(false);
@@ -633,6 +663,10 @@ export function useRoomSocket({
             Boolean(item.text) &&
             !item.isDeleted &&
             !item.isViewOnce &&
+            !item.isUnverifiedHistory &&
+            !blockedRef.current.has(item.senderId) &&
+            // Only current-generation messages sync; cleared ones never do.
+            (historyEpochRef.current === null || (item.historyEpoch ?? 0) === historyEpochRef.current) &&
             !(item.expiresAt && item.expiresAt <= now)
         )
         .slice(-100)
@@ -644,10 +678,11 @@ export function useRoomSocket({
           timestamp: item.timestamp,
           isEdited: item.isEdited,
           isPinned: item.isPinned,
+          historyEpoch: item.historyEpoch ?? historyEpochRef.current ?? undefined,
         }));
       if (messages.length === 0) return;
       await sendEncryptedPayload(
-        { version: 2, kind: 'history_sync', messages },
+        { version: 2, kind: 'history_sync', historyEpoch: historyEpochRef.current ?? undefined, messages },
         randomId('hist'),
         { recipientId }
       ).catch(() => undefined);
@@ -1137,6 +1172,9 @@ export function useRoomSocket({
           // Any participant may clear (documented); attributed below.
           // Creator-only burn needs a server-side room role model.
           unreadReceivedRef.current.clear();
+          pendingEncryptedRef.current.clear();
+          pendingHistoryRef.current.clear();
+          try { window.dispatchEvent(new CustomEvent('voidchat-history-cleared', { detail: roomCodeRef.current })); } catch { /* non-browser */ }
           setTimeline([
             {
               kind: 'system',
@@ -1149,6 +1187,11 @@ export function useRoomSocket({
           return;
         }
         case 'history_sync': {
+          // Stale-generation sync (peer missed a clear, or old client
+          // without epoch after a clear) must never resurrect history.
+          const knownEpoch = historyEpochRef.current;
+          if (knownEpoch !== null && knownEpoch > 0 && (payload.historyEpoch === undefined || payload.historyEpoch < knownEpoch)) return;
+          if (payload.historyEpoch !== undefined && applyHistoryEpoch(payload.historyEpoch)) return;
           // Late-joiner history: merge previous text messages we do not
           // already have, in original timestamp order. Duplicates (if more
           // than one participant sends) are dropped by messageId.
@@ -1156,7 +1199,9 @@ export function useRoomSocket({
             timelineRef.current.filter((i) => i.kind === 'message').map((i) => i.id)
           );
           const fresh: TimelineItem[] = payload.messages
-            .filter((m) => !existingIds.has(m.messageId))
+            .filter((m) => !existingIds.has(m.messageId)
+              && !blockedRef.current.has(m.senderId)
+              && (historyEpochRef.current === null || (m.historyEpoch ?? 0) === historyEpochRef.current))
             .map((m) => ({
               kind: 'message' as const,
               id: m.messageId,
@@ -1173,6 +1218,7 @@ export function useRoomSocket({
               reactions: {},
               isEdited: m.isEdited,
               isPinned: m.isPinned,
+              historyEpoch: m.historyEpoch ?? historyEpochRef.current ?? undefined,
             }));
           if (fresh.length > 0) {
             for (const m of fresh) markSeen(m.id);
@@ -1292,6 +1338,9 @@ export function useRoomSocket({
     async (frame: ServerMessage): Promise<void> => {
       switch (frame.type) {
         case 'room-state': {
+          // Reconnect after a clear we missed: epoch jumps, stale
+          // timeline/preview drop before anything else renders/syncs.
+          applyHistoryEpoch(frame.historyEpoch);
           setRoomMode(frame.mode || 'private');
           setMaxParticipants(frame.maxParticipants || (frame.mode === 'group' ? 10 : 2));
           setParticipants(frame.participants || []);
@@ -1380,6 +1429,7 @@ export function useRoomSocket({
           await processMessageFrame(frame);
           return;
         case 'stored-message': {
+          if (applyHistoryEpoch(frame.historyEpoch)) return; // pre-clear frame
           updateExpiresAt(frame.expiresAt);
           if (frame.senderId === participantId) return;
           if (timelineRef.current.some((i) => i.kind === 'message' && i.id === frame.messageId)) return;
@@ -1390,6 +1440,7 @@ export function useRoomSocket({
             isOwn: Boolean(displayNameRef.current) && (frame.senderName || '').toLowerCase() === displayNameRef.current.toLowerCase(), status: 'sent' as const, reactions: {},
             isVoiceNote: frame.isVoiceNote, voiceDurationSec: frame.voiceDurationSec,
             pendingAttachment: frame.attachment || undefined,
+            historyEpoch: frame.historyEpoch ?? historyEpochRef.current ?? undefined,
           };
           updateTimeline((prev) => [...prev, baseItem].sort((a, b) => a.timestamp - b.timestamp));
           if (frame.attachment) loadStoredAttachment(frame.messageId, frame.attachment, roomCode);
@@ -1397,7 +1448,14 @@ export function useRoomSocket({
         }
         case 'history-cleared': {
           updateExpiresAt(frame.expiresAt);
-          clearTimelineLocally();
+          if (frame.historyEpoch !== undefined) {
+            if (applyHistoryEpoch(frame.historyEpoch)) break;
+            // applyHistoryEpoch already cleared + dispatched when newer;
+            // equal epoch (initiator echo) still needs the local clear.
+            clearTimelineLocally();
+          } else {
+            clearTimelineLocally();
+          }
           try { window.dispatchEvent(new CustomEvent('voidchat-history-cleared', { detail: roomCode })); } catch { /* non-browser */ }
           break;
         }
@@ -1719,10 +1777,13 @@ export function useRoomSocket({
 
   // Merge one stored-history page into the timeline (dedupe by id,
   // timestamp sort). Returns how many visible messages were added.
-  const ingestHistoryPage = useCallback((history: Awaited<ReturnType<typeof getRoomHistory>>['messages'], code: string): number => {
+  const ingestHistoryPage = useCallback((history: Awaited<ReturnType<typeof getRoomHistory>>['messages'], code: string, pageEpoch?: number): number => {
+    // In-flight fetch that started before a clear: stale page drops.
+    if (applyHistoryEpoch(pageEpoch)) return -1;
     const existingIds = new Set(timelineRef.current.filter((i) => i.kind === 'message').map((i) => i.id));
     const fresh: TimelineItem[] = history
-      .filter((m) => (m.plainText || m.attachment || m.deleted) && !existingIds.has(m.messageId))
+      .filter((m) => (m.plainText || m.attachment || m.deleted) && !existingIds.has(m.messageId)
+        && (historyEpochRef.current === null || (m.historyEpoch ?? 0) === historyEpochRef.current))
       .map((m) => ({
         kind: 'message' as const,
         id: m.messageId,
@@ -1740,6 +1801,7 @@ export function useRoomSocket({
         status: 'sent' as const,
         reactions: m.deleted ? {} : (m.reactions || {}),
         isPinned: m.deleted ? false : m.isPinned === true,
+        historyEpoch: m.historyEpoch ?? pageEpoch,
       }));
     if (fresh.length > 0) {
       updateTimeline((prev) => [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp));
@@ -1749,7 +1811,7 @@ export function useRoomSocket({
       }
     }
     return fresh.length;
-  }, [participantId, updateTimeline, loadStoredAttachment]);
+  }, [participantId, updateTimeline, loadStoredAttachment, applyHistoryEpoch]);
 
   // Scroll-load: fetch the next older page. The cursor comes from the
   // server response (not visible messages), so pages of encrypted-only
@@ -1766,9 +1828,10 @@ export function useRoomSocket({
         if (!cursor) break;
         const page = await getRoomHistory(code, { limit: HISTORY_PAGE_SIZE, before: cursor });
         if (roomCodeRef.current !== code) return; // chat switched mid-load
+        const added = ingestHistoryPage(page.messages, code, page.historyEpoch);
+        if (added < 0) { historyCursorRef.current = null; setHasMoreHistory(false); break; }
         historyCursorRef.current = page.hasMore ? page.nextCursor : null;
         setHasMoreHistory(page.hasMore && Boolean(page.nextCursor));
-        const added = ingestHistoryPage(page.messages, code);
         if (added > 0 || !page.hasMore) break;
       }
     } catch { /* keep cursor: next scroll to top retries */ }
@@ -1790,7 +1853,7 @@ export function useRoomSocket({
         if (cancelled) return;
         historyCursorRef.current = page.hasMore ? page.nextCursor : null;
         setHasMoreHistory(page.hasMore && Boolean(page.nextCursor));
-        let added = ingestHistoryPage(page.messages, roomCode);
+        let added = ingestHistoryPage(page.messages, roomCode, page.historyEpoch);
         // Newest page can be all encrypted-only entries: walk older
         // (bounded) until something renders or history ends.
         for (let chain = 0; added === 0 && page.hasMore && page.nextCursor && chain < 3; chain++) {
@@ -1798,7 +1861,7 @@ export function useRoomSocket({
           if (cancelled) return;
           historyCursorRef.current = page.hasMore ? page.nextCursor : null;
           setHasMoreHistory(page.hasMore && Boolean(page.nextCursor));
-          added = ingestHistoryPage(page.messages, roomCode);
+          added = ingestHistoryPage(page.messages, roomCode, page.historyEpoch);
         }
       } catch { /* ad-hoc/private room without stored history */ }
     })();
@@ -2251,6 +2314,9 @@ export function useRoomSocket({
   const burnRoom = useCallback(async () => {
     const previous = timelineRef.current;
     unreadReceivedRef.current.clear();
+    pendingEncryptedRef.current.clear();
+    pendingHistoryRef.current.clear();
+    try { window.dispatchEvent(new CustomEvent('voidchat-history-cleared', { detail: roomCodeRef.current })); } catch { /* non-browser */ }
     setTimeline([
       {
         kind: 'system',
@@ -2335,6 +2401,7 @@ export function useRoomSocket({
     loadingOlderHistory,
     loadOlderHistory,
     clearTimelineLocally,
+    applyHistoryEpoch,
     peerTyping,
     peerLastSeen,
     blockedParticipantIds,
