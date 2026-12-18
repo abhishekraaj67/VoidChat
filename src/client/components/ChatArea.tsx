@@ -486,7 +486,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             {/* Message body: w-fit ensures bubble size matches content, max-w ensures it doesn't exceed viewport fraction.
                 IMPORTANT: No min-w-0 here — that would starve the bubble of natural content width inside a flex column,
                 causing short words like 'hi' or 'hello' to wrap character-by-character. */}
-            <div className={`relative w-fit ${isChannel ? 'max-w-[92%] sm:max-w-[85%] min-w-[240px]' : 'max-w-[85%] sm:max-w-[75%]'}`}>
+            <div className={`relative w-fit ${isChannel ? 'max-w-[92%] sm:max-w-[85%] min-w-[min(240px,92%)]' : 'max-w-[85%] sm:max-w-[75%]'}`}>
               {/* VOICE NOTE PLAYER */}
               {msg.isVoiceNote && attachment?.dataUrl ? (
                 <div id={`chat-voicenote-${msg.id}`} className="space-y-1">
@@ -727,7 +727,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   )}
 
                   {!isConsecutive && !emojiOnly && (isChannel || !isOwn) && (
-                    <div className="text-[13px] font-medium leading-4 mb-0.5 truncate max-w-full" title={msg.senderName} style={{ color: isChannel ? '#6AB3F3' : senderColor(msg.senderName) }}>{isChannel ? (chatTitle || msg.senderName) : msg.senderName}</div>
+                    <div className="tc-sender-name text-[13px] font-medium leading-4 mb-0.5 truncate max-w-full" title={msg.senderName} style={{ '--sender': isChannel ? '#6AB3F3' : senderColor(msg.senderName) } as React.CSSProperties}>{isChannel ? (chatTitle || msg.senderName) : msg.senderName}</div>
                   )}
                   {/* Message Text: word-break:normal prevents breaking short words character-by-character; overflow-wrap:anywhere safely wraps long URLs */}
                   <div className={`[overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap selection:bg-[#3390EC]/30 font-sans ${emojiOnly ? 'text-[44px] leading-[1.15]' : ''}`}>

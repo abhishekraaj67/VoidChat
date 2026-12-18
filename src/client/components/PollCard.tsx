@@ -79,7 +79,7 @@ export const PollCard: React.FC<{ roomCode: string; pollId: string; username: st
       .finally(() => { if (liveRef.current) setPendingOption(null); });
   };
   return (
-    <div className="min-w-[220px]" onClick={(e) => e.stopPropagation()}>
+    <div className="w-full min-w-[min(220px,100%)]" onClick={(e) => e.stopPropagation()}>
       <div className="font-semibold mb-1">📊 {poll.question}</div>
       {poll.options.map((opt, i) => {
         const pct = total ? Math.round(((poll.votes[i] || 0) / total) * 100) : 0;
@@ -88,7 +88,7 @@ export const PollCard: React.FC<{ roomCode: string; pollId: string; username: st
             aria-pressed={mine === i}
             className={`block w-full text-left my-1 ${pendingOption !== null ? 'opacity-60 cursor-wait' : 'cursor-pointer'}`}
             onClick={() => vote(i)}>
-            <div className="flex justify-between text-xs"><span>{mine === i ? '✓ ' : ''}{opt}{pendingOption === i ? ' …' : ''}</span><span>{pct}%</span></div>
+            <div className="flex justify-between text-xs"><span className="min-w-0 [overflow-wrap:anywhere]">{mine === i ? '✓ ' : ''}{opt}{pendingOption === i ? ' …' : ''}</span><span>{pct}%</span></div>
             <div className="h-1.5 rounded bg-white/15 overflow-hidden"><div className="h-full bg-[#3390EC]" style={{ width: `${pct}%` }} /></div>
           </button>
         );

@@ -80,6 +80,17 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.11',
+    date: '18 December 2026',
+    notes: [
+      'Channel posts and polls no longer clip off the edge on narrow fold and split-screen widths',
+      'If creating a poll fails, your question and options stay in the panel instead of disappearing',
+      'A story that fails to post now shows the error inside the story box, where you can see it',
+      'Sender and channel names are readable in light mode instead of pale pastel on white',
+      'Server request-size limits now count real bytes and stop oversized uploads early',
+    ],
+  },
+  {
     version: '1.2.10',
     date: '18 December 2026',
     notes: [
