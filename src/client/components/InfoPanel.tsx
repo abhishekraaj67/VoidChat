@@ -80,6 +80,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.21',
+    date: '18 December 2026',
+    notes: [
+      'Block now also stops live messages and typing in an already-open personal chat, and a blocked person cannot rejoin it',
+      'Message notifications now work on Android (service-worker notifications); tapping one opens the chat',
+      'Bigger tap targets for pinned-message and call buttons; search no longer zooms on iPhone',
+    ],
+  },
+  {
     version: '1.2.20',
     date: '18 December 2026',
     notes: [
