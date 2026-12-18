@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { makeAuth, req } from './do-fake.ts';
 
-// v1.2.14: no silent truncation (client maxLength = server caps,
+// v1.2.15: no silent truncation (client maxLength = server caps,
 // poll option >80 errors) + groups/channels list cap 500 with
 // joined/subscribed first, q + limit/offset like /users.
 describe('list caps + truncation honesty', () => {

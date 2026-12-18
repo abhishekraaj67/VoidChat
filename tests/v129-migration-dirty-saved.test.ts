@@ -18,7 +18,7 @@ async function signupLegacy(auth: AuthDurableObject, map: Map<string, unknown>, 
   return { token, hashed };
 }
 
-describe('v1.2.14 legacy session migration race', () => {
+describe('v1.2.15 legacy session migration race', () => {
   it('logout racing a legacy-migration GET cannot resurrect the session', async () => {
     const { state, map } = fakeState();
     const auth = new AuthDurableObject(state as never);
@@ -56,7 +56,7 @@ describe('v1.2.14 legacy session migration race', () => {
   });
 });
 
-describe('v1.2.14 settings dirty value-compare', () => {
+describe('v1.2.15 settings dirty value-compare', () => {
   const base = profileDraftOf({
     displayName: 'Ram', bio: 'hi', photo: 'data:x',
     privacy: { lastSeen: 'everyone', photo: 'contacts' },
@@ -77,7 +77,7 @@ describe('v1.2.14 settings dirty value-compare', () => {
   });
 });
 
-describe('v1.2.14 saved preview server seed', () => {
+describe('v1.2.15 saved preview server seed', () => {
   it('newer wins both ways; null seed keeps local', () => {
     const local = { saved: { text: 'You: local', time: 200, lastId: 'a', unread: 0 } };
     expect(withServerSavedPreview(local, { text: 'You: server', time: 300, lastId: 'b' }).saved.text)

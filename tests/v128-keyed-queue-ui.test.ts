@@ -2,9 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { makeAuth, req } from './do-fake.ts';
 
-// v1.2.14: keyed-queue infra in Auth DO (all POSTs still on 'global'),
+// v1.2.15: keyed-queue infra in Auth DO (all POSTs still on 'global'),
 // plus silent-dead-click fixes from the fresh sweep.
-describe('v1.2.14 keyed queue infra + dead-click fixes', () => {
+describe('v1.2.15 keyed queue infra + dead-click fixes', () => {
   it('auth-do uses keyed queues with identity-guarded cleanup, no writeQueue', () => {
     const a = readFileSync('worker/auth-do.ts', 'utf8');
     expect(a).toContain('private queues = new Map<string, Promise<unknown>>()');
@@ -67,10 +67,10 @@ describe('v1.2.14 keyed queue infra + dead-click fixes', () => {
     expect(l).toContain("aria-label={creating === 'group' ? 'Group name' : 'Channel name'}");
   });
 
-  it('version is 1.2.14 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.14'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.14"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.14');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.14'");
+  it('version is 1.2.15 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.15'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.15"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.15');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.15'");
   });
 });

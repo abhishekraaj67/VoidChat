@@ -4,7 +4,7 @@ import { fakeState, fakeWs, req } from './do-fake.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 import { toAttachment, fromAttachment } from '../worker/session-attachment.ts';
 
-// v1.2.14: WS hibernation atomic migration — acceptWebSocket +
+// v1.2.15: WS hibernation atomic migration — acceptWebSocket +
 // webSocketMessage/Close/Error + auto-response ping/pong, prune
 // auto-ping liveness, alarm close-all (incl. pre-join), dead-socket
 // close so nothing resurrects. Plus: scheduled double-queue guard,
@@ -24,7 +24,7 @@ function joinFrame(id: string) {
   return JSON.stringify({ type: 'join', roomCode: 'ADHOC123', participantId: id, displayName: id });
 }
 
-describe('v1.2.14 hibernation atomic', () => {
+describe('v1.2.15 hibernation atomic', () => {
   it('registers exact auto-response ping/pong pair', async () => {
     const { fake } = await adhocRoom();
     expect(fake.autoResponse).toEqual({ request: '{"type":"ping"}', response: '{"type":"pong"}' });
@@ -107,7 +107,7 @@ describe('v1.2.14 hibernation atomic', () => {
   });
 });
 
-describe('v1.2.14 small fixes', () => {
+describe('v1.2.15 small fixes', () => {
   it('scheduled send has an in-flight guard', () => {
     const src = readFileSync('src/client/components/MessageInput.tsx', 'utf8');
     expect(src).toContain('schedBusyRef');
