@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { makeRoom, req } from './do-fake.ts';
 
-// v1.2.8: paged history is a keyed reverse list (limit+1 keys), not a
+// v1.2.9: paged history is a keyed reverse list (limit+1 keys), not a
 // full chatlog load sliced in memory. Legacy array + old dedupe cursors
 // keep the merged path; forged cursors fall back to the newest page.
 async function seedRoom(n: number) {
