@@ -203,12 +203,15 @@ const REAUTH_PATHS = new Set(['/auth/change-password','/sessions/revoke-others',
 export class AuthDurableObject {
   /** Serializes mutations: signup check+put and read-modify-write puts
    *  cannot interleave (no account overwrite, no lost updates). */
-  // Keyed write queues: most POSTs still run on the 'global' key.
-  // Slice-3 (v1.2.15): group join/manage and channel subscribe run
-  // on group:<id> / channel:<id> — they only read-modify-write that
-  // one record (plus its invite/room indexes), so different groups
-  // no longer block each other, while same-group join-vs-ban order
-  // is still serialized. Account-family routing is the next slice.
+  // Keyed write queues. Slice-3 (v1.2.15): group join/manage and
+  // channel subscribe run on group:<id> / channel:<id>. Slice-4
+  // (v1.2.18): the whole account family (login/signup/logout/
+  // profile/change-password/session revoke/2FA) runs on
+  // account:<username-lower> — every one of those handlers does a
+  // whole-record read-modify-write of user:<lower>, so they must
+  // move together or a login consuming a recovery code could race
+  // a profile put and resurrect it. Group/channel CREATE and
+  // stories stay global (allocation check-then-put + GC sweep).
   private queues = new Map<string, Promise<unknown>>();
   private enqueue<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.queues.get(key) ?? Promise.resolve();
@@ -268,7 +271,27 @@ export class AuthDurableObject {
           }
         }
       }
-      if (dead.length) await this.state.storage.delete(dead);
+      if (dead.length) {
+        // GC runs on the global queue while login/session writes now
+        // run on account keys: re-read each candidate right before
+        // deleting so a fresh loginfail counter or renewed session
+        // written after the scan is never wiped.
+        const stillDead: string[] = [];
+        for (const k of dead) {
+          if (k.startsWith('storyphoto:')) { stillDead.push(k); continue; }
+          const cur = await this.state.storage.get<Record<string, unknown>>(k);
+          if (!cur) continue;
+          if (prefix === 'session:') {
+            const exp = typeof cur.expiresAt === 'number' ? cur.expiresAt
+              : typeof cur.createdAt === 'number' ? cur.createdAt + SESSION_TTL_MS : 0;
+            if (exp < now) stillDead.push(k);
+          } else if (prefix === 'loginfail:') {
+            const f = cur as unknown as LoginFail;
+            if (f.lockedUntil <= now && now - f.lastFailAt > LOGIN_FAIL_DECAY_MS) stillDead.push(k);
+          } else stillDead.push(k);
+        }
+        if (stillDead.length) await this.state.storage.delete(stillDead);
+      }
       const keys = [...batch.keys()];
       await this.state.storage.put(cursorKey, batch.size < 100 ? '' : keys[keys.length - 1]);
     } catch { /* GC is best-effort; the user request proceeds */ }
@@ -280,16 +303,19 @@ export class AuthDurableObject {
       if (pathname === '/login' || pathname === '/signup') {
         const pre = await this.precomputeAuth(request, pathname);
         if (pre instanceof Response) return pre; // validation error
-        return this.enqueue('global', async () => { await this.maybeGc(); return this.handleFetch(request, pre, undefined, true); });
+        // Account key: login spam against one user no longer blocks
+        // every other POST; same-account commits stay serialized.
+        return this.enqueue(`account:${pre.username.toLowerCase()}`,
+          () => this.handleFetch(request, pre, undefined, true));
       }
       // Group/channel record ops: body is parsed once here (routing
       // only — auth + record are re-read fresh inside the handler),
       // then queued per record. TEAM12/invalid ids keep the global
       // queue. GC stays global-only: it scans session:/idem:/story:
       // prefixes and must not race login/revoke on the global queue.
-      // inQueue=false below means "does not hold the global queue",
-      // so a legacy-session migration inside auth still serializes
-      // through 'global' and can never resurrect a revoked session.
+      // inQueue=false below means "does not hold the account queue",
+      // so a legacy-session migration inside auth serializes through
+      // account:<username> and can never resurrect a revoked session.
       if (pathname === '/groups/join' || pathname === '/groups/manage' || pathname === '/channels/subscribe') {
         const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         const id = typeof body.id === 'string' ? body.id : '';
@@ -304,9 +330,35 @@ export class AuthDurableObject {
       // every other POST. Commit still re-verifies session + fresh
       // account state inside the queue (see verifyPassword).
       const reauth = REAUTH_PATHS.has(pathname) ? await this.precomputeReauth(request, pathname) : undefined;
+      // Account-family POSTs queue per account. The routing username
+      // comes from the session peek (never the body); the handler
+      // still re-reads fresh session + account inside the queue.
+      // Peek miss (no/unknown token) falls back to global so 401
+      // behaviour is unchanged.
+      if (reauth || pathname === '/logout' || pathname === '/profile' || pathname === '/sessions/revoke') {
+        const who = reauth?.username?.toLowerCase() ?? await this.peekSessionUsername(request);
+        if (who) {
+          return this.enqueue(`account:${who}`,
+            () => this.handleFetch(request, undefined, reauth, true));
+        }
+      }
       return this.enqueue('global', async () => { await this.maybeGc(); return this.handleFetch(request, undefined, reauth, true); });
     }
     return this.handleFetch(request);
+  }
+
+  /** Routing-only session peek: which account queue should this
+   *  authenticated POST join? Checks hashed key, then legacy key.
+   *  Never authorizes anything — handler re-verifies inside. */
+  private async peekSessionUsername(request: Request): Promise<string | null> {
+    const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+    const cookie = /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '';
+    const token = bearer || safeDecode(cookie);
+    if (!token) return null;
+    type Sess = { username: string };
+    const sess = await this.state.storage.get<Sess>(await sessionStorageKey(token))
+      ?? await this.state.storage.get<Sess>(`session:${token}`);
+    return sess?.username ? sess.username.toLowerCase() : null;
   }
 
   /** Outside-queue phase for /login and /signup. Reads here are
@@ -412,7 +464,12 @@ export class AuthDurableObject {
         // Cheap pre-check so normal (non-legacy) GETs never enqueue.
         const legacyPeek = await this.state.storage.get<Sess>(`session:${token}`);
         if (!legacyPeek) return null;
-        sess = inQueue ? await migrate() : await this.enqueue('global', migrate);
+        // Serialize migration on the account key: revoke/change-
+        // password sweeps run there now, so a global-queued put
+        // could resurrect a just-revoked session. Account ops never
+        // wait on group/global keys, so waiting here cannot deadlock.
+        sess = inQueue ? await migrate()
+          : await this.enqueue(`account:${legacyPeek.username.toLowerCase()}`, migrate);
         if (!sess) return null;
       }
       const expiresAt = sess.expiresAt ?? ((sess.createdAt || 0) + SESSION_TTL_MS);
