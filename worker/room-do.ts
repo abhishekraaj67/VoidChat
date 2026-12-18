@@ -680,6 +680,36 @@ export class RoomDurableObject {
       });
     }
 
+    if (url.pathname === '/pinned' && request.method === 'GET') {
+      // All pinned messages in the room (v1.2.22): the pinned bar used
+      // to see only the loaded timeline page, so an older pin was
+      // invisible until the user scrolled up to it. Same gates as
+      // /history: worker membership + allowedUsers here; delete-for-me
+      // tombstones and deleted messages never surface.
+      if (!this.isInitialized() || this.isExpired()) {
+        return new Response(JSON.stringify({ error: 'Room not found or expired' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (!this.userAllowed(request.headers.get('X-Username'))) {
+        return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      }
+      const hidden = await this.hiddenForMe(request.headers.get('X-Username') || '');
+      const seen = new Set<string>();
+      const pinned: Record<string, unknown>[] = [];
+      for (const e of await this.readChatlog()) {
+        const id = String(e.messageId ?? '');
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        if (e.isPinned !== true || e.deleted === true || hidden.has(id)) continue;
+        const { iv: _iv, ciphertext: _ct, ...rest } = e;
+        pinned.push(rest);
+      }
+      pinned.sort((a, b) => Number(a.timestamp ?? 0) - Number(b.timestamp ?? 0));
+      const capped = pinned.slice(-100);
+      return new Response(JSON.stringify({ roomCode: this.roomCode, count: capped.length, messages: capped }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
     if (url.pathname === '/post' && request.method === 'POST') {
       // Stored post for channels / Saved Messages (Phase 2): owner posts and
       // subscriber comments work with nobody else online. Text is stored

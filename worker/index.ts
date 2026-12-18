@@ -541,7 +541,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     }
 
     // Match /api/rooms/:code or /api/rooms/:code/(ws|info)
-    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|attachment|delete-message|edit-message|clear-history|pin|react|delete-for-me))?$/);
+    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|attachment|delete-message|edit-message|clear-history|pin|pinned|react|delete-for-me))?$/);
     if (match) {
       const rawCode = match[1];
       const action = match[2] || 'info';
@@ -612,7 +612,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         return new Response(JSON.stringify({ error: 'Could not create room. Please retry.' }), { status: 503, headers });
       }
 
-      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'attachment' || action === 'delete-message' || action === 'edit-message' || action === 'clear-history' || action === 'pin' || action === 'react' || action === 'delete-for-me') {
+      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'attachment' || action === 'delete-message' || action === 'edit-message' || action === 'clear-history' || action === 'pin' || action === 'pinned' || action === 'react' || action === 'delete-for-me') {
         const auth = await verifyAuth(request, env);
         if (!auth) {
           const headers = new Headers({ 'Content-Type': 'application/json' });
@@ -640,14 +640,14 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         }
         // Block gate (personal chats): opening a chat checks blocks,
         // but an already-open chat kept accepting posts after a block.
-        // Freeze visible writes (post/poll/vote/edit/pin/react) and
+        // Freeze visible writes (post/poll/vote/edit/pin/react/delete) and
         // clear-history (a blocked peer must not wipe both sides' chat) when
         // either side has blocked the other; history and deleting your
         // own messages stay available. Group behaviour is unchanged.
         if (/^P[0-9A-F]{11}$/.test(roomCode) &&
             (action === 'post' || action === 'poll' || action === 'poll-vote' ||
              action === 'edit-message' || action === 'pin' || action === 'react' ||
-             action === 'clear-history')) {
+             action === 'delete-message' || action === 'clear-history')) {
           const me = auth.username.toLowerCase();
           let peer = '';
           try {
