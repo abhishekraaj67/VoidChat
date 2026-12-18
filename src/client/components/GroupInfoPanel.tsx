@@ -284,8 +284,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                   </div>
                   {isAdmin ? (
                     <div className="flex gap-2 mt-2">
-                      <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="New topic" aria-label="New topic" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
-                      <button type="button" disabled={actBusy} className="bg-[#242F3D] rounded-xl px-3 cursor-pointer disabled:opacity-50" onClick={() => { const t = topic.trim(); if (t) void act('topic', t).then((ok) => { if (ok) setTopic(''); }); }}>Create topic</button>
+                      <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="New topic" aria-label="New topic" className="flex-1 min-w-0 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                      <button type="button" disabled={actBusy} className="bg-[#242F3D] rounded-xl px-3 cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap" onClick={() => { const t = topic.trim(); if (t) void act('topic', t).then((ok) => { if (ok) setTopic(''); }); }}>Create topic</button>
                     </div>
                   ) : (
                     <p className="text-xs text-[#8B9BAB] mt-1">Only admins can create topics.</p>

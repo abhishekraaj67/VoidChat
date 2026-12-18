@@ -423,7 +423,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             >
               {!isConsecutive && (
                 <div className="flex items-center gap-2 mb-1 px-1 text-[11px] text-[#8B9BAB] select-none">
-                  <span className={isOwn ? 'text-[#6AB3F3] font-semibold' : 'text-[#e5a76b] font-semibold'}>
+                  <span className="tc-sender-name font-semibold" style={{ '--sender': isOwn ? '#6AB3F3' : '#e5a76b' } as React.CSSProperties}>
                     {msg.senderName}
                   </span>
                   <span>·</span>
@@ -735,7 +735,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   </div>
                   {(() => { const m = (msg.text || '').match(/https?:\/\/[^\s]+/); if (!m) return null; let host = m[0]; try { host = new URL(m[0]).hostname; } catch { /* keep */ }
                     return (<a href={m[0]} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
-                      className="mt-2 flex gap-2.5 rounded-md bg-black/25 border-l-[3px] border-l-[#3390EC] px-2.5 py-2 hover:bg-black/35">
+                      className="mt-2 flex gap-2.5 rounded-md bg-white/10 border-l-[3px] border-l-[#3390EC] px-2.5 py-2 hover:bg-white/15 tc-link-card">
                       <span className="min-w-0"><span className="block text-[13px] font-semibold text-[#6AB3F3] truncate">{host}</span>
                       <span className="block text-[13px] text-white/85 truncate">{m[0]}</span></span></a>); })()}
 

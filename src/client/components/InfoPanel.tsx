@@ -80,6 +80,16 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.12',
+    date: '18 December 2026',
+    notes: [
+      'Link preview cards and deleted-message names are readable in light mode instead of grey-on-grey or pale orange on white',
+      'If the account service hiccups, requests now fail safely as "login required" instead of a generic server error',
+      'The Create topic row in group info no longer squeezes on narrow fold screens',
+      'Behind the scenes: live connections now carry their identity so a future update can let idle chats sleep without dropping anyone',
+    ],
+  },
+  {
     version: '1.2.11',
     date: '18 December 2026',
     notes: [
