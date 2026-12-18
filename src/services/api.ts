@@ -492,6 +492,18 @@ export async function pinStoredMessage(roomCode: string, messageId: string, isPi
   }) as { isPinned?: unknown; reactions?: unknown };
   return { isPinned: data.isPinned === true, reactions: sanitizeReactions(data.reactions) };
 }
+/** Every pinned message in the room, not just the loaded page. */
+export async function getPinnedMessages(roomCode: string): Promise<HistoryEntry[]> {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/pinned`, { method: 'GET' }) as { messages?: unknown };
+  if (!Array.isArray(data.messages)) return [];
+  return data.messages.filter((m): m is HistoryEntry =>
+    !!m && typeof m === 'object' &&
+    typeof (m as { messageId?: unknown }).messageId === 'string' &&
+    typeof (m as { senderName?: unknown }).senderName === 'string' &&
+    isFiniteNumber((m as { timestamp?: unknown }).timestamp))
+    .map((m) => ({ ...m, senderId: typeof m.senderId === 'string' ? m.senderId : '', plainText: typeof m.plainText === 'string' ? m.plainText : null, isPinned: true, reactions: sanitizeReactions(m.reactions) }))
+    .slice(-100);
+}
 export async function reactStoredMessage(roomCode: string, messageId: string, emoji: string, action: 'add' | 'remove'): Promise<{ isPinned: boolean; reactions: Record<string, string[]> }> {
   const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/react`, {
     method: 'POST', body: JSON.stringify({ messageId, emoji, action }),
