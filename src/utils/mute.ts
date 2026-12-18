@@ -1,25 +1,28 @@
-import { parseListState, safeGet, safeSet } from './storage.ts';
+import { hasListFlag, setListFlag } from './list-state.ts';
+import { safeGet, safeRemove } from './storage.ts';
 export const MUTE_CHANGED_EVENT = 'voidchat-mute-changed';
-export function listStorageKey(username: string): string { return `voidchat-list-${username.toLowerCase()}`; }
-/** Canonical mute state: listState.muted entry-keys (personal:<user>/saved/group:<id>/channel:<id>), per-account. */
+export { listStorageKey } from './list-state.ts';
+/** Canonical mute state: list-state 'muted' entry-keys (personal:<user>/saved/group:<id>/channel:<id>), per-account, one key per chat. */
 export function isEntryMuted(username: string, entryKey: string): boolean {
-  if (!username || !entryKey) return false;
-  return parseListState(safeGet('local', listStorageKey(username))).muted.includes(entryKey);
+  return hasListFlag(username, 'muted', entryKey);
 }
 export function setEntryMuted(username: string, entryKey: string, muted: boolean): boolean {
   if (!username || !entryKey) return false;
-  const state = parseListState(safeGet('local', listStorageKey(username)));
-  const has = state.muted.includes(entryKey);
-  if (has !== muted) {
-    state.muted = muted ? [...state.muted, entryKey] : state.muted.filter((k) => k !== entryKey);
-    safeSet('local', listStorageKey(username), JSON.stringify(state));
-  }
+  setListFlag(username, 'muted', entryKey, muted);
   try { window.dispatchEvent(new Event(MUTE_CHANGED_EVENT)); } catch { /* non-browser */ }
   return muted;
 }
-/** Fold legacy per-roomCode mute into the canonical entry-key state once. */
+/**
+ * Fold legacy per-roomCode mute into the canonical entry-key state once.
+ * The legacy key is removed after folding: leaving it at '1' made a
+ * later list unmute (personal/Saved rows carry no roomCode, so the list
+ * could not clear it) silently re-mute the chat on next open.
+ */
 export function foldLegacyMute(username: string, entryKey: string, roomCode: string): boolean {
   const legacy = safeGet('local', `voidchat-muted-${roomCode}`) === '1';
-  if (legacy && entryKey) setEntryMuted(username, entryKey, true);
+  if (legacy && entryKey) {
+    setEntryMuted(username, entryKey, true);
+    safeRemove('local', `voidchat-muted-${roomCode}`);
+  }
   return legacy || isEntryMuted(username, entryKey);
 }
