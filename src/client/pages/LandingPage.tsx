@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import {
   listUsers, listGroups, createGroup, ChatGroup,
-  listChannels, createChannel, ChatChannel, listStories, getStory, postStory, Story, getProfile, updateProfile, Profile, logout, manageGroup,
+  listChannels, createChannel, ChatChannel, listStories, getStory, postStory, Story, getProfile, updateProfile, Profile, logout, manageGroup, getSavedPreview,
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
 import { InfoPanel, InfoSection } from '../components/InfoPanel.tsx';
@@ -15,7 +15,7 @@ import { useBackClose } from '../../hooks/useBackClose.ts';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { useLongPress } from '../../hooks/useLongPress.ts';
 import { safeGet, safeSet, parseListState } from '../../utils/storage.ts';
-import { loadInboxPreviews, INBOX_PREVIEW_EVENT, InboxPreviewMap } from '../../utils/inbox-preview.ts';
+import { loadInboxPreviews, INBOX_PREVIEW_EVENT, InboxPreviewMap, withServerSavedPreview, previewTextFor } from '../../utils/inbox-preview.ts';
 import { getChatInitials } from '../../utils/format.ts';
 
 interface LandingPageProps {
@@ -157,6 +157,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // refreshed when an opened chat records one, on cross-tab storage
   // writes, and when the tab regains focus.
   const [inboxPreviews, setInboxPreviews] = useState<InboxPreviewMap>(() => loadInboxPreviews(username));
+  // Server seed for Saved Messages only: a note saved on another
+  // device must preview here too, not the generic label. Newer wins
+  // against the device-local record (withServerSavedPreview).
+  const [savedSeed, setSavedSeed] = useState<{ text: string; time: number; lastId: string } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    getSavedPreview().then((pv) => {
+      if (!alive || !pv) return;
+      const text = previewTextFor(
+        { id: pv.messageId, senderId: '', senderName: username, text: pv.text, timestamp: pv.timestamp, isVoiceNote: pv.isVoiceNote, voiceDurationSec: pv.voiceDurationSec, attachment: pv.attachment ?? null },
+        { id: '', name: username }, false);
+      if (text) setSavedSeed({ text, time: pv.timestamp, lastId: pv.messageId });
+    }).catch(() => { /* generic label stays; list must not break */ });
+    return () => { alive = false; };
+  }, [username]);
   useEffect(() => {
     const reload = () => setInboxPreviews(loadInboxPreviews(username));
     reload();
@@ -301,12 +316,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     ];
     // Joined chats this device has opened show their real last
     // message/time/unread instead of member counts / "Tap to chat".
+    const previews = withServerSavedPreview(inboxPreviews, savedSeed);
     const withPreview = all.map((e) => {
-      const pv = e.joined ? inboxPreviews[e.key] : undefined;
+      const pv = e.joined ? previews[e.key] : undefined;
       return pv ? { ...e, preview: pv.text, time: pv.time, unread: pv.unread } : e;
     });
     return withPreview.filter((e) => !searching || e.name.toLowerCase().includes(q));
-  }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q, username, blockedUsers, openedPersonal, inboxPreviews]);
+  }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q, username, blockedUsers, openedPersonal, inboxPreviews, savedSeed]);
 
   const inFolder = (e: Entry) => searching || folder === 'all' ||
     (folder === 'unread' && e.unread > 0) ||
