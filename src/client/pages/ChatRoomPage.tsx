@@ -17,7 +17,9 @@ import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
 import { AlertCircle, RefreshCw, Phone, PhoneOff, Mic, MicOff } from 'lucide-react';
 import { formatCallDuration } from '../../utils/format.ts';
 import { clearChatHistory, createPoll, listGroups, listChannels, listUsers, openPersonal, postStoredMessage } from '../../services/api.ts';
-import { recordInboxPreview, clearInboxUnread, previewTextFor } from '../../utils/inbox-preview.ts';
+import { recordInboxPreview, clearInboxUnread, clearInboxPreview, previewTextFor } from '../../utils/inbox-preview.ts';
+import { isEntryMuted } from '../../utils/mute.ts';
+import { buildForward, parsePrefixes } from '../../utils/message-text.ts';
 
 interface ChatRoomPageProps {
   roomCode: string;
@@ -82,6 +84,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     hasMoreHistory,
     loadingOlderHistory,
     loadOlderHistory,
+    clearTimelineLocally,
     peerTyping,
     peerLastSeen,
     blockedParticipantIds,
@@ -135,8 +138,8 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     // First non-empty timeline is history load: mark seen, never notify.
     const seeding = !historySeededRef.current && timeline.length > 0;
     if (seeding) { historySeededRef.current = true; historySeededAtRef.current = Date.now(); }
-    let muted = false;
-    try { muted = localStorage.getItem(`voidchat-muted-${roomCode}`) === '1'; } catch { /* ignore */ }
+    let muted = previewKey ? isEntryMuted(displayName, previewKey) : false;
+    if (!muted) { try { muted = localStorage.getItem(`voidchat-muted-${roomCode}`) === '1'; } catch { /* ignore */ } }
     for (const item of timeline) {
       if (item.kind !== 'message' || item.senderId === participantId) continue;
       if (seenIncomingIdsRef.current.has(item.id)) continue;
@@ -144,7 +147,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       // Scroll-loaded older pages prepend unseen ids with old
       // timestamps: history, not new messages — never notify for them.
       const isOldHistory = historySeededAtRef.current > 0 && item.timestamp < historySeededAtRef.current - 60_000;
-      if (!seeding && !isOldHistory && !muted && !blockedParticipantIds.has(item.senderId) && !item.text?.startsWith('[[SILENT]]')) notifyIncomingMessage();
+      if (!seeding && !isOldHistory && !muted && !blockedParticipantIds.has(item.senderId) && !parsePrefixes(item.text || '').silent) notifyIncomingMessage();
     }
     // Cap the seen set (oldest first) so long rooms don't leak memory.
     if (seenIncomingIdsRef.current.size > 2000) {
@@ -155,7 +158,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         seenIncomingIdsRef.current.delete(id);
       }
     }
-  }, [timeline, participantId, blockedParticipantIds, notifyIncomingMessage, roomCode]);
+  }, [timeline, participantId, blockedParticipantIds, notifyIncomingMessage, roomCode, previewKey, displayName]);
 
   // Ask for notification permission on the first user gesture in the room;
   // browsers ignore permission prompts without one.
@@ -223,6 +226,13 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [previewKey, displayName]);
+
+  useEffect(() => {
+    if (!previewKey || !displayName) return;
+    const onCleared = (e: Event) => { if ((e as CustomEvent).detail === roomCode) clearInboxPreview(displayName, previewKey); };
+    window.addEventListener('voidchat-history-cleared', onCleared);
+    return () => window.removeEventListener('voidchat-history-cleared', onCleared);
+  }, [previewKey, displayName, roomCode]);
 
   // Calculate search matches
   const searchMatches = useMemo(() => {
@@ -367,7 +377,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       if (forwardIntentRef.current.key !== key) {
         forwardIntentRef.current = { key, messageId: `fwd-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`}` };
       }
-      await postStoredMessage(code, { messageId: forwardIntentRef.current.messageId, senderId: participantId, senderName: displayName, text: `[[FWD:${forwardMsg.senderName}]] ${forwardMsg.text}`, timestamp: Date.now() });
+      const fwdText = buildForward(forwardMsg.senderName, forwardMsg.text);
+      if (!fwdText) { setForwardNote('This message is too long to forward — it was not sent, so nothing gets cut off.'); return; }
+      await postStoredMessage(code, { messageId: forwardIntentRef.current.messageId, senderId: participantId, senderName: displayName, text: fwdText, timestamp: Date.now() });
       if (gen !== forwardGen.current) return;
       showNote(`Forwarded to ${t.label.replace(/^\S+ /, '')} ✓`);
       forwardTimer.current = window.setTimeout(() => { if (gen === forwardGen.current) setForwardMsg(null); }, 900);
@@ -431,13 +443,13 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     title: 'Clear history?',
     description: 'All messages and files in this chat will be deleted for everyone. This cannot be undone.',
     confirmLabel: 'Clear history',
-    run: () => { void clearChatHistory(roomCode).then(() => setDangerNote('History cleared ✓')).catch((e) => setDangerNote(e instanceof Error ? e.message : 'Failed')); },
+    run: () => { void clearChatHistory(roomCode).then(() => { clearTimelineLocally(); if (previewKey) clearInboxPreview(displayName, previewKey); setDangerNote('History cleared ✓'); }).catch((e) => setDangerNote(e instanceof Error ? e.message : 'Failed')); },
   });
   const confirmDeleteChat = () => setDangerConfirm({
     title: 'Delete chat?',
     description: 'This chat and its history will be deleted for everyone. This cannot be undone.',
     confirmLabel: 'Delete chat',
-    run: () => { void clearChatHistory(roomCode).then(() => { leaveRoom(); onLeave(); }).catch((e) => setDangerNote(e instanceof Error ? e.message : 'Failed')); },
+    run: () => { void clearChatHistory(roomCode).then(() => { clearTimelineLocally(); if (previewKey) clearInboxPreview(displayName, previewKey); leaveRoom(); onLeave(); }).catch((e) => setDangerNote(e instanceof Error ? e.message : 'Failed')); },
   });
 
   const handleConfirmLeave = () => {
@@ -529,6 +541,8 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             : ''
           }
           participantCount={participants.length}
+          username={displayName}
+          entryKey={previewKey || ''}
           onToggleSearch={() => { setIsSearchOpen((v) => !v); if (isSearchOpen) setSearchQuery(''); }}
           onStartCall={chatKind === 'chat' && roomMode === 'private' ? startCall : undefined}
           canCall={roomMode === 'private' && participants.length === 2 && status === 'connected'}
@@ -679,7 +693,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
               onLoadOlder={() => void loadOlderHistory()}
               onClose={() => setGroupInfoOpen(false)}
               onLeftGroup={() => { leaveRoom(); onLeave(); }}
-              onHistoryCleared={() => setDangerNote('History cleared ✓')}
+              onHistoryCleared={() => { clearTimelineLocally(); if (previewKey) clearInboxPreview(displayName, previewKey); setDangerNote('History cleared ✓'); }}
             />
           )}
           <ChatArea

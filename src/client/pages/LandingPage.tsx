@@ -15,7 +15,8 @@ import { useBackClose } from '../../hooks/useBackClose.ts';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { useLongPress } from '../../hooks/useLongPress.ts';
 import { safeGet, safeSet, parseListState } from '../../utils/storage.ts';
-import { loadInboxPreviews, INBOX_PREVIEW_EVENT, InboxPreviewMap, withServerSavedPreview, previewTextFor } from '../../utils/inbox-preview.ts';
+import { loadInboxPreviews, INBOX_PREVIEW_EVENT, INBOX_CLEAR_EVENT, InboxPreviewMap, withServerSavedPreview, previewTextFor } from '../../utils/inbox-preview.ts';
+import { MUTE_CHANGED_EVENT } from '../../utils/mute.ts';
 import { getChatInitials } from '../../utils/format.ts';
 
 interface LandingPageProps {
@@ -174,16 +175,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     return () => { alive = false; };
   }, [username]);
   useEffect(() => {
-    const reload = () => setInboxPreviews(loadInboxPreviews(username));
+    const reload = () => { setInboxPreviews(loadInboxPreviews(username)); setListState(parseListState(safeGet('local', storageKey))); };
+    const onClear = (e: Event) => { if ((e as CustomEvent).detail === 'saved') setSavedSeed(null); reload(); };
     reload();
     window.addEventListener(INBOX_PREVIEW_EVENT, reload);
+    window.addEventListener(INBOX_CLEAR_EVENT, onClear);
+    window.addEventListener(MUTE_CHANGED_EVENT, reload);
     window.addEventListener('storage', reload);
     window.addEventListener('focus', reload);
     return () => {
       window.removeEventListener(INBOX_PREVIEW_EVENT, reload);
+      window.removeEventListener(INBOX_CLEAR_EVENT, onClear);
+      window.removeEventListener(MUTE_CHANGED_EVENT, reload);
       window.removeEventListener('storage', reload);
       window.removeEventListener('focus', reload);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [username]);
   const saveListState = (next: ListState) => {
     setListState(next);
@@ -193,8 +200,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     const has = listState[field].includes(key);
     saveListState({ ...listState, [field]: has ? listState[field].filter((k) => k !== key) : [...listState[field], key] });
     // One mute system: the roomCode key is what Header + notifications read.
-    if (field === 'muted' && roomCode) {
-      safeSet('local', `voidchat-muted-${roomCode}`, has ? '0' : '1');
+    if (field === 'muted') {
+      if (roomCode) safeSet('local', `voidchat-muted-${roomCode}`, has ? '0' : '1');
+      try { window.dispatchEvent(new Event(MUTE_CHANGED_EVENT)); } catch { /* non-browser */ }
     }
     setRowMenu(null);
   };
