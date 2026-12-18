@@ -80,6 +80,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.18',
+    date: '18 December 2026',
+    notes: [
+      'Faster under load: login, profile, password and 2FA changes now queue per account, so one busy account no longer slows everyone else down',
+      'Security hardening: session cleanup can no longer undo a logout or password change, even in rare race conditions',
+    ],
+  },
+  {
     version: '1.2.17',
     date: '18 December 2026',
     notes: [
