@@ -35,6 +35,12 @@ export function useTabNotifications() {
       }
       activeNotificationRef.current = null;
     }
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then((reg) => reg.getNotifications({ tag: 'voidchat-incoming-message' }))
+        .then((list) => list.forEach((n) => n.close()))
+        .catch(() => { /* no SW notification to clear */ });
+    }
   }, []);
 
   // Listen for tab visibility changes and focus/blur
@@ -83,32 +89,34 @@ export function useTabNotifications() {
     // Update document title safely
     document.title = `(${count}) ${countSuffix} — VoidChat`;
 
-    // Trigger HTML5 Web Notification if granted
+    // Trigger notification if granted. Android Chrome throws on the
+    // Notification constructor — the service worker's showNotification
+    // is the only path that works there, so prefer it everywhere and
+    // keep the constructor as a desktop fallback. Same tag replaces
+    // the previous alert instead of stacking.
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      try {
-        if (activeNotificationRef.current) {
-          activeNotificationRef.current.close();
+      const body = count === 1 ? 'New encrypted message' : `${count} new encrypted messages`;
+      const showViaConstructor = () => {
+        try {
+          if (activeNotificationRef.current) activeNotificationRef.current.close();
+          const notif = new Notification('VoidChat', {
+            body, tag: 'voidchat-incoming-message', icon: '/icon-192.png',
+          });
+          notif.onclick = () => { try { window.focus(); } catch { /* restricted */ } notif.close(); };
+          activeNotificationRef.current = notif;
+        } catch (err) {
+          console.warn('Notification error:', err);
         }
-
-        const notif = new Notification('VoidChat', {
-          body: count === 1 ? 'New encrypted message' : `${count} new encrypted messages`,
-          tag: 'voidchat-incoming-message',
-          icon: '/favicon.ico',
-        });
-
-        notif.onclick = () => {
-          try {
-            window.focus();
-          } catch {
-            // Ignored if window.focus is restricted
-          }
-          notif.close();
-        };
-
-        activeNotificationRef.current = notif;
-      } catch (err) {
-        // Notification API may throw on some restricted environments
-        console.warn('Notification error:', err);
+      };
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.ready
+          .then((reg) => reg.showNotification('VoidChat', {
+            body, tag: 'voidchat-incoming-message', icon: '/icon-192.png',
+            data: { url: window.location.pathname + window.location.search },
+          }))
+          .catch(showViaConstructor);
+      } else {
+        showViaConstructor();
       }
     }
   }, []);
