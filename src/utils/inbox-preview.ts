@@ -168,3 +168,20 @@ export function clearInboxUnread(username: string, entryKey: string): boolean {
   saveInboxPreviews(username, map);
   return true;
 }
+
+/**
+ * Merge a server-provided Saved Messages preview into the device-local
+ * map for display: whichever is newer wins, so a note saved on another
+ * device shows up here, and a fresher local preview is never clobbered
+ * by a stale server read. Pure — does not persist (the local record is
+ * written when Saved is actually opened on this device).
+ */
+export function withServerSavedPreview(
+  map: InboxPreviewMap,
+  server: { text: string; time: number; lastId: string } | null,
+): InboxPreviewMap {
+  if (!server || !server.text || !server.time) return map;
+  const local = map.saved;
+  if (local && local.time >= server.time) return map;
+  return { ...map, saved: { text: server.text, time: server.time, lastId: server.lastId, unread: local?.unread ?? 0 } };
+}
