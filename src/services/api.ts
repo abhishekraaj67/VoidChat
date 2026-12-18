@@ -225,7 +225,18 @@ export async function ensureRoom(code: string): Promise<void> {
   }
 }
 
-export interface HistoryEntry { messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean }
+/** Stored reactions: emoji -> lowercase usernames. Drop anything else. */
+export function sanitizeReactions(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [emoji, ids] of Object.entries(raw as Record<string, unknown>).slice(0, 6)) {
+    if (!Array.isArray(ids)) continue;
+    const kept = ids.filter((id): id is string => typeof id === 'string' && id.length <= 64).slice(0, 1000);
+    if (kept.length) out[emoji.slice(0, 16)] = kept;
+  }
+  return out;
+}
+export interface HistoryEntry { messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean; isPinned?: boolean; reactions?: Record<string, string[]> }
 export interface HistoryPage { messages: HistoryEntry[]; hasMore: boolean; nextCursor: string | null }
 
 /** Stored chat history (word-to-word), newest page first via cursor:
@@ -259,7 +270,12 @@ export async function getRoomHistory(code: string, opts?: { limit?: number; befo
     typeof (m as {senderName?: unknown}).senderName === 'string' &&
     (typeof (m as {plainText?: unknown}).plainText === 'string' || (m as {deleted?: unknown}).deleted === true) &&
     isFiniteNumber((m as {timestamp?: unknown}).timestamp))
-    .map((m) => ({ ...m, timestamp: m.storedAt && Math.abs(m.storedAt - m.timestamp) > 30 * 24 * 3600_000 ? m.storedAt : m.timestamp }));
+    .map((m) => ({
+      ...m,
+      timestamp: m.storedAt && Math.abs(m.storedAt - m.timestamp) > 30 * 24 * 3600_000 ? m.storedAt : m.timestamp,
+      isPinned: m.isPinned === true,
+      reactions: sanitizeReactions(m.reactions),
+    }));
   return {
     messages,
     hasMore: data.hasMore === true,
@@ -466,6 +482,26 @@ export async function deleteStoredMessage(roomCode: string, messageId: string): 
 export async function editStoredMessage(roomCode: string, messageId: string, text: string): Promise<void> {
   await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/edit-message`, {
     method: 'POST', body: JSON.stringify({ messageId, text }),
+  });
+}
+
+/** Stored pin/reaction: persisted server-side, returns canonical meta. */
+export async function pinStoredMessage(roomCode: string, messageId: string, isPinned: boolean): Promise<{ isPinned: boolean; reactions: Record<string, string[]> }> {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/pin`, {
+    method: 'POST', body: JSON.stringify({ messageId, isPinned }),
+  }) as { isPinned?: unknown; reactions?: unknown };
+  return { isPinned: data.isPinned === true, reactions: sanitizeReactions(data.reactions) };
+}
+export async function reactStoredMessage(roomCode: string, messageId: string, emoji: string, action: 'add' | 'remove'): Promise<{ isPinned: boolean; reactions: Record<string, string[]> }> {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/react`, {
+    method: 'POST', body: JSON.stringify({ messageId, emoji, action }),
+  }) as { isPinned?: unknown; reactions?: unknown };
+  return { isPinned: data.isPinned === true, reactions: sanitizeReactions(data.reactions) };
+}
+/** Delete-for-me: server tombstone, hidden only in my history. */
+export async function deleteForMeStoredMessage(roomCode: string, messageId: string): Promise<void> {
+  await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/delete-for-me`, {
+    method: 'POST', body: JSON.stringify({ messageId }),
   });
 }
 
