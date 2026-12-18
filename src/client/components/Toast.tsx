@@ -44,12 +44,12 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0E1621]/95 border border-[#242F3D] shadow-xl text-xs text-[#FFFFFF] backdrop-blur-md animate-in fade-in slide-in-from-bottom-2 duration-150"
+            className="flex items-center gap-2 px-3 py-1.5 max-w-full min-w-0 rounded-lg bg-[#0E1621]/95 border border-[#242F3D] shadow-xl text-xs text-[#FFFFFF] backdrop-blur-md animate-in fade-in slide-in-from-bottom-2 duration-150"
           >
             {toast.type === 'success' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
             {toast.type === 'info' && <Info className="w-3.5 h-3.5 text-[#3390EC] shrink-0" />}
             {toast.type === 'warning' && <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
-            <span className="truncate">{toast.message}</span>
+            <span className="truncate min-w-0">{toast.message}</span>
           </div>
         ))}
       </div>

@@ -80,6 +80,17 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.10',
+    date: '18 December 2026',
+    notes: [
+      'A playing voice note no longer pauses by itself when a new message or typing indicator arrives',
+      'Light mode: blue and red buttons, and search highlights, are readable again instead of dark-on-blue or invisible',
+      'Under heavy message floods only typing and presence frames are shed — real messages and poll updates are never dropped silently',
+      'Reconnecting no longer fires duplicate poll requests from every poll card in the chat',
+      'Long toast messages stay inside the screen on mobile',
+    ],
+  },
+  {
     version: '1.2.9',
     date: '18 December 2026',
     notes: [

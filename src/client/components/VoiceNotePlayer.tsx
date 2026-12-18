@@ -29,6 +29,10 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [playError, setPlayError] = useState('');
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  // Latest destroy callback in a ref: parent re-renders pass a new inline
+  // identity every time, and an effect dep on it paused playing audio.
+  const destroyRef = useRef(onViewOnceDestroy);
+  destroyRef.current = onViewOnceDestroy;
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -47,8 +51,8 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
     const handleEnded = () => {
       setIsPlaying(false);
       setCurrentTime(0);
-      if (isViewOnce && onViewOnceDestroy) {
-        onViewOnceDestroy();
+      if (isViewOnce && destroyRef.current) {
+        destroyRef.current();
       }
     };
 
@@ -68,7 +72,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
       audio.removeEventListener('timeupdate', handleTimeUpdate);
       audio.removeEventListener('ended', handleEnded);
     };
-  }, [isViewOnce, onViewOnceDestroy]);
+  }, [isViewOnce]);
 
   const togglePlay = () => {
     if (isViewOnce && isViewed) return;
