@@ -80,6 +80,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.14',
+    date: '18 December 2026',
+    notes: [
+      'Name, bio, group/channel and topic fields now stop at their real limits (60/160 characters) instead of silently cutting your text after saving',
+      'A poll option longer than 80 characters now tells you, instead of being silently shortened',
+      'Group and channel lists are capped at 500 with your own chats first, so the home list stays fast as VoidChat grows',
+    ],
+  },
+  {
     version: '1.2.13',
     date: '18 December 2026',
     notes: [

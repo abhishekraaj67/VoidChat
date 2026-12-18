@@ -284,7 +284,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                   </div>
                   {isAdmin ? (
                     <div className="flex gap-2 mt-2">
-                      <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="New topic" aria-label="New topic" className="flex-1 min-w-0 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
+                      <input value={topic} maxLength={60} onChange={(e) => setTopic(e.target.value)} placeholder="New topic (60 characters max)" aria-label="New topic" className="flex-1 min-w-0 bg-[#242F3D] rounded-xl px-3 py-2 text-sm outline-none" />
                       <button type="button" disabled={actBusy} className="bg-[#242F3D] rounded-xl px-3 cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap" onClick={() => { const t = topic.trim(); if (t) void act('topic', t).then((ok) => { if (ok) setTopic(''); }); }}>Create topic</button>
                     </div>
                   ) : (

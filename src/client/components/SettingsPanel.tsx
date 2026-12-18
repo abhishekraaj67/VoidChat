@@ -228,9 +228,9 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPhoto(f); }} /></label>
               </div>
               <label className="block text-xs text-[#8B9BAB]">Display name
-                <input value={profile.displayName} onChange={(e) => editProfile({ ...profile, displayName: e.target.value })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
+                <input value={profile.displayName} maxLength={60} onChange={(e) => editProfile({ ...profile, displayName: e.target.value })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
               <label className="block text-xs text-[#8B9BAB]">Bio
-                <input value={profile.bio} onChange={(e) => editProfile({ ...profile, bio: e.target.value })} placeholder="About you" className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
+                <input value={profile.bio} maxLength={160} onChange={(e) => editProfile({ ...profile, bio: e.target.value })} placeholder="About you (160 characters max)" className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
               <button type="button" onClick={save} disabled={saving} className="w-full bg-[#3390EC] hover:brightness-95 rounded-xl py-2.5 text-sm font-medium cursor-pointer disabled:opacity-60">{saving ? 'Saving…' : 'Save profile'}</button>
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
             </div>
