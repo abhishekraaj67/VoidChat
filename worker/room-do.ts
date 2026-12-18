@@ -106,6 +106,54 @@ export class RoomDurableObject {
     return Boolean(username) && this.allowedUsers.includes((username as string).toLowerCase());
   }
 
+  /** Personal-chat block state, cached 5s (memory only — never in the
+   *  hibernation attachment, where it would go stale). The HTTP gate
+   *  froze writes after a block, but an already-open socket kept
+   *  relaying live E2E frames and a blocked peer could fresh-join with
+   *  the deterministic P-code. This closes the WS side. */
+  private blockCache: { aBlockedB: boolean; bBlockedA: boolean; at: number } | null = null;
+  private blockInflight: Promise<'clear' | 'blocked-by-peer' | 'blocked-by-sender' | 'unknown'> | null = null;
+  private async personalBlockState(sender: string): Promise<'clear' | 'blocked-by-peer' | 'blocked-by-sender' | 'unknown'> {
+    const users = this.allowedUsers;
+    if (!/^P[0-9A-F]{11}$/.test(this.roomCode) || !users || users.length !== 2 || users[0] === users[1]) return 'clear';
+    const me = sender.toLowerCase();
+    if (me !== users[0] && me !== users[1]) return 'unknown';
+    const verdict = (c: { aBlockedB: boolean; bBlockedA: boolean }) => {
+      const iBlockedPeer = me === users[0] ? c.aBlockedB : c.bBlockedA;
+      const peerBlockedMe = me === users[0] ? c.bBlockedA : c.aBlockedB;
+      return peerBlockedMe ? 'blocked-by-peer' as const : iBlockedPeer ? 'blocked-by-sender' as const : 'clear' as const;
+    };
+    if (this.blockCache && Date.now() - this.blockCache.at < 5000) return verdict(this.blockCache);
+    if (this.blockInflight) {
+      // Single-flight is keyed to the pair, not the sender: wait, then
+      // re-derive direction from the fresh cache for THIS sender.
+      await this.blockInflight.catch(() => 'unknown' as const);
+      return this.blockCache && Date.now() - this.blockCache.at < 5000 ? verdict(this.blockCache) : 'unknown';
+    }
+    const lookup = (async (): Promise<'clear' | 'blocked-by-peer' | 'blocked-by-sender' | 'unknown'> => {
+      try {
+        const envNs = this.env as { ACCOUNTS?: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } }; AUTH_DO?: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } } };
+        const accounts = envNs.ACCOUNTS ?? envNs.AUTH_DO;
+        if (!accounts) return 'unknown';
+        const stub = accounts.get(accounts.idFromName('accounts'));
+        const blockedOf = async (u: string): Promise<string[]> => {
+          const res = await stub.fetch(new Request(`https://do/exists?u=${encodeURIComponent(u)}`));
+          if (!res.ok) throw new Error(`exists ${res.status}`);
+          const ex = (await res.json()) as { blocked?: unknown };
+          return Array.isArray(ex.blocked) ? ex.blocked.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase()) : [];
+        };
+        const [aBlocked, bBlocked] = await Promise.all([blockedOf(users[0]), blockedOf(users[1])]);
+        this.blockCache = { aBlockedB: aBlocked.includes(users[1]), bBlockedA: bBlocked.includes(users[0]), at: Date.now() };
+        return verdict(this.blockCache);
+      } catch (err) {
+        console.error(JSON.stringify({ level: 'error', event: 'ws_block_gate_failed', error: String(err) }));
+        return 'unknown';
+      }
+    })();
+    this.blockInflight = lookup;
+    try { return await lookup; } finally { if (this.blockInflight === lookup) this.blockInflight = null; }
+  }
+
   /** In-memory dedupe index (dedupe -> storage key), built once per DO
    *  lifetime inside the write queue. The DO is the sole writer and all
    *  appends are serialized, so this stays exact; eviction/restart
@@ -1362,6 +1410,17 @@ export class RoomDurableObject {
             ws.close(4003, 'Unauthorized');
             return false;
           }
+          // Block gate (WS join): the deterministic P-code must not let
+          // a blocked peer fresh-join around the /api/personal 403.
+          // Unknown state fails closed, like persistent-group joins.
+          if (this.allowedUsers && verifiedUsername) {
+            const blockState = await this.personalBlockState(verifiedUsername);
+            if (blockState !== 'clear') {
+              this.sendTo(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'Chat unavailable' });
+              ws.close(4003, 'Unauthorized');
+              return false;
+            }
+          }
           if (!this.allowedUsers) {
             // Persistent group/channel rooms fail CLOSED: no token, a
             // bad token, a missing binding, or a failed access check
@@ -1493,6 +1552,7 @@ export class RoomDurableObject {
           this.sendTo(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'senderId does not match this connection.' });
           return false;
         }
+        if (session.verifiedUsername && await this.personalBlockState(session.verifiedUsername) !== 'clear') return false;
 
         const keyFrame: ServerMessage = {
           type: 'key-exchange',
@@ -1568,6 +1628,28 @@ export class RoomDurableObject {
           return false;
         }
 
+        // Block gate (WS relay): a block after joining must stop live
+        // delivery + history storage, not just HTTP writes. Peer
+        // blocked me = terminal (close, no reconnect loop, no presence
+        // leak); I blocked peer = reject frame, keep socket for unblock;
+        // lookup failure = fail closed, retryable, nothing stored.
+        if (session.verifiedUsername) {
+          const blockState = await this.personalBlockState(session.verifiedUsername);
+          if (blockState !== 'clear') {
+            this.sendTo(ws, {
+              type: 'error', code: blockState === 'unknown' ? 'SERVER_ERROR' : 'UNAUTHORIZED',
+              message: blockState === 'unknown' ? 'Could not send. Please retry.' : 'Chat unavailable',
+              messageId: msg.messageId,
+              ...(msg.recipientId ? { recipientId: msg.recipientId } : {}),
+            });
+            if (blockState === 'blocked-by-peer') {
+              this.sessions.delete(ws);
+              try { ws.close(4003, 'Unauthorized'); } catch { /* ignore */ }
+            }
+            return false;
+          }
+        }
+
         // Rate limit check
         const rateCheck = session.rateLimiter.check(session.participant.id);
         if (!rateCheck.allowed) {
@@ -1636,7 +1718,7 @@ export class RoomDurableObject {
             ciphertext: msg.ciphertext,
             // Never let a typed [[POLL: marker resurrect as a fake
             // poll card from stored history (live relay is E2E).
-            plainText: typeof msg.plainText === 'string' && /^\[\[POLL:/.test(msg.plainText) ? null : (msg.plainText || null),
+            plainText: this.mode === 'group' && typeof msg.plainText === 'string' && !/^\[\[POLL:/.test(msg.plainText) ? msg.plainText : null,
             timestamp: msg.timestamp,
             storedAt: Date.now(),
           });
@@ -1647,6 +1729,8 @@ export class RoomDurableObject {
       case 'typing': {
         const session = this.sessions.get(ws);
         if (!session || msg.senderId !== session.participant.id) return false;
+        // Presence must not leak across a block (silent drop, no spam).
+        if (session.verifiedUsername && await this.personalBlockState(session.verifiedUsername) !== 'clear') return false;
 
         const now = Date.now();
         // Throttle "typing" broadcasts to once per second, but never drop
