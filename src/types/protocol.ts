@@ -89,6 +89,8 @@ export type ServerMessage =
       participants: Participant[];
       createdAt: number;
       expiresAt: number;
+      /** Clear-history generation; bigger = history was cleared. */
+      historyEpoch?: number;
     }
   | {
       type: 'peer-joined';
@@ -147,6 +149,7 @@ export type ServerMessage =
       attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null;
       isVoiceNote?: boolean;
       voiceDurationSec?: number;
+      historyEpoch?: number;
     }
   | {
       /** Stored delete/edit applied server-side, broadcast live. */
@@ -172,6 +175,7 @@ export type ServerMessage =
       type: 'history-cleared';
       senderName: string;
       expiresAt?: number;
+      historyEpoch?: number;
     }
   | {
       /** Phase 3: live poll results. */
@@ -237,6 +241,8 @@ export interface ChatMessage {
   voiceDurationSec?: number;
   isPinned?: boolean;
   expiresAt?: number;
+  /** Clear-history generation this message belongs to. */
+  historyEpoch?: number;
   ttlMs?: number;
   /** Group-mode delivery tracking: who should receive / has acked. */
   recipientIds?: string[];
@@ -320,6 +326,8 @@ export type EncryptedV2Payload =
   | {
       version: 2;
       kind: 'history_sync';
+      /** Sender's clear-history generation; stale syncs are dropped. */
+      historyEpoch?: number;
       /** Previous text messages, sent encrypted to a late joiner by the
           oldest existing participant. Sender attribution inside is
           unverified (the syncing peer could forge it). */
@@ -331,6 +339,7 @@ export type EncryptedV2Payload =
         timestamp: number;
         isEdited?: boolean;
         isPinned?: boolean;
+        historyEpoch?: number;
       }>;
     }
   | {
