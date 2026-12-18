@@ -21,6 +21,7 @@ import {
   maxParticipantsForMode,
 } from '../src/types/protocol.ts';
 import { validateClientMessage, validateStoredAttachment } from './validation.ts';
+import { hasTypedForwardMarker, parsePrefixes, sanitizeForwardedFrom } from '../src/utils/message-text.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 import { DurableObjectState } from './types.ts';
 import { toAttachment, fromAttachment } from './session-attachment.ts';
@@ -85,7 +86,7 @@ export class RoomDurableObject {
   /** Persistent chats (personal/saved/group/channel) never expire;
    *  only ad-hoc code rooms are ephemeral (15-min inactivity wipe). */
   private persistent: boolean = false;
-  /** Clear-history generation (v1.2.23): bumped on every clear, stamped
+  /** Clear-history generation (v1.2.24): bumped on every clear, stamped
    *  on every stored entry, surfaced in room-state/history/broadcasts.
    *  A peer that was offline during a clear learns the new epoch on
    *  reconnect and drops its stale timeline/preview instead of
@@ -305,7 +306,7 @@ export class RoomDurableObject {
     messageId: string,
     action: 'delete' | 'edit',
     newText: string,
-  ): Promise<{ status: number; error?: string }> {
+  ): Promise<{ status: number; error?: string; forwardedFrom?: string | null }> {
     return this.enqueueWrite(async () => {
       const owner = (e: Record<string, unknown>) => {
         const name = typeof e.senderName === 'string' && e.senderName ? e.senderName : null;
@@ -321,6 +322,15 @@ export class RoomDurableObject {
           if (typeof e.plainText === 'string' && e.plainText.startsWith('[[POLL:')) {
             return { status: 400, error: 'Polls cannot be edited' };
           }
+          // Legacy entry (no structured field): migrate its origin on
+          // edit — the editor sends body-only text now, so without this
+          // the forwarded-from label would vanish. New-era entries keep
+          // their field; a legacy non-forward becomes explicit null.
+          if (e.forwardedFrom === undefined) {
+            e.forwardedFrom = typeof e.plainText === 'string'
+              ? sanitizeForwardedFrom(parsePrefixes(e.plainText).forwardedFrom)
+              : null;
+          }
           e.plainText = newText;
           e.isEdited = true;
           e.editedAt = Date.now();
@@ -333,6 +343,7 @@ export class RoomDurableObject {
           e.deleted = true;
           e.deletedAt = Date.now();
           e.plainText = null;
+          e.forwardedFrom = null;
           e.attachment = null;
           e.iv = null;
           e.ciphertext = null;
@@ -350,6 +361,7 @@ export class RoomDurableObject {
       // leaving one plainText copy would resurrect the message.
       let sawForeign = false;
       let mutated = false;
+      let resultForwardedFrom: string | null | undefined;
       let early: { status: number; error?: string } | null = null;
       const index = await this.ensureMsgIndex();
       for (const [dedupe, key] of index.entries()) {
@@ -360,6 +372,7 @@ export class RoomDurableObject {
         if (!owner(entry)) { sawForeign = true; continue; }
         const r = await apply(entry);
         if (r) { early = early ?? r; continue; }
+        resultForwardedFrom = typeof entry.forwardedFrom === 'string' ? entry.forwardedFrom : null;
         await this.state.storage.put(key, entry);
         mutated = true;
       }
@@ -372,12 +385,13 @@ export class RoomDurableObject {
           if (!owner(entry)) { sawForeign = true; continue; }
           const r = await apply(entry);
           if (r) { early = early ?? r; continue; }
+          resultForwardedFrom = typeof entry.forwardedFrom === 'string' ? entry.forwardedFrom : null;
           legacyMutated = true;
           mutated = true;
         }
         if (legacyMutated) await this.state.storage.put('chatlog', legacy);
       }
-      if (mutated) return { status: 200 };
+      if (mutated) return { status: 200, forwardedFrom: resultForwardedFrom };
       if (early) return early;
       return sawForeign
         ? { status: 403, error: 'Only the sender can change this message' }
@@ -769,7 +783,7 @@ export class RoomDurableObject {
       const senderName = (request.headers.get('X-Username') || '').slice(0, 60);
       if (!senderName) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
       if (!this.userAllowed(senderName)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
-      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown; attachment?: unknown; isVoiceNote?: unknown; voiceDurationSec?: unknown };
+      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown; attachment?: unknown; isVoiceNote?: unknown; voiceDurationSec?: unknown; forwardedFrom?: unknown };
       const rawText = typeof b.text === 'string' ? b.text.trim() : '';
       if (rawText.length > 2000) return new Response(JSON.stringify({ error: 'Message too long (2000 characters max)' }), { status: 413, headers: { 'Content-Type': 'application/json' } });
       const text = rawText;
@@ -779,6 +793,23 @@ export class RoomDurableObject {
       // so discussing the marker mid-text stays allowed.
       if (/^\[\[POLL:/.test(text)) {
         return new Response(JSON.stringify({ error: 'Polls are created with the poll button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      // Structured forward origin: the only way a new message gets a
+      // "Forwarded from" label. A typed [[FWD:name]] prefix is rejected
+      // like the poll marker, so plain text cannot spoof attribution.
+      // The claimed origin itself is client-asserted (the source room
+      // is a different DO; forwarding legitimately claims an origin),
+      // but it is sanitized/capped here and the verified sender stays
+      // the message author — the label never replaces it.
+      if (hasTypedForwardMarker(text)) {
+        return new Response(JSON.stringify({ error: 'Forwarded messages are created with the forward button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      let forwardedFrom: string | null = null;
+      if (b.forwardedFrom !== undefined && b.forwardedFrom !== null) {
+        forwardedFrom = sanitizeForwardedFrom(b.forwardedFrom);
+        if (!forwardedFrom) {
+          return new Response(JSON.stringify({ error: 'Invalid forwardedFrom' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+        }
       }
       // Cloud storage: file/voice/photo stored server-side in chunks so it
       // delivers with nobody online (Telegram cloud model).
@@ -833,6 +864,9 @@ export class RoomDurableObject {
           messageId, clientMessageId: typeof b.messageId === 'string' ? b.messageId.slice(0, 80) : null,
           senderId: senderName, senderName, recipientId: null, iv: null, ciphertext: null,
           plainText: text, timestamp, storedAt: timestamp,
+          // Always stamped (string|null) on new entries: absence of the
+          // key is exactly how clients recognize legacy prefix entries.
+          forwardedFrom,
           attachment: attachmentMeta,
           isVoiceNote: b.isVoiceNote === true,
           voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined,
@@ -846,8 +880,8 @@ export class RoomDurableObject {
         if (attachmentMeta) for (let i = 0; i < attachmentMeta.chunks; i += 1) await this.state.storage.delete(`att:${attachmentMeta.ref}:${i}`);
         return new Response(JSON.stringify({ ok: true, messageId, duplicate: true }), { headers: { 'Content-Type': 'application/json' } });
       }
-      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined, expiresAt: this.expiresAt(), historyEpoch: postEpoch });
-      return new Response(JSON.stringify({ ok: true, messageId, timestamp, attachment: attachmentMeta, historyEpoch: postEpoch }), { headers: { 'Content-Type': 'application/json' } });
+      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, forwardedFrom, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined, expiresAt: this.expiresAt(), historyEpoch: postEpoch });
+      return new Response(JSON.stringify({ ok: true, messageId, timestamp, attachment: attachmentMeta, historyEpoch: postEpoch, forwardedFrom }), { headers: { 'Content-Type': 'application/json' } });
     }
 
 
@@ -872,6 +906,9 @@ export class RoomDurableObject {
       if (action === 'edit' && /^\[\[POLL:/.test(newText)) {
         return new Response(JSON.stringify({ error: 'Polls are created with the poll button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
+      if (action === 'edit' && hasTypedForwardMarker(newText)) {
+        return new Response(JSON.stringify({ error: 'Forwarded messages are created with the forward button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
       if (action === 'edit' && !newText) {
         return new Response(JSON.stringify({ error: 'Text required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
@@ -883,6 +920,7 @@ export class RoomDurableObject {
       this.broadcast({
         type: 'stored-message-update', messageId, senderName: username,
         ...(action === 'delete' ? { deleted: true } : { text: newText, isEdited: true }),
+        forwardedFrom: result.forwardedFrom ?? null,
         expiresAt: this.expiresAt(),
       });
       return new Response(JSON.stringify({ ok: true, messageId }), { headers: { 'Content-Type': 'application/json' } });
@@ -1051,7 +1089,7 @@ export class RoomDurableObject {
       const messageId = `msg-${pollId}`;
       const text = `[[POLL:${pollId}]] ${poll.question}`;
       try {
-        await this.appendChatlog({ messageId, senderId: senderName, senderName, recipientId: null, iv: null, ciphertext: null, plainText: text, timestamp: Date.now(), storedAt: Date.now() }, pollEpoch);
+        await this.appendChatlog({ messageId, senderId: senderName, senderName, recipientId: null, iv: null, ciphertext: null, plainText: text, forwardedFrom: null, timestamp: Date.now(), storedAt: Date.now() }, pollEpoch);
       } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'poll_chatlog_store_failed', error: String(err) })); }
       // Duplicate retry: chatlog append above already dedupes (repairs a
       // first attempt that stored the poll but failed the chatlog), and
@@ -1803,6 +1841,7 @@ export class RoomDurableObject {
             // Never let a typed [[POLL: marker resurrect as a fake
             // poll card from stored history (live relay is E2E).
             plainText: this.mode === 'group' && typeof msg.plainText === 'string' && !/^\[\[POLL:/.test(msg.plainText) ? msg.plainText : null,
+            forwardedFrom: null,
             timestamp: msg.timestamp,
             storedAt: Date.now(),
           }, frameEpoch);
