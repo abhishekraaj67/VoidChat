@@ -521,9 +521,12 @@ export async function listPolls(roomCode: string, force = false): Promise<ChatPo
   if (!force) {
     const hit = pollsCache.get(code);
     if (hit && Date.now() - hit.at < 5000) return hit.polls;
-    const pending = pollsInflight.get(code);
-    if (pending) return pending;
   }
+  // Force skips the cache but still joins an in-flight request: it is
+  // already fresh, and 20 cards refetching on reconnect must not fire
+  // 20 identical /polls requests.
+  const pending = pollsInflight.get(code);
+  if (pending) return pending;
   const req = (async () => {
     const data = await apiJson(`/api/rooms/${code}/polls`);
     const polls = isRecord(data) && Array.isArray(data.polls) ? data.polls : [];
