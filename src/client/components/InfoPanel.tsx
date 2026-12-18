@@ -80,6 +80,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.20',
+    date: '18 December 2026',
+    notes: [
+      'Block protection completed for personal chats: a blocked person also cannot clear the chat history for both sides',
+    ],
+  },
+  {
     version: '1.2.19',
     date: '18 December 2026',
     notes: [
