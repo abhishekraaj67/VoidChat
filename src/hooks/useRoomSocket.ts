@@ -361,6 +361,16 @@ export function useRoomSocket({
     []
   );
 
+  /** Local clear after HTTP clear-history succeeds (socket may be down;
+      the broadcast echo alone left the initiator's timeline stale). */
+  const clearTimelineLocally = useCallback(() => {
+    setTimeline([]);
+    historyCursorRef.current = null;
+    setHasMoreHistory(false);
+    seenMessageIdsRef.current.clear();
+    seenOrderRef.current = [];
+  }, [setTimeline]);
+
   const setRoomMode = useCallback((next: RoomMode) => {
     roomModeRef.current = next;
     setRoomModeState(next);
@@ -1387,7 +1397,8 @@ export function useRoomSocket({
         }
         case 'history-cleared': {
           updateExpiresAt(frame.expiresAt);
-          setTimeline([]);
+          clearTimelineLocally();
+          try { window.dispatchEvent(new CustomEvent('voidchat-history-cleared', { detail: roomCode })); } catch { /* non-browser */ }
           break;
         }
         case 'stored-message-update': {
@@ -2323,6 +2334,7 @@ export function useRoomSocket({
     hasMoreHistory,
     loadingOlderHistory,
     loadOlderHistory,
+    clearTimelineLocally,
     peerTyping,
     peerLastSeen,
     blockedParticipantIds,
