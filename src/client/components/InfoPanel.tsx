@@ -90,7 +90,7 @@ const UPDATES: { version: string; date: string; notes: string[] }[] = [
     ],
   },
   {
-    version: '1.2.22',
+    version: '1.2.21',
     date: '18 December 2026',
     notes: [
       'Block now also stops live messages and typing in an already-open personal chat, and a blocked person cannot rejoin it',
