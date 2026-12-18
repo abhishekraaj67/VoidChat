@@ -1942,6 +1942,13 @@ export function useRoomSocket({
         showError('That attachment type or size is not supported.');
         return false;
       }
+      if (storedChat && isViewOnce) {
+        // Stored chats keep media in server history; view-once cannot
+        // be honoured there. Refuse loudly instead of silently
+        // sending a permanent copy the sender thinks will vanish.
+        showError('View once is not available in this chat — photos here stay in history. Nothing was sent.');
+        return false;
+      }
       if (storedChat) {
         // Telegram cloud model: stored server-side, works with nobody
         // else online; the other person reads it when they open the chat.
@@ -2053,6 +2060,10 @@ export function useRoomSocket({
           item.kind === 'message' && item.id === messageId && item.senderId === participantId
       );
       if (!message || (message.status !== 'failed' && message.status !== 'partial')) return false;
+      if (storedChat && message.isViewOnce) {
+        showError('View once is not available in this chat — nothing was sent.');
+        return false;
+      }
       if (storedChat) {
         // Stored posts have no peer recipients; retry = re-post with
         // the same messageId (/post dedupes server-side).
