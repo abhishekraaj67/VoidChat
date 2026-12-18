@@ -16,7 +16,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
 import { AlertCircle, RefreshCw, Phone, PhoneOff, Mic, MicOff } from 'lucide-react';
 import { formatCallDuration } from '../../utils/format.ts';
-import { clearChatHistory, createPoll, listGroups, listChannels, listUsers, openPersonal, postStoredMessage } from '../../services/api.ts';
+import { clearChatHistory, createPoll, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, type HistoryEntry } from '../../services/api.ts';
 import { recordInboxPreview, clearInboxUnread, clearInboxPreview, previewTextFor } from '../../utils/inbox-preview.ts';
 import { isEntryMuted } from '../../utils/mute.ts';
 import { buildForward, parsePrefixes } from '../../utils/message-text.ts';
@@ -267,24 +267,50 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     }
   };
 
-  // Pinned messages (from the filtered timeline so blocked senders' pinned
-  // content never leaks into the pinned bar)
+  // Pinned messages: loaded timeline pins + every server pin (v1.2.22),
+  // so an older pin shows in the bar before its page is scrolled to.
+  // Blocked senders' pins never leak: timeline pins come from the
+  // filtered timeline, server pins drop blocked senderIds too.
+  const [serverPins, setServerPins] = useState<HistoryEntry[]>([]);
+  useEffect(() => {
+    if (!storedChat) { setServerPins([]); return; }
+    let live = true;
+    getPinnedMessages(roomCode).then((pins) => { if (live) setServerPins(pins); }).catch(() => { /* bar falls back to loaded pins */ });
+    return () => { live = false; };
+  }, [roomCode, storedChat]);
   const pinnedMessages = useMemo(() => {
-    return filteredTimeline.filter(
+    const loaded = filteredTimeline.filter(
       (item): item is Extract<import('../../types/protocol.ts').TimelineItem, { kind: 'message' }> => item.kind === 'message' && Boolean(item.isPinned) && !item.isDeleted
     );
-  }, [filteredTimeline]);
+    const loadedIds = new Set(loaded.map((m) => m.id));
+    const timelineIds = new Set(filteredTimeline.filter((i) => i.kind === 'message').map((i) => i.id));
+    const extra = serverPins
+      .filter((p) => !loadedIds.has(p.messageId) && !timelineIds.has(p.messageId) && !blockedParticipantIds.has(p.senderId))
+      .map((p): ChatMessage => ({
+        kind: 'message', id: p.messageId, senderId: p.senderId, senderName: p.senderName,
+        text: p.plainText ?? undefined, timestamp: p.timestamp, isPinned: true,
+        pendingAttachment: p.attachment ?? undefined,
+      } as ChatMessage));
+    return [...extra, ...loaded].sort((a, b) => a.timestamp - b.timestamp);
+  }, [filteredTimeline, serverPins, blockedParticipantIds]);
 
-  const handleJumpToMessage = (messageId: string) => {
-    const el = document.getElementById(`msg-container-${messageId}`);
-    if (el) {
+  const handleJumpToMessage = async (messageId: string) => {
+    const jump = () => {
+      const el = document.getElementById(`msg-container-${messageId}`);
+      if (!el) return false;
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el.classList.add('ring-2', 'ring-[#3390EC]/60');
       setTimeout(() => el.classList.remove('ring-2', 'ring-[#3390EC]/60'), 1500);
-    } else {
-      // Never a silent dead click (e.g. pinned message filtered out).
-      showNote('Pinned message could not be found in the loaded history — scroll up to load older messages.');
+      return true;
+    };
+    if (jump()) return;
+    // Older pin not loaded yet: pull older pages until it appears.
+    for (let i = 0; i < 10; i += 1) {
+      await loadOlderHistory();
+      await new Promise((r) => setTimeout(r, 60));
+      if (jump()) return;
     }
+    showNote('Pinned message could not be found in the loaded history — scroll up to load older messages.');
   };
 
   const handleReply = (msg: ChatMessage) => {
@@ -639,8 +665,8 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         <PinnedBar
           pinnedMessages={pinnedMessages}
           onJumpToMessage={handleJumpToMessage}
-          onUnpin={(messageId) => sendPin(messageId, false)}
-          hasMoreHistory={hasMoreHistory}
+          onUnpin={(messageId) => { setServerPins((prev) => prev.filter((p) => p.messageId !== messageId)); sendPin(messageId, false); }}
+          hasMoreHistory={storedChat ? false : hasMoreHistory}
         />
 
         {/* Disconnect / Error Banner */}
