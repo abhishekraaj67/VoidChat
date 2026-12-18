@@ -10,7 +10,7 @@
 ```
 
 ### **VoidChat v1.2.22**
-### **EPHEMERAL ROOMS • CLIENT-SIDE ENCRYPTED CHAT**
+### **CLOUD CHATS • GROUPS • CHANNELS • ENCRYPTED ROOMS**
 
 [![Live Deployment](https://img.shields.io/badge/Live-voidchat.bholu12.workers.dev-38BDF8?style=for-the-badge&logo=cloudflare&logoColor=white)](https://voidchat.bholu12.workers.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -22,9 +22,9 @@
 
 ---
 
-**VoidChat** is a minimalist, privacy-focused real-time messaging application with client-side end-to-end encryption. Built on the browser's native **W3C Web Crypto API**, **Cloudflare Workers**, and **Durable Objects**.
+**VoidChat** is a minimalist messaging app: persistent personal chats, groups, channels and Saved Messages stored server-side for members (Telegram-style cloud model — the other person does not need to be online), plus ad-hoc encrypted rooms. Built with **React 19**, **Cloudflare Workers + Durable Objects**, and the browser's native **W3C Web Crypto API** for the encrypted route.
 
-> *"Private conversations. Ephemeral rooms. Client-side encryption. Nothing unnecessary."*
+> *"Chats that stay. Rooms that vanish. Nothing unnecessary."*
 
 [🌐 **Launch VoidChat**](https://voidchat.bholu12.workers.dev)
 
@@ -49,6 +49,12 @@
 | **📎 Safe Attachments** | Strict whitelist validation (`JPG`, `PNG`, `WEBP`, `GIF`, `PDF`, `TXT` up to 3MB). | Dangerous MIME types and executables rejected locally and on relay. |
 | **🔒 Encrypted Relay** | Live messages travel as AES-256-GCM envelopes; the relay never holds private keys. Stored group/channel history is kept server-side for members only and deleted when the room expires — see Privacy Model below. | ECDH P-256 + HKDF + AES-256-GCM, room-bound keys. |
 | **📱 Mobile & PWA Ready** | Standalone progressive web app & native Android APK build via Capacitor. | Full secure-context Web Crypto API support on mobile browsers and Android. |
+| **🗑️ Delete / Clear / Leave** | Delete chat, clear history (server-side, for everyone where allowed), and leave group with ownership handover — all behind a confirmation dialog. | Membership + admin checks on the server; live broadcast clears every screen. |
+| **👤 New Chat & Add Person** | New Chat dialog, Contacts with Add person by username, group member picker, and admin Add member with autocomplete + invite link. | Case-insensitive unique usernames; private groups are invite-only by default. |
+| **📌 Persistent Pins & Reactions** | Pins and reactions in stored chats survive reload; pinned list loads older pins without scrolling, tap jumps to the message. | Stored server-side per chat, member-only endpoints. |
+| **🚫 Block Gate** | Blocking stops personal-chat post/edit/pin/react/clear and live join/message/typing — not just a local filter. | Enforced on the server for both directions. |
+| **🔔 Notifications** | Web/PWA notifications (incl. Android) and tab unread counter; mute is unified across chat list and header. | Service worker notifications; content-free where possible. |
+| **🌗 Light & Dark, Minimal UI** | Clean one-line composer, schedule/silent in send options, light mode checked for contrast, no theme flash on load. | Theme initialised before first paint. |
 
 ---
 
@@ -95,7 +101,8 @@ Participant A (Browser)                                Participant B (Browser)
   inactivity. This means stored history is **not** zero-knowledge.
 - **Accounts:** username + PBKDF2-HMAC-SHA256 (100k iterations, Cloudflare Workers cap) password,
   optional TOTP 2FA, 30-day sessions (HttpOnly cookie on web).
-- **Rooms** expire after 15 minutes of inactivity, including stored history.
+- **Persistent chats never expire:** personal, Saved, group and channel chats stay until you delete/clear/leave. Only ad-hoc code rooms expire after 15 minutes of inactivity, including their stored history.
+- **Stored text is on the server:** personal/group/channel message text and cloud files are stored server-side so the other person can read later. This is **not zero-knowledge** and we do not claim it is. The encrypted ad-hoc room route is the private route.
 
 ## 📁 Repository Structure
 
@@ -146,7 +153,7 @@ VoidChat/
 │   ├── relay.ts                       # Standalone Node WebSocket relay engine
 │   └── dev-plugin.ts                  # Vite development WebSocket bridge
 ├── android/                           # Capacitor Android native project
-├── tests/                             # Vitest unit & integration test suite (21+ files, 157+ tests)
+├── tests/                             # Vitest unit & integration test suite (69 files, 454 tests)
 ├── wrangler.jsonc                     # Cloudflare Workers & Durable Objects config
 └── package.json
 ```
@@ -250,6 +257,10 @@ npx cap sync android
 ```
 
 ---
+
+## 🙏 Design Credit
+
+Interaction patterns (delete/clear/leave flows, composer, context menus, settings structure) were studied from the open-source **Telegram Desktop** changelog and repository. No Telegram code was copied — VoidChat's implementation is its own, under the MIT license below.
 
 ## 📜 License
 
