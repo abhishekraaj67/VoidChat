@@ -9,7 +9,7 @@
 
 // Bump together with APP_VERSION (src/version.ts) on every release;
 // scripts/bump-version.mjs does this automatically.
-const CACHE_NAME = 'voidchat-1.2.20';
+const CACHE_NAME = 'voidchat-1.2.21';
 const STATIC_ASSETS = ['/index.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -83,6 +83,24 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => cached);
       return cached || fetchPromise;
+    })
+  );
+});
+
+// Tapping a message notification focuses the open app (or opens it at
+// the chat URL the page stashed in data.url) instead of doing nothing.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if (new URL(client.url).origin === self.location.origin && 'focus' in client) {
+          if ('navigate' in client && target !== '/') client.navigate(target).catch(() => {});
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(target);
     })
   );
 });
