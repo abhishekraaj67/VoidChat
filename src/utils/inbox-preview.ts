@@ -12,11 +12,19 @@
  *   unread needs the server summary (queue item) — never faked here.
  * - View-once content and deleted messages never land in the preview.
  *
- * Storage is per-account (`voidchat-inbox-<username>`) and purged on
- * logout via the USER_PREFIXES list in storage.ts, so a shared browser
- * never shows the previous account's previews.
+ * Storage is per-account and per-chat
+ * (`voidchat-inbox-<username>:<entryKey>`), purged on logout via the
+ * USER_PREFIXES list in storage.ts, so a shared browser never shows
+ * the previous account's previews. One key per chat (v1.2.26): the
+ * old single whole-map key made every tab read-modify-write ALL
+ * previews, so two tabs recording different chats could silently
+ * drop each other's update (cross-tab lost-update). The legacy
+ * whole-map key is still read and merged (newer entry wins) and each
+ * chat's legacy entry is scrubbed the first time that chat is
+ * written/cleared, so old data migrates without a flag day and a
+ * cleared chat can never resurrect from the legacy map.
  */
-import { safeGet, safeSet } from './storage.ts';
+import { safeGet, safeSet, safeRemove, safeKeys } from './storage.ts';
 import { displayParts, truncateToBoundary } from './message-text.ts';
 
 export interface InboxPreview {
@@ -37,8 +45,31 @@ export const INBOX_CLEAR_EVENT = 'voidchat-inbox-clear';
 const MAX_ENTRIES = 200;
 const MAX_TEXT = 140;
 
+/** Legacy whole-map key (pre-v1.2.26); read-merge + scrub only. */
 export function inboxStorageKey(username: string): string {
   return `voidchat-inbox-${username.trim().toLowerCase()}`;
+}
+
+function inboxEntryPrefix(username: string): string {
+  return `${inboxStorageKey(username)}:`;
+}
+
+export function inboxEntryKey(username: string, entryKey: string): string {
+  return `${inboxEntryPrefix(username)}${encodeURIComponent(entryKey)}`;
+}
+
+/** One stored entry, shape-validated; null when corrupt/wrong-shape. */
+function parseEntry(value: unknown): InboxPreview | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.text !== 'string' || typeof v.time !== 'number' || !Number.isFinite(v.time)) return null;
+  return {
+    text: v.text.slice(0, MAX_TEXT),
+    time: v.time,
+    lastId: typeof v.lastId === 'string' ? v.lastId : '',
+    unread: typeof v.unread === 'number' && Number.isFinite(v.unread)
+      ? Math.min(999, Math.max(0, Math.floor(v.unread))) : 0,
+  };
 }
 
 /** Corrupt/wrong-shape stored JSON must never crash the chat list. */
@@ -48,16 +79,8 @@ export function parseInboxPreviews(raw: string | null): InboxPreviewMap {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const out: InboxPreviewMap = {};
     for (const [key, value] of Object.entries(parsed)) {
-      if (!value || typeof value !== 'object') continue;
-      const v = value as Record<string, unknown>;
-      if (typeof v.text !== 'string' || typeof v.time !== 'number' || !Number.isFinite(v.time)) continue;
-      out[key] = {
-        text: v.text.slice(0, MAX_TEXT),
-        time: v.time,
-        lastId: typeof v.lastId === 'string' ? v.lastId : '',
-        unread: typeof v.unread === 'number' && Number.isFinite(v.unread)
-          ? Math.min(999, Math.max(0, Math.floor(v.unread))) : 0,
-      };
+      const entry = parseEntry(value);
+      if (entry) out[key] = entry;
     }
     return out;
   } catch {
@@ -65,16 +88,90 @@ export function parseInboxPreviews(raw: string | null): InboxPreviewMap {
   }
 }
 
-export function loadInboxPreviews(username: string): InboxPreviewMap {
-  if (!username.trim()) return {};
+function loadLegacyPreviews(username: string): InboxPreviewMap {
   return parseInboxPreviews(safeGet('local', inboxStorageKey(username)));
 }
 
-function saveInboxPreviews(username: string, map: InboxPreviewMap): void {
-  // Keep the most recent chats only; the list never needs old previews.
-  const entries = Object.entries(map).sort((a, b) => b[1].time - a[1].time).slice(0, MAX_ENTRIES);
-  safeSet('local', inboxStorageKey(username), JSON.stringify(Object.fromEntries(entries)));
+function loadEntryPreviews(username: string): InboxPreviewMap {
+  const prefix = inboxEntryPrefix(username);
+  const out: InboxPreviewMap = {};
+  for (const key of safeKeys('local', prefix)) {
+    let entryKey: string;
+    try { entryKey = decodeURIComponent(key.slice(prefix.length)); } catch { continue; }
+    if (!entryKey) continue;
+    try {
+      const entry = parseEntry(JSON.parse(safeGet('local', key) || 'null'));
+      if (entry) out[entryKey] = entry;
+    } catch { /* corrupt entry skipped, rest of list survives */ }
+  }
+  return out;
+}
+
+export function loadInboxPreviews(username: string): InboxPreviewMap {
+  if (!username.trim()) return {};
+  const merged = loadLegacyPreviews(username);
+  for (const [entryKey, entry] of Object.entries(loadEntryPreviews(username))) {
+    // Newer wins; per-entry wins ties (it is the current format, and
+    // an equal-time legacy copy is the same write seen twice).
+    if (!merged[entryKey] || entry.time >= merged[entryKey].time) merged[entryKey] = entry;
+  }
+  return merged;
+}
+
+/** Current stored entry for one chat (legacy + per-entry merged). */
+function loadOnePreview(username: string, entryKey: string): InboxPreview | undefined {
+  let perEntry: InboxPreview | null = null;
+  try {
+    perEntry = parseEntry(JSON.parse(safeGet('local', inboxEntryKey(username, entryKey)) || 'null'));
+  } catch { /* corrupt */ }
+  const legacy = loadLegacyPreviews(username)[entryKey];
+  if (perEntry && legacy) return perEntry.time >= legacy.time ? perEntry : legacy;
+  return perEntry ?? legacy;
+}
+
+/** Drop one chat from the legacy map; remove the key when it empties. */
+function scrubLegacyEntry(username: string, entryKey: string): void {
+  const raw = safeGet('local', inboxStorageKey(username));
+  if (raw === null) return;
+  const legacy = parseInboxPreviews(raw);
+  if (!(entryKey in legacy)) return;
+  delete legacy[entryKey];
+  if (Object.keys(legacy).length === 0) safeRemove('local', inboxStorageKey(username));
+  else safeSet('local', inboxStorageKey(username), JSON.stringify(legacy));
+}
+
+function emitPreviewEvent(): void {
   try { window.dispatchEvent(new Event(INBOX_PREVIEW_EVENT)); } catch { /* non-browser */ }
+}
+
+/** Keep only the most recent chats; prune oldest per-entry keys. */
+function pruneEntries(username: string, keepEntryKey: string): void {
+  const entries = Object.entries(loadEntryPreviews(username));
+  if (entries.length <= MAX_ENTRIES) return;
+  entries.sort((a, b) => b[1].time - a[1].time);
+  for (const [entryKey] of entries.slice(MAX_ENTRIES)) {
+    if (entryKey !== keepEntryKey) safeRemove('local', inboxEntryKey(username, entryKey));
+  }
+}
+
+/**
+ * Write ONE chat's preview. No other chat's key is read or rewritten,
+ * so a concurrent tab recording a different chat cannot lose this
+ * update (the old whole-map read-modify-write could). Returns false
+ * when the write did not land (quota/blocked).
+ */
+function saveOnePreview(username: string, entryKey: string, entry: InboxPreview): boolean {
+  if (!safeSet('local', inboxEntryKey(username, entryKey), JSON.stringify(entry))) return false;
+  scrubLegacyEntry(username, entryKey);
+  pruneEntries(username, entryKey);
+  emitPreviewEvent();
+  return true;
+}
+
+function removeOnePreview(username: string, entryKey: string): void {
+  safeRemove('local', inboxEntryKey(username, entryKey));
+  scrubLegacyEntry(username, entryKey);
+  emitPreviewEvent();
 }
 
 export interface PreviewMessage {
@@ -165,14 +262,12 @@ export function recordInboxPreview(
 ): boolean {
   if (!username.trim() || !entryKey) return false;
   const text = previewTextFor(msg, me, opts.showSender);
-  const map = loadInboxPreviews(username);
-  const prev = map[entryKey];
+  const prev = loadOnePreview(username, entryKey);
   if (!text) {
     // Latest message deleted / not previewable: drop the stale preview
     // only when it pointed at this very message.
     if (prev && prev.lastId === msg.id) {
-      delete map[entryKey];
-      saveInboxPreviews(username, map);
+      removeOnePreview(username, entryKey);
       return true;
     }
     return false;
@@ -194,19 +289,15 @@ export function recordInboxPreview(
   if (prev && prev.text === text && prev.time === msg.timestamp && prev.unread === unread && !isNew) {
     return false;
   }
-  map[entryKey] = { text, time: msg.timestamp, lastId: msg.id, unread };
-  saveInboxPreviews(username, map);
-  return true;
+  return saveOnePreview(username, entryKey, { text, time: msg.timestamp, lastId: msg.id, unread });
 }
 
 /** Viewing a chat clears its badge without touching the preview. */
 export function clearInboxUnread(username: string, entryKey: string): boolean {
   if (!username.trim() || !entryKey) return false;
-  const map = loadInboxPreviews(username);
-  if (!map[entryKey] || map[entryKey].unread === 0) return false;
-  map[entryKey] = { ...map[entryKey], unread: 0 };
-  saveInboxPreviews(username, map);
-  return true;
+  const prev = loadOnePreview(username, entryKey);
+  if (!prev || prev.unread === 0) return false;
+  return saveOnePreview(username, entryKey, { ...prev, unread: 0 });
 }
 
 /**
@@ -229,9 +320,8 @@ export function withServerSavedPreview(
 /** Clear-history/delete-chat: drop the preview entirely (was: stale forever). */
 export function clearInboxPreview(username: string, entryKey: string): boolean {
   if (!username.trim() || !entryKey) return false;
-  const map = loadInboxPreviews(username);
-  const had = entryKey in map;
-  if (had) { delete map[entryKey]; saveInboxPreviews(username, map); }
+  const had = loadOnePreview(username, entryKey) !== undefined;
+  if (had) removeOnePreview(username, entryKey);
   try { window.dispatchEvent(new CustomEvent(INBOX_CLEAR_EVENT, { detail: entryKey })); } catch { /* non-browser */ }
   return had;
 }

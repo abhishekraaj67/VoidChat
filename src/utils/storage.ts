@@ -36,6 +36,20 @@ export function safeSet(kind: StoreKind, key: string, value: string): boolean {
   }
 }
 
+/** All keys with the given prefix; [] when storage is unavailable. */
+export function safeKeys(kind: StoreKind, prefix: string): string[] {
+  const s = store(kind);
+  if (!s) return [];
+  const out: string[] = [];
+  try {
+    for (let i = 0; i < s.length; i += 1) {
+      const k = s.key(i);
+      if (k && k.startsWith(prefix)) out.push(k);
+    }
+  } catch { /* storage unavailable mid-scan */ }
+  return out;
+}
+
 export function safeRemove(kind: StoreKind, key: string): void {
   try {
     store(kind)?.removeItem(key);
