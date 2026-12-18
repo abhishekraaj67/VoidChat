@@ -81,6 +81,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.25',
+    date: '18 December 2026',
+    notes: [
+      'Unread badges are now honest: messages arriving while the tab is hidden keep their badge through edits and reactions, a burst counts every message, and the first message of a brand-new chat counts too',
+      'Chat-list preview can no longer be overwritten by a stale tab; deleting the latest message rolls the preview back correctly',
+    ],
+  },
+  {
     version: '1.2.24',
     date: '18 December 2026',
     notes: [
