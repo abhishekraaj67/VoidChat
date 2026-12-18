@@ -258,6 +258,10 @@ export class RoomDurableObject {
           e.ciphertext = null;
           e.isVoiceNote = false;
           delete e.voiceDurationSec;
+          e.isPinned = false;
+          delete e.pinnedBy;
+          delete e.pinnedAt;
+          e.reactions = {};
         }
         return null; // mutated, caller persists
       };
@@ -299,6 +303,60 @@ export class RoomDurableObject {
     });
   }
 
+  /** Stored pin/reaction (v1.2.16): meta lives on the chatlog entry
+   *  itself (every fan-out copy + legacy), so it survives reload and
+   *  reaches offline members — same model as stored edit/delete, but
+   *  any member may pin/react (Telegram behaviour), not just sender.
+   *  Reactions are keyed by lowercase verified username, one per user. */
+  private async mutateStoredMeta(
+    username: string,
+    messageId: string,
+    apply: (e: Record<string, unknown>) => boolean,
+  ): Promise<{ status: number; error?: string; changed: boolean; isPinned: boolean; reactions: Record<string, string[]> }> {
+    return this.enqueueWrite(async () => {
+      let found = false;
+      let deleted = false;
+      let changed = false;
+      let isPinned = false;
+      let reactions: Record<string, string[]> = {};
+      const run = async (e: Record<string, unknown>, persist: () => Promise<void>) => {
+        if (String(e.messageId) !== messageId) return;
+        found = true;
+        if (e.deleted === true) { deleted = true; return; }
+        if (apply(e)) { changed = true; await persist(); }
+        isPinned = e.isPinned === true;
+        reactions = (e.reactions && typeof e.reactions === 'object')
+          ? e.reactions as Record<string, string[]> : {};
+      };
+      const index = await this.ensureMsgIndex();
+      for (const [dedupe, key] of index.entries()) {
+        if (!dedupe.endsWith(`:${messageId}`)) continue;
+        const entry = await this.state.storage.get<Record<string, unknown>>(key);
+        if (entry) await run(entry, () => this.state.storage.put(key, entry));
+      }
+      const legacy = await this.state.storage.get<Record<string, unknown>[]>('chatlog');
+      if (legacy?.length) {
+        let legacyChanged = false;
+        for (const entry of legacy) {
+          await run(entry, async () => { legacyChanged = true; });
+        }
+        if (legacyChanged) await this.state.storage.put('chatlog', legacy);
+      }
+      if (!found) return { status: 404, error: 'Message not found', changed: false, isPinned: false, reactions: {} };
+      if (deleted && !changed) return { status: 410, error: 'Message was deleted', changed: false, isPinned: false, reactions: {} };
+      void username;
+      return { status: 200, changed, isPinned, reactions };
+    });
+  }
+
+  /** Delete-for-me tombstones (v1.2.16): per-user hidden message ids,
+   *  filtered out of that user's history only. Capped, oldest pruned. */
+  private async hiddenForMe(username: string): Promise<Set<string>> {
+    const prefix = `delme:${username.toLowerCase()}:`;
+    const keys = await this.state.storage.list({ prefix });
+    return new Set([...keys.keys()].map((k) => k.slice(prefix.length)));
+  }
+
   private async clearStoredHistory(): Promise<void> {
     this.msgIndex = null;
     await this.state.storage.delete('chatlog');
@@ -307,6 +365,8 @@ export class RoomDurableObject {
     for (const k of msgs.keys()) await this.state.storage.delete(k);
     const atts = await this.state.storage.list({ prefix: 'att:' });
     for (const k of atts.keys()) await this.state.storage.delete(k);
+    const delme = await this.state.storage.list({ prefix: 'delme:' });
+    for (const k of delme.keys()) await this.state.storage.delete(k);
   }
 
   constructor(state: DurableObjectState, env: Record<string, unknown>) {
@@ -521,8 +581,12 @@ export class RoomDurableObject {
         const limit = Math.min(limitRaw, 500);
         const keyed = await this.readChatlogPage(limit, url.searchParams.get('before') || '');
         if (keyed) {
+          const hidden = await this.hiddenForMe(request.headers.get('X-Username') || '');
+          const visible = hidden.size
+            ? keyed.messages.filter((m) => !hidden.has(String(m.messageId)))
+            : keyed.messages;
           return new Response(JSON.stringify({
-            roomCode: this.roomCode, count: keyed.messages.length, messages: keyed.messages,
+            roomCode: this.roomCode, count: visible.length, messages: visible,
             hasMore: keyed.hasMore, nextCursor: keyed.nextCursor,
           }), { headers: { 'Content-Type': 'application/json' } });
         }
@@ -530,10 +594,13 @@ export class RoomDurableObject {
       const log = await this.readChatlog();
       // Never ship iv/ciphertext: the client renders plainText only, and
       // ciphertext entries could add megabytes to every room open.
-      const stripped = log.map((e) => {
-        const { iv: _iv, ciphertext: _ct, ...rest } = e;
-        return rest;
-      });
+      const hiddenFull = await this.hiddenForMe(request.headers.get('X-Username') || '');
+      const stripped = log
+        .filter((e) => !hiddenFull.has(String(e.messageId)))
+        .map((e) => {
+          const { iv: _iv, ciphertext: _ct, ...rest } = e;
+          return rest;
+        });
       if (Number.isInteger(limitRaw) && limitRaw > 0) {
         const limit = Math.min(limitRaw, 500);
         const before = url.searchParams.get('before') || '';
@@ -670,6 +737,89 @@ export class RoomDurableObject {
         expiresAt: this.expiresAt(),
       });
       return new Response(JSON.stringify({ ok: true, messageId }), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if ((url.pathname === '/pin' || url.pathname === '/react' || url.pathname === '/delete-for-me') && request.method === 'POST') {
+      // Stored pin/reaction/delete-for-me (v1.2.16): persisted on the
+      // chatlog entry / per-user tombstone, broadcast live. Membership
+      // is enforced by the worker gate + allowedUsers here; channel
+      // pin owner-only is enforced in the worker (kind known there).
+      if (!this.isInitialized() || this.isExpired()) {
+        return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+      }
+      const username = (request.headers.get('X-Username') || '').slice(0, 60);
+      if (!username) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      if (!this.userAllowed(username)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; isPinned?: unknown; emoji?: unknown; action?: unknown };
+      const messageId = typeof b.messageId === 'string' ? b.messageId.slice(0, 120) : '';
+      if (!/^[A-Za-z0-9_-]{1,120}$/.test(messageId)) {
+        return new Response(JSON.stringify({ error: 'Bad message id' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname === '/delete-for-me') {
+        await this.enqueueWrite(async () => {
+          const prefix = `delme:${username.toLowerCase()}:`;
+          await this.state.storage.put(`${prefix}${messageId}`, Date.now());
+          const keys = await this.state.storage.list({ prefix });
+          if (keys.size > 1000) {
+            const sorted = [...keys.entries()].sort((a, c) => Number(a[1]) - Number(c[1]));
+            await this.state.storage.delete(sorted.slice(0, keys.size - 1000).map(([k]) => k));
+          }
+        });
+        return new Response(JSON.stringify({ ok: true, messageId }), { headers: { 'Content-Type': 'application/json' } });
+      }
+      let apply: (e: Record<string, unknown>) => boolean;
+      if (url.pathname === '/pin') {
+        if (typeof b.isPinned !== 'boolean') {
+          return new Response(JSON.stringify({ error: 'isPinned required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+        }
+        const want = b.isPinned;
+        apply = (e) => {
+          if ((e.isPinned === true) === want) return false;
+          e.isPinned = want;
+          if (want) { e.pinnedBy = username; e.pinnedAt = Date.now(); }
+          else { delete e.pinnedBy; delete e.pinnedAt; }
+          return true;
+        };
+      } else {
+        const REACTION_EMOJIS = ['\u2764\uFE0F', '\u{1F44D}', '\u{1F602}', '\u{1F62E}', '\u{1F622}', '\u{1F525}'];
+        const emoji = typeof b.emoji === 'string' ? b.emoji : '';
+        if (!REACTION_EMOJIS.includes(emoji) || (b.action !== 'add' && b.action !== 'remove')) {
+          return new Response(JSON.stringify({ error: 'Bad reaction' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+        }
+        const me = username.toLowerCase();
+        const add = b.action === 'add';
+        apply = (e) => {
+          const cur = (e.reactions && typeof e.reactions === 'object' && !Array.isArray(e.reactions))
+            ? e.reactions as Record<string, unknown> : {};
+          const next: Record<string, string[]> = {};
+          let total = 0;
+          for (const [k, ids] of Object.entries(cur)) {
+            if (!REACTION_EMOJIS.includes(k) || !Array.isArray(ids)) continue;
+            const kept = ids.filter((id): id is string => typeof id === 'string' && id.toLowerCase() !== me).slice(0, 1000);
+            if (kept.length) { next[k] = kept; total += kept.length; }
+          }
+          if (add) {
+            if (total >= 1000) return false;
+            next[emoji] = [...(next[emoji] || []), me];
+          }
+          if (JSON.stringify(cur) === JSON.stringify(next)) return false;
+          e.reactions = next;
+          return true;
+        };
+      }
+      const result = await this.mutateStoredMeta(username, messageId, apply);
+      if (result.status !== 200) {
+        return new Response(JSON.stringify({ error: result.error || 'Could not update message' }), { status: result.status, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (result.changed) {
+        await this.touchActivity();
+        this.broadcast({
+          type: 'stored-message-meta', messageId, senderName: username,
+          isPinned: result.isPinned, reactions: result.reactions,
+          expiresAt: this.expiresAt(),
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, messageId, isPinned: result.isPinned, reactions: result.reactions }), { headers: { 'Content-Type': 'application/json' } });
     }
 
     if (url.pathname === '/clear-history' && request.method === 'POST') {

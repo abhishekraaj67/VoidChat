@@ -125,7 +125,7 @@ async function readBodyCapped(request: Request, maxBytes: number): Promise<strin
 function tooLarge(headers: Headers): Response {
   return new Response(JSON.stringify({ error: 'Request body too large' }), { status: 413, headers });
 }
-type RoomAccess = { allowed?: boolean; canPost?: boolean; known?: boolean };
+type RoomAccess = { allowed?: boolean; canPost?: boolean; known?: boolean; kind?: string; isAdmin?: boolean };
 async function roomAccess(env: Env, roomCode: string, username: string): Promise<RoomAccess> {
   const accounts = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
   let res: Response;
@@ -541,7 +541,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     }
 
     // Match /api/rooms/:code or /api/rooms/:code/(ws|info)
-    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|attachment|delete-message|edit-message|clear-history))?$/);
+    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|attachment|delete-message|edit-message|clear-history|pin|react|delete-for-me))?$/);
     if (match) {
       const rawCode = match[1];
       const action = match[2] || 'info';
@@ -612,7 +612,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         return new Response(JSON.stringify({ error: 'Could not create room. Please retry.' }), { status: 503, headers });
       }
 
-      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'attachment' || action === 'delete-message' || action === 'edit-message' || action === 'clear-history') {
+      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'attachment' || action === 'delete-message' || action === 'edit-message' || action === 'clear-history' || action === 'pin' || action === 'react' || action === 'delete-for-me') {
         const auth = await verifyAuth(request, env);
         if (!auth) {
           const headers = new Headers({ 'Content-Type': 'application/json' });
@@ -631,6 +631,9 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         }
         if (access.known && action === 'clear-history' && !(access as { isAdmin?: boolean }).isAdmin) {
           return new Response(JSON.stringify({ error: 'Only admins/the channel owner can clear history here' }), { status: 403, headers: gateHeaders });
+        }
+        if (access.known && action === 'pin' && access.kind === 'channel' && !access.canPost) {
+          return new Response(JSON.stringify({ error: 'Only the channel owner can pin here' }), { status: 403, headers: gateHeaders });
         }
         if (access.known && (action === 'post' || action === 'poll') && !access.canPost) {
           return new Response(JSON.stringify({ error: 'Only admins/the channel owner can post here' }), { status: 403, headers: gateHeaders });
