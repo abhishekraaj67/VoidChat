@@ -124,10 +124,36 @@ export function previewTextFor(msg: PreviewMessage, me: PreviewIdentity, showSen
   return showSender && msg.senderName ? `${msg.senderName}: ${body}` : body;
 }
 
+export type UnreadMode = 'count' | 'preserve' | 'clear';
+
+export interface RecordPreviewOpts {
+  showSender: boolean;
+  /**
+   * Unread handling is three-state, never a boolean: 'count' adds
+   * `unreadBy` for genuinely new incoming messages that arrived while
+   * the tab was hidden; 'preserve' keeps the badge (hidden tab, edits,
+   * replays, reactions — none of those mean the user saw anything);
+   * 'clear' is only for a chat actually being viewed. The old boolean
+   * wiped the badge on any non-counting update while still hidden.
+   */
+  unread: UnreadMode;
+  /** New incoming messages in this update (burst); default 1, 0 allowed. */
+  unreadBy?: number;
+  /** Adjustment in 'preserve' mode, e.g. -1 when the counted latest
+   *  message was deleted before being seen. */
+  unreadDelta?: number;
+  /**
+   * Allow the preview to move backwards in time. Only for a genuine
+   * local regression (latest message deleted / history cleared, so an
+   * older message becomes latest again). Without it a stale tab whose
+   * timeline ends earlier can never overwrite a newer preview/unread
+   * written by another tab (monotonic guard).
+   */
+  allowRegress?: boolean;
+}
+
 /**
- * Record the latest visible message of an opened chat. `countUnread`
- * is true only for a genuinely new incoming message that arrived while
- * the tab was hidden; viewing the chat passes false and clears unread.
+ * Record the latest visible message of an opened chat.
  * Returns true when storage changed.
  */
 export function recordInboxPreview(
@@ -135,7 +161,7 @@ export function recordInboxPreview(
   entryKey: string,
   msg: PreviewMessage,
   me: PreviewIdentity,
-  opts: { showSender: boolean; countUnread: boolean },
+  opts: RecordPreviewOpts,
 ): boolean {
   if (!username.trim() || !entryKey) return false;
   const text = previewTextFor(msg, me, opts.showSender);
@@ -152,9 +178,19 @@ export function recordInboxPreview(
     return false;
   }
   const isNew = !prev || prev.lastId !== msg.id;
-  const unread = opts.countUnread && isNew && !isOwnPreview(msg, me)
-    ? Math.min(999, (prev?.unread || 0) + 1)
-    : opts.countUnread ? (prev?.unread || 0) : 0;
+  // Monotonic guard: an older message never replaces a newer preview
+  // (stale tab / out-of-order effect), unless the caller knows the
+  // timeline genuinely regressed (delete/clear rollback).
+  if (prev && isNew && msg.timestamp < prev.time && !opts.allowRegress) {
+    return false;
+  }
+  const prevUnread = prev?.unread || 0;
+  const unread = opts.unread === 'clear' ? 0
+    : opts.unread === 'preserve'
+      ? Math.min(999, Math.max(0, prevUnread + (opts.unreadDelta || 0)))
+      : isNew && !isOwnPreview(msg, me)
+        ? Math.min(999, prevUnread + Math.max(0, Math.floor(opts.unreadBy ?? 1)))
+        : prevUnread;
   if (prev && prev.text === text && prev.time === msg.timestamp && prev.unread === unread && !isNew) {
     return false;
   }
