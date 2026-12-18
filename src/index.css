@@ -150,7 +150,10 @@ html[data-theme="light"] [class~="text-[#8B9BAB]/60"] { color: #52687C !importan
 html[data-theme="light"] [class~="text-[#6AB3F3]"] { color: #12679E !important; }
 html[data-theme="light"] [class~="text-[#3390EC]"],
 html[data-theme="light"] [class~="hover:text-[#3390EC]"]:hover { color: var(--accent-solid) !important; }
-html[data-theme="light"] [class~="border-[#3390EC]"] { border-color: var(--accent-solid) !important; }
+html[data-theme="light"] [class~="border-[#3390EC]"],
+html[data-theme="light"] [class~="border-l-[#3390EC]"] { border-color: var(--accent-solid) !important; }
+html[data-theme="light"] [class~="hover:bg-white/15"]:hover { background-color: rgba(15,27,38,.10) !important; }
+html[data-theme="light"] [class~="hover:text-rose-100"]:hover { color: #C81E3F !important; }
 html[data-theme="light"] :focus-visible { outline-color: var(--accent-solid); }
 html[data-theme="light"] .tc-sender-name { color: color-mix(in srgb, var(--sender, #6AB3F3) 60%, black); }
 /* Own bubble stays dark blue in both themes: lighten instead. */
@@ -190,6 +193,8 @@ html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#3390EC]"] { col
 html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#8B9BAB]"] { color: #A9C6DE !important; }
 html[data-theme="light"] [class~="bg-[#2B5278]"] .text-rose-400 { color: #FF8FA3 !important; }
 html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="bg-white/15"] { background-color: rgba(255,255,255,.15) !important; }
+html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="bg-white/10"] { background-color: rgba(255,255,255,.10) !important; }
+html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="hover:bg-white/15"]:hover { background-color: rgba(255,255,255,.15) !important; }
 /* stay dark: voice call, story viewer, view-once photo, error banner */
 html[data-theme="light"] [class~="backdrop-blur-xl"] { background-color: rgba(14,22,33,.95) !important; }
 html[data-theme="light"] :is([class~="bg-black/85"], [class~="backdrop-blur-xl"],
