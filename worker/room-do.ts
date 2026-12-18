@@ -34,6 +34,9 @@ function historyCursor(e: Record<string, unknown>): string {
 // Cloudflare Workers WebSocket extensions
 interface CFWebSocket extends WebSocket {
   accept(): void;
+  // WebSocket Hibernation surface (prep v1.2.10, not yet called).
+  serializeAttachment?(value: unknown): void;
+  deserializeAttachment?(): unknown;
 }
 
 declare class WebSocketPair {

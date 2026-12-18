@@ -16,6 +16,10 @@ export interface DurableObjectStorage {
 export interface DurableObjectState {
   id: { toString(): string };
   storage: DurableObjectStorage;
+  // WebSocket Hibernation surface (prep v1.2.10, not yet called).
+  acceptWebSocket?(ws: WebSocket): void;
+  getWebSockets?(): WebSocket[];
+  setWebSocketAutoResponse?(pair: { request: string; response: string }): void;
   blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
 }
 
