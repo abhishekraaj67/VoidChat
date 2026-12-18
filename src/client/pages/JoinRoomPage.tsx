@@ -12,6 +12,7 @@ interface Props {
 
 export const JoinRoomPage: React.FC<Props> = ({ onBack, onJoinRoom, initialRoomCode }) => {
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const code = normalizeRoomCode(initialRoomCode || '');
   useEffect(() => {
     let cancelled = false;
@@ -30,9 +31,9 @@ export const JoinRoomPage: React.FC<Props> = ({ onBack, onJoinRoom, initialRoomC
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code]);
+  }, [code, attempt]);
   return (
-    <div className="min-h-screen flex flex-col bg-[#0E1621] text-white px-4 py-6">
+    <div className="min-h-[100dvh] flex flex-col bg-[#0E1621] text-white px-4 py-6">
       <button type="button" onClick={onBack} className="flex items-center gap-1.5 text-sm text-[#8B9BAB] hover:text-white cursor-pointer self-start">
         <ArrowLeft className="w-4 h-4" /> Back
       </button>
@@ -40,7 +41,10 @@ export const JoinRoomPage: React.FC<Props> = ({ onBack, onJoinRoom, initialRoomC
         {error ? (
           <>
             <p className="text-[16px] font-medium">{error}</p>
-            <button type="button" onClick={onBack} className="bg-[#3390EC] rounded-full px-5 py-2.5 text-sm font-medium cursor-pointer">Go to chats</button>
+            <div className="flex items-center justify-center gap-2">
+              <button type="button" onClick={() => { setError(null); setAttempt((a) => a + 1); }} className="bg-[#3390EC] rounded-full px-5 py-2.5 text-sm font-medium cursor-pointer">Retry</button>
+              <button type="button" onClick={onBack} className="rounded-full px-5 py-2.5 text-sm font-medium cursor-pointer text-[#8B9BAB] hover:text-white">Go to chats</button>
+            </div>
           </>
         ) : (
           <>

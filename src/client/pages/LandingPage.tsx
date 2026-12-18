@@ -372,7 +372,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   };
   const submitStory = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = storyText.trim().slice(0, 280);
+    const clean = storyText.trim().slice(0, 200);
     if (!clean || storyBusy) return;
     setStoryBusy(true);
     postStory(clean)
@@ -821,16 +821,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <textarea
                 autoFocus
                 rows={4}
-                maxLength={280}
+                maxLength={200}
                 value={storyText}
                 onChange={(e) => setStoryText(e.target.value)}
-                placeholder="Share a 24h text update (max 280 characters)..."
+                placeholder="Share a 24h text update (max 200 characters)..."
                 aria-label="Story text"
                 className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm text-white placeholder-[#8B9BAB] outline-none resize-none"
               />
               <div className="flex items-center justify-between text-xs text-[#8B9BAB]">
                 <span>Visible for 24 hours</span>
-                <span>{storyText.trim().length}/280</span>
+                <span>{storyText.trim().length}/200</span>
               </div>
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setStoryComposeOpen(false)} className="px-4 py-2 rounded-xl bg-[#242F3D] hover:bg-[#202B36] text-sm cursor-pointer">Cancel</button>
