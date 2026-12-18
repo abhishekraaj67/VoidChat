@@ -634,7 +634,9 @@ export class RoomDurableObject {
       if (!senderName) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
       if (!this.userAllowed(senderName)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
       const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown; attachment?: unknown; isVoiceNote?: unknown; voiceDurationSec?: unknown };
-      const text = typeof b.text === 'string' ? b.text.trim().slice(0, 2000) : '';
+      const rawText = typeof b.text === 'string' ? b.text.trim() : '';
+      if (rawText.length > 2000) return new Response(JSON.stringify({ error: 'Message too long (2000 characters max)' }), { status: 413, headers: { 'Content-Type': 'application/json' } });
+      const text = rawText;
       // Cloud storage: file/voice/photo stored server-side in chunks so it
       // delivers with nobody online (Telegram cloud model).
       const att = (b.attachment && typeof b.attachment === 'object') ? b.attachment as Record<string, unknown> : null;
@@ -722,7 +724,8 @@ export class RoomDurableObject {
         return new Response(JSON.stringify({ error: 'Bad message id' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
       const action = url.pathname === '/delete-message' ? 'delete' as const : 'edit' as const;
-      const newText = typeof b.text === 'string' ? b.text.trim().slice(0, 2000) : '';
+      const newText = typeof b.text === 'string' ? b.text.trim() : '';
+      if (action === 'edit' && newText.length > 2000) return new Response(JSON.stringify({ error: 'Message too long (2000 characters max)' }), { status: 413, headers: { 'Content-Type': 'application/json' } });
       if (action === 'edit' && !newText) {
         return new Response(JSON.stringify({ error: 'Text required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
