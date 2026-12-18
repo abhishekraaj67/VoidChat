@@ -205,6 +205,12 @@ html[data-theme="light"] [class~="bg-black/85"] .text-slate-400 { color: #94A3B8
 html[data-theme="light"] [class~="bg-black/85"] .text-slate-200 { color: #E2E8F0 !important; }
 html[data-theme="light"] [class~="backdrop-blur-xl"] [class~="text-amber-400/90"] { color: rgb(251 191 36 / .9) !important; }
 html[data-theme="light"] [class~="bg-black/85"] [class~="bg-slate-800"] { background-color: #1E293B !important; }
+html[data-theme="light"] :is([class~="bg-black/85"], [class~="backdrop-blur-xl"])
+  :is(.text-cyan-300, .text-cyan-400) { color: #67E8F9 !important; }
+html[data-theme="light"] [class~="bg-black/85"] .text-slate-500 { color: #64748B !important; }
+/* Voice-note speed pill keeps its dark pill in light mode; its cyan
+   text must stay bright on it (was dark-cyan on dark-grey). */
+html[data-theme="light"] [class~="bg-black/40"].text-cyan-300 { color: #A5F3FC !important; }
 
 /* Telegram Desktop dark doodle wallpaper */
 .tg-wallpaper {
