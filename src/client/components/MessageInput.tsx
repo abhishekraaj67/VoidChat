@@ -24,8 +24,10 @@ import {
 import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea.ts';
 import { EncryptedFileAttachment, ReplyReference } from '../../types/protocol.ts';
 import { formatFileSize, formatCallDuration } from '../../utils/format.ts';
+import { truncateToBoundary } from '../../utils/message-text.ts';
 
 const MAX_CHAR_COUNT = 2000;
+const SILENT_PREFIX_LEN = 10; // [[SILENT]] counts toward the 2000 cap
 const MAX_FILE_SIZE_BYTES = 3 * 1024 * 1024; // 3 MB encrypted peer payload limit
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -276,7 +278,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     // Truncate over-long pastes instead of rejecting the whole input.
-    const val = e.target.value.slice(0, MAX_CHAR_COUNT);
+    const val = truncateToBoundary(e.target.value, MAX_CHAR_COUNT);
     setText(val);
     onTyping(true);
     if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
@@ -370,6 +372,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     // Normal message send
     if (!trimmed && !stagedFile) return;
 
+    if (silent && trimmed.length > MAX_CHAR_COUNT - SILENT_PREFIX_LEN) {
+      setScheduledNote(`Remove ${trimmed.length - (MAX_CHAR_COUNT - SILENT_PREFIX_LEN)} characters to send silently — the end will not be cut off quietly.`);
+      return;
+    }
     const outgoing = silent ? `[[SILENT]]${trimmed}` : trimmed;
     if (scheduleMin > 0 && !stagedFile) {
       // In-flight guard: persist is async and the composer clears only
@@ -730,7 +736,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             </div>
             {panel === 'emoji' && <div className="grid grid-cols-8 gap-1 text-2xl">
               {['😀','😂','❤️','👍','🔥','🎉','😮','😢','🙏','👏','💯','🚀','⭐','🍕','⚽','🎵','😎','🤔','👀','✅','❌','🙌','💪','🌙'].map((e) => (
-                <button key={e} type="button" className="cursor-pointer hover:scale-125 transition-transform" onClick={() => setText((t) => (t + e).slice(0, MAX_CHAR_COUNT))}>{e}</button>))}
+                <button key={e} type="button" className="cursor-pointer hover:scale-125 transition-transform" onClick={() => setText((t) => truncateToBoundary(t + e, MAX_CHAR_COUNT))}>{e}</button>))}
             </div>}
             {panel === 'sticker' && <div className="grid grid-cols-6 gap-2 text-5xl">
               {['😀','😂','❤️','🔥','🎉','👍','😎','🙏','💯','🚀','⭐','👏'].map((e) => (
@@ -831,7 +837,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             <div className="flex items-center gap-1.5 pb-0.5">
               {text.length > 500 && (
                 <span className="text-[10px] text-[#8B9BAB] pr-1">
-                  {text.length}/{MAX_CHAR_COUNT}
+                  {text.length}/{silent ? MAX_CHAR_COUNT - SILENT_PREFIX_LEN : MAX_CHAR_COUNT}
                 </span>
               )}
 

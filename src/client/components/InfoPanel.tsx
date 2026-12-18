@@ -80,6 +80,16 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.17',
+    date: '18 December 2026',
+    notes: [
+      'Polls show as proper poll cards again instead of raw marker text',
+      'Mute now works the same from the chat list and inside the chat — including personal chats and Saved Messages — and notifications really stop',
+      'Clear history and Delete chat now clear the open chat and its list preview immediately, even if the connection is reconnecting',
+      'Silent and forwarded messages no longer lose their last characters quietly — if a message is too long for silent/forward, VoidChat tells you instead of cutting it',
+    ],
+  },
+  {
     version: '1.2.16',
     date: '18 December 2026',
     notes: [

@@ -1,5 +1,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
+import { parsePrefixes } from '../../utils/message-text.ts';
 import { TimelineItem, ChatMessage } from '../../types/protocol.ts';
 import { formatTimestamp, formatFileSize } from '../../utils/format.ts';
 import { MessageActionMenu } from './MessageActionMenu.tsx';
@@ -84,16 +85,15 @@ function renderSpecialText(msg: ChatMessage, roomCode: string, username: string,
   const text = msg.text || '';
   // Marker UI only for exact structured shapes our own composer emits;
   // anything else renders as plain text so typed markers can't spoof UI.
-  const poll = text.match(/^\[\[POLL:([A-Za-z0-9_-]{1,64})\]\]$/);
+  const poll = text.match(/^\[\[POLL:([A-Za-z0-9_-]{1,64})\]\](\s[\s\S]*)?$/);
   if (poll) return <PollCard roomCode={roomCode} pollId={poll[1]} username={username} />;
   const sticker = text.match(/^\[\[STICKER\]\](\p{Extended_Pictographic}\uFE0F?)$/u);
   if (sticker) return <span className="text-6xl leading-none">{sticker[1]}</span>;
   const gif = text.match(/^\[\[GIF\]\](\p{Extended_Pictographic}\uFE0F?)$/u);
   if (gif) return <span className="inline-block text-6xl leading-none animate-bounce" title="GIF">{gif[1]}</span>;
-  let body = text; let prefix: React.ReactNode = null;
-  if (body.startsWith('[[SILENT]]')) { body = body.slice(10); prefix = <span title="Silent message">🔕 </span>; }
-  const fwd = body.match(/^\[\[FWD:([^\]]+)\]\]\s?/);
-  if (fwd) { body = body.slice(fwd[0].length); prefix = <span className="block text-[11px] text-[#6AB3F3] italic">Forwarded from {fwd[1]}</span>; }
+  const parsed = parsePrefixes(text);
+  const body = parsed.body;
+  const prefix = <>{parsed.silent && <span title="Silent message">🔕 </span>}{parsed.forwardedFrom && <span className="block text-[11px] text-[#6AB3F3] italic">Forwarded from {parsed.forwardedFrom}</span>}</>;
   return <>{prefix}{renderFormattedMessageText(body, searchQuery)}</>;
 }
 

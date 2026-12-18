@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Bell, BellOff, Bookmark, Eraser, Info, LogOut, MoreVertical, Phone, Search, Trash2 } from 'lucide-react';
 import { getChatInitials } from '../../utils/format.ts';
+import { MUTE_CHANGED_EVENT, foldLegacyMute, isEntryMuted, setEntryMuted } from '../../utils/mute.ts';
 
 interface HeaderProps {
   roomCode: string;
@@ -18,6 +19,8 @@ interface HeaderProps {
   onClearHistory?: () => void;
   onDeleteChat?: () => void;
   embedded?: boolean;
+  username?: string;
+  entryKey?: string;
   // Legacy props accepted so callers do not break; never rendered.
   [key: string]: unknown;
 }
@@ -25,16 +28,22 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   roomCode, chatTitle, chatSubtitle, chatKind = 'chat', isGroup,
   participantCount, onToggleSearch, onStartCall, canCall = false,
-  onLeave, onBack, onOpenInfo, onClearHistory, onDeleteChat, embedded = false,
+  onLeave, onBack, onOpenInfo, onClearHistory, onDeleteChat, embedded = false, username = '', entryKey = '',
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [muted, setMuted] = useState<boolean>(() => {
-    try { return localStorage.getItem(`voidchat-muted-${roomCode}`) === '1'; } catch { return false; }
-  });
+  const readMuted = () => entryKey && username ? foldLegacyMute(username, entryKey, roomCode)
+    : (() => { try { return localStorage.getItem(`voidchat-muted-${roomCode}`) === '1'; } catch { return false; } })();
+  const [muted, setMuted] = useState<boolean>(readMuted);
   const menuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    try { setMuted(localStorage.getItem(`voidchat-muted-${roomCode}`) === '1'); } catch { setMuted(false); }
-  }, [roomCode]);
+    setMuted(readMuted());
+    const sync = () => setMuted(entryKey && username ? isEntryMuted(username, entryKey) : readMuted());
+    window.addEventListener(MUTE_CHANGED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    window.addEventListener('focus', sync);
+    return () => { window.removeEventListener(MUTE_CHANGED_EVENT, sync); window.removeEventListener('storage', sync); window.removeEventListener('focus', sync); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomCode, entryKey, username]);
   const title = chatTitle || 'VoidChat';
   const subtitle = chatSubtitle || (participantCount > 1 ? `${participantCount} online` : '');
   const leaveLabel = 'Close chat'; // server has no self-leave; don't promise it
@@ -54,6 +63,7 @@ export const Header: React.FC<HeaderProps> = ({
   const toggleMute = () => {
     const next = !muted;
     setMuted(next);
+    if (entryKey && username) setEntryMuted(username, entryKey, next);
     try { localStorage.setItem(`voidchat-muted-${roomCode}`, next ? '1' : '0'); } catch { /* ignore */ }
     setMenuOpen(false);
   };
