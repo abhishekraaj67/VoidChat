@@ -640,12 +640,14 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         }
         // Block gate (personal chats): opening a chat checks blocks,
         // but an already-open chat kept accepting posts after a block.
-        // Freeze visible writes (post/poll/vote/edit/pin/react) when
+        // Freeze visible writes (post/poll/vote/edit/pin/react) and
+        // clear-history (a blocked peer must not wipe both sides' chat) when
         // either side has blocked the other; history and deleting your
         // own messages stay available. Group behaviour is unchanged.
         if (/^P[0-9A-F]{11}$/.test(roomCode) &&
             (action === 'post' || action === 'poll' || action === 'poll-vote' ||
-             action === 'edit-message' || action === 'pin' || action === 'react')) {
+             action === 'edit-message' || action === 'pin' || action === 'react' ||
+             action === 'clear-history')) {
           const me = auth.username.toLowerCase();
           let peer = '';
           try {
