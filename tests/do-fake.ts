@@ -68,7 +68,7 @@ export function fakeState() {
         deleteAlarm: async () => { alarm = null; },
       },
       blockConcurrencyWhile: async (fn: () => Promise<unknown>) => fn(),
-      // WebSocket Hibernation surface (v1.2.13 prep): registry +
+      // WebSocket Hibernation surface (v1.2.14 prep): registry +
       // auto-response, so wake rebuild is testable before the atomic
       // acceptWebSocket migration ships.
       acceptWebSocket: (ws: FakeWs) => {

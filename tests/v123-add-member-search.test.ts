@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 const read=(p:string)=>readFileSync(p,'utf8');
-describe('v1.2.13 add-member autocomplete + search errors',()=>{
+describe('v1.2.14 add-member autocomplete + search errors',()=>{
  it('GroupInfo searches and excludes members/banned/self/bots',()=>{
   const s=read('src/client/components/GroupInfoPanel.tsx');
   expect(s).toContain('listUsers(q)');
@@ -17,9 +17,9 @@ describe('v1.2.13 add-member autocomplete + search errors',()=>{
   expect(s).toContain('usersSearchError');
   expect(s).not.toContain(".catch(() => undefined);\n    }, 200);");
  });
- it('version synced 1.2.13',()=>{
-  expect(read('src/version.ts')).toContain("1.2.13");
-  expect(read('package.json')).toContain('"version": "1.2.13"');
-  expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.13'");
+ it('version synced 1.2.14',()=>{
+  expect(read('src/version.ts')).toContain("1.2.14");
+  expect(read('package.json')).toContain('"version": "1.2.14"');
+  expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.14'");
  });
 });
