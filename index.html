@@ -17,6 +17,18 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#0E1621" />
+    <script>
+      // Theme before first paint (v1.2.22): light-mode users used to get
+      // a dark flash because React applied the saved theme after mount.
+      try {
+        var t = localStorage.getItem('voidchat-theme');
+        if (t === 'light' || t === 'dark') {
+          document.documentElement.dataset.theme = t;
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute('content', t === 'light' ? '#FFFFFF' : '#0E1621');
+        }
+      } catch (e) { /* private mode: dark default stands */ }
+    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
