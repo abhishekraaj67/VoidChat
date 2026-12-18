@@ -75,10 +75,19 @@ const PRIVACY: string[] = [
   'Passwords: plaintext passwords are never stored — only salted PBKDF2 hashes. Web sessions stay in HttpOnly cookies with hashed server tokens.',
   '2FA recovery codes: only hashes are stored on the server; plain codes are shown once for you to save offline.',
   'What is stored: account profile, group/channel membership, cloud chat history/attachments, and active sessions. Expired ad-hoc rooms purge their chatlogs automatically.',
-  'Chat list preview: the last message of a chat you opened on this device is saved only on this device (to show in the list) and is cleared on logout.',
+  'Chat list preview: the last message of a chat you opened on this device is saved only on this device (to show in the list) and is cleared on logout. Saved Messages is the one exception — its last note is fetched from the server (where it is already stored) so the preview is right on every device.',
   'Ads & tracking: VoidChat runs zero ads and never sells user data.',];
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
+  {
+    version: '1.2.9',
+    date: '18 December 2026',
+    notes: [
+      'Saved Messages now shows your last saved note in the chat list even on a device where you never opened it',
+      'Settings: typing your original name or bio back no longer asks "Discard unsaved changes?" — it only asks when something really changed',
+      'Signing out or revoking sessions can no longer be undone by an old pre-upgrade session migrating at the same moment',
+    ],
+  },
   {
     version: '1.2.8',
     date: '18 December 2026',

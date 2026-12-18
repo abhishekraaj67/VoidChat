@@ -6,6 +6,7 @@ import {
 import { getProfile, updateProfile, listSessions, revokeSessions, revokeOtherSessions, setup2fa, enable2fa, disable2fa, regenerateRecoveryCodes, changePassword, logout, Profile } from '../../services/api.ts';
 import { APP_VERSION } from '../../version.ts';
 import { safeGet, safeSet, purgeUserStorage } from '../../utils/storage.ts';
+import { isProfileDirty, profileDraftOf, ProfileDraft } from '../../utils/settings-dirty.ts';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 
 type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password';
@@ -50,11 +51,23 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   };
   const loadSeq = useRef(0);
   const dirtyRef = useRef(false);
+  // Last server-confirmed profile values: dirty = current differs
+  // from this (value compare), so restoring the original value by
+  // hand clears the discard prompt instead of latching forever.
+  const baselineRef = useRef<ProfileDraft | null>(null);
+  const editProfile = (next: Profile) => {
+    dirtyRef.current = isProfileDirty(baselineRef.current, next);
+    setProfile(next);
+  };
   const load = () => {
     const seq = ++loadSeq.current;
     getProfile().then((p) => {
       if (seq !== loadSeq.current) return;
-      // Keep unsaved account edits; refresh everything else.
+      // Keep unsaved account edits; refresh everything else. The
+      // baseline only moves when the fetched profile is adopted
+      // whole (no dirty merge) — it is the server truth edits are
+      // compared against.
+      if (!dirtyRef.current) baselineRef.current = profileDraftOf(p);
       setProfile((prev) => (prev && dirtyRef.current
         ? { ...p, displayName: prev.displayName, bio: prev.bio, photo: prev.photo, privacy: prev.privacy }
         : p));
@@ -80,6 +93,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     setSaving(true); setNote('');
     try {
       await updateProfile({ displayName: profile.displayName, bio: profile.bio, photo: profile.photo, privacy: profile.privacy });
+      baselineRef.current = profileDraftOf(profile);
       dirtyRef.current = false;
       setNote('Saved ✓');
     } catch (err) {
@@ -102,8 +116,12 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     const r = new FileReader();
     r.onload = () => {
       if (gen !== photoGen.current) return; // a newer photo superseded this read
-      dirtyRef.current = true;
-      setProfile((p) => (p ? { ...p, photo: String(r.result) } : p));
+      setProfile((p) => {
+        if (!p) return p;
+        const next = { ...p, photo: String(r.result) };
+        dirtyRef.current = isProfileDirty(baselineRef.current, next);
+        return next;
+      });
       setNote('Photo ready — press Save profile to apply it.');
     };
     r.onerror = () => { if (gen === photoGen.current) setNote('Could not read that photo.'); };
@@ -210,9 +228,9 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPhoto(f); }} /></label>
               </div>
               <label className="block text-xs text-[#8B9BAB]">Display name
-                <input value={profile.displayName} onChange={(e) => { dirtyRef.current = true; setProfile({ ...profile, displayName: e.target.value }); }} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
+                <input value={profile.displayName} onChange={(e) => editProfile({ ...profile, displayName: e.target.value })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
               <label className="block text-xs text-[#8B9BAB]">Bio
-                <input value={profile.bio} onChange={(e) => { dirtyRef.current = true; setProfile({ ...profile, bio: e.target.value }); }} placeholder="About you" className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
+                <input value={profile.bio} onChange={(e) => editProfile({ ...profile, bio: e.target.value })} placeholder="About you" className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white text-sm outline-none" /></label>
               <button type="button" onClick={save} disabled={saving} className="w-full bg-[#3390EC] hover:brightness-95 rounded-xl py-2.5 text-sm font-medium cursor-pointer disabled:opacity-60">{saving ? 'Saving…' : 'Save profile'}</button>
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
             </div>
@@ -220,12 +238,12 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             <div className="p-5 space-y-4">
               <div className="grid grid-cols-2 gap-2 text-xs text-[#8B9BAB]">
                 <label>Last seen
-                  <select value={profile.privacy.lastSeen} onChange={(e) => { dirtyRef.current = true; setProfile({ ...profile, privacy: { ...profile.privacy, lastSeen: e.target.value } }); }} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none">
+                  <select value={profile.privacy.lastSeen} onChange={(e) => editProfile({ ...profile, privacy: { ...profile.privacy, lastSeen: e.target.value } })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none">
                     <option value="everyone">Everyone</option><option value="contacts">Contacts</option><option value="nobody">Nobody</option>
                   </select>
                 </label>
                 <label>Profile photo
-                  <select value={profile.privacy.photo} onChange={(e) => { dirtyRef.current = true; setProfile({ ...profile, privacy: { ...profile.privacy, photo: e.target.value } }); }} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none">
+                  <select value={profile.privacy.photo} onChange={(e) => editProfile({ ...profile, privacy: { ...profile.privacy, photo: e.target.value } })} className="mt-1 w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-white outline-none">
                     <option value="everyone">Everyone</option><option value="contacts">Contacts</option><option value="nobody">Nobody</option>
                   </select>
                 </label>
