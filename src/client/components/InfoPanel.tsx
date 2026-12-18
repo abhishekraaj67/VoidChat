@@ -81,6 +81,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.23',
+    date: '18 December 2026',
+    notes: [
+      'Clear history now sticks for everyone: if a chat was cleared while you were offline, the old messages, pinned bar and chat-list preview no longer come back when you reconnect',
+      'Messages sent at the exact moment of a clear can no longer reappear after reload',
+    ],
+  },
+  {
     version: '1.2.22',
     date: '18 December 2026',
     notes: [
