@@ -7,6 +7,8 @@ export interface FakeWs {
   closes: { code?: number; reason?: string }[];
   attachment: unknown;
   autoResponseAt: Date | null;
+  readyState: number;
+  onClose?: () => void;
   accept(): void;
   send(data: string): void;
   close(code?: number, reason?: string): void;
@@ -23,9 +25,10 @@ export function fakeWs(): FakeWs {
     closes: [],
     attachment: undefined,
     autoResponseAt: null,
+    readyState: 1,
     accept() { /* no-op */ },
     send(data: string) { ws.sent.push(data); },
-    close(code?: number, reason?: string) { ws.closes.push({ code, reason }); },
+    close(code?: number, reason?: string) { ws.closes.push({ code, reason }); ws.readyState = 3; ws.onClose?.(); },
     addEventListener() { /* no-op */ },
     serializeAttachment(value: unknown) { ws.attachment = structuredClone(value); },
     deserializeAttachment() { return structuredClone(ws.attachment); },
@@ -37,7 +40,7 @@ export function fakeState() {
   const map = new Map<string, unknown>();
   let alarm: number | null = null;
   const sockets: FakeWs[] = [];
-  let autoResponse: { request: string; response: string } | null = null;
+  let autoResponse: unknown = null;
   return {
     map,
     sockets,
@@ -65,12 +68,16 @@ export function fakeState() {
         deleteAlarm: async () => { alarm = null; },
       },
       blockConcurrencyWhile: async (fn: () => Promise<unknown>) => fn(),
-      // WebSocket Hibernation surface (v1.2.12 prep): registry +
+      // WebSocket Hibernation surface (v1.2.13 prep): registry +
       // auto-response, so wake rebuild is testable before the atomic
       // acceptWebSocket migration ships.
-      acceptWebSocket: (ws: FakeWs) => { if (!sockets.includes(ws)) sockets.push(ws); },
+      acceptWebSocket: (ws: FakeWs) => {
+        if (!sockets.includes(ws)) sockets.push(ws);
+        // Real runtime drops closed sockets from the registry.
+        ws.onClose = () => { const i = sockets.indexOf(ws); if (i >= 0) sockets.splice(i, 1); };
+      },
       getWebSockets: () => [...sockets],
-      setWebSocketAutoResponse: (pair: { request: string; response: string }) => { autoResponse = pair; },
+      setWebSocketAutoResponse: (pair: unknown) => { autoResponse = pair; },
       getWebSocketAutoResponseTimestamp: (ws: FakeWs) => ws.autoResponseAt,
     },
   };
