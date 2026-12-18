@@ -91,12 +91,29 @@ async function rateAllowed(
   }
   return fallback.check(key).allowed;
 }
-/** Read a request body with a hard cap; null = too large. */
+/** Read a request body with a hard byte cap; null = too large.
+ * Streams and counts bytes, cancelling as soon as the cap is crossed,
+ * so a chunked body with no Content-Length can never make the worker
+ * buffer an unbounded payload (the old text()+length check counted
+ * UTF-16 units, letting multi-byte bodies pass at up to 3x the cap). */
 async function readBodyCapped(request: Request, maxBytes: number): Promise<string | null> {
   const declared = Number(request.headers.get('Content-Length') || 0);
-  if (declared > maxBytes) return null;
-  const text = await request.text();
-  return text.length > maxBytes ? null : text;
+  if (Number.isFinite(declared) && declared > maxBytes) return null;
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) { await reader.cancel().catch(() => undefined); return null; }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
+  return new TextDecoder().decode(merged);
 }
 function tooLarge(headers: Headers): Response {
   return new Response(JSON.stringify({ error: 'Request body too large' }), { status: 413, headers });
@@ -250,7 +267,10 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       applySecurityHeaders(headers, effectiveCorsOrigin);
       const auth = await verifyAuth(request, env);
       if (!auth) return unauthorized(headers);
-      const b = (await request.json().catch(() => ({}))) as { other?: unknown };
+      const personalRaw = await readBodyCapped(request, 16 * 1024);
+      if (personalRaw === null) return tooLarge(headers);
+      let b: { other?: unknown } = {};
+      try { b = JSON.parse(personalRaw || '{}') as { other?: unknown }; } catch { b = {}; }
       const me = auth.username.toLowerCase();
       const other = typeof b.other === 'string' ? b.other.trim().toLowerCase() : '';
       if (!other || me === other) {
@@ -291,7 +311,10 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       applySecurityHeaders(headers, effectiveCorsOrigin);
       const auth = await verifyAuth(request, env);
       if (!auth) return unauthorized(headers);
-      const b = (await request.json().catch(() => ({}))) as { roomCode?: unknown };
+      const openRaw = await readBodyCapped(request, 16 * 1024);
+      if (openRaw === null) return tooLarge(headers);
+      let b: { roomCode?: unknown } = {};
+      try { b = JSON.parse(openRaw || '{}') as { roomCode?: unknown }; } catch { b = {}; }
       const roomCode = normalizeRoomCode(typeof b.roomCode === 'string' ? b.roomCode : '');
       if (!isValidRoomCode(roomCode)) return new Response(JSON.stringify({ error: 'Invalid group' }), { status: 400, headers });
       const accounts = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
@@ -409,8 +432,8 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       // Room mode: an empty body defaults to 'private' (backward
       // compatible); malformed JSON or an invalid mode is a 400 rather than
       // silently creating the wrong kind of room.
-      const rawBody = await request.text().catch(() => '');
-      if (rawBody.length > 64 * 1024) {
+      const rawBody = await readBodyCapped(request, 64 * 1024).catch(() => '');
+      if (rawBody === null) {
         const errResp = new Response(
           JSON.stringify({ error: 'Request body too large' }),
           { status: 413, headers: { 'Content-Type': 'application/json' } }
