@@ -47,23 +47,23 @@ describe('inbox preview text', () => {
 
 describe('inbox preview storage', () => {
   it('records, counts hidden-tab unread once per message, clears on view', () => {
-    expect(recordInboxPreview('Abhishek', 'personal:ravi', msg(), me, { showSender: false, countUnread: true })).toBe(true);
+    expect(recordInboxPreview('Abhishek', 'personal:ravi', msg(), me, { showSender: false, unread: 'count' })).toBe(true);
     // Same message replayed (edit/reconnect) must not recount.
-    recordInboxPreview('Abhishek', 'personal:ravi', msg(), me, { showSender: false, countUnread: true });
+    recordInboxPreview('Abhishek', 'personal:ravi', msg(), me, { showSender: false, unread: 'count' });
     expect(loadInboxPreviews('abhishek')['personal:ravi'].unread).toBe(1);
-    recordInboxPreview('Abhishek', 'personal:ravi', msg({ id: 'm2', text: 'again' }), me, { showSender: false, countUnread: true });
+    recordInboxPreview('Abhishek', 'personal:ravi', msg({ id: 'm2', text: 'again' }), me, { showSender: false, unread: 'count' });
     expect(loadInboxPreviews('Abhishek')['personal:ravi']).toMatchObject({ text: 'again', unread: 2 });
     expect(clearInboxUnread('Abhishek', 'personal:ravi')).toBe(true);
     expect(loadInboxPreviews('Abhishek')['personal:ravi'].unread).toBe(0);
     // Own message never counts as unread.
-    recordInboxPreview('Abhishek', 'personal:ravi', msg({ id: 'm3', senderId: 'me-1', senderName: 'Abhishek', text: 'mine' }), me, { showSender: false, countUnread: true });
+    recordInboxPreview('Abhishek', 'personal:ravi', msg({ id: 'm3', senderId: 'me-1', senderName: 'Abhishek', text: 'mine' }), me, { showSender: false, unread: 'count' });
     expect(loadInboxPreviews('Abhishek')['personal:ravi']).toMatchObject({ text: 'You: mine', unread: 0 });
   });
   it('deleted latest message drops its stale preview; per-account key', () => {
-    recordInboxPreview('Abhishek', 'group:g1', msg(), me, { showSender: true, countUnread: false });
+    recordInboxPreview('Abhishek', 'group:g1', msg(), me, { showSender: true, unread: 'clear' });
     expect(loadInboxPreviews('someone-else')).toEqual({});
     expect(inboxStorageKey(' Abhishek ')).toBe('voidchat-inbox-abhishek');
-    recordInboxPreview('Abhishek', 'group:g1', msg({ isDeleted: true }), me, { showSender: true, countUnread: false });
+    recordInboxPreview('Abhishek', 'group:g1', msg({ isDeleted: true }), me, { showSender: true, unread: 'clear' });
     expect(loadInboxPreviews('Abhishek')['group:g1']).toBeUndefined();
   });
   it('corrupt stored JSON never crashes and is sanitized', () => {
