@@ -17,7 +17,7 @@ import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
 import { AlertCircle, RefreshCw, Phone, PhoneOff, Mic, MicOff } from 'lucide-react';
 import { formatCallDuration } from '../../utils/format.ts';
 import { clearChatHistory, createPoll, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, type HistoryEntry } from '../../services/api.ts';
-import { recordInboxPreview, clearInboxUnread, clearInboxPreview, previewTextFor } from '../../utils/inbox-preview.ts';
+import { recordInboxPreview, clearInboxUnread, clearInboxPreview, previewTextFor, isOwnPreview } from '../../utils/inbox-preview.ts';
 import { isEntryMuted } from '../../utils/mute.ts';
 import { buildForward, displayParts, SILENT_PREFIX } from '../../utils/message-text.ts';
 
@@ -194,6 +194,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   // the chat clears the badge. Blocked senders never preview.
   const previewSeededRef = useRef(false);
   const previewLastIdRef = useRef('');
+  const previewLastTimeRef = useRef(0);
   useEffect(() => {
     if (!previewKey || !displayName) return;
     const messages = filteredTimeline.filter(
@@ -203,22 +204,74 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     const seeding = !previewSeededRef.current;
     previewSeededRef.current = true;
     const showSender = previewKey.startsWith('group:') || previewKey.startsWith('channel:');
+    const me = { id: participantId, name: displayName };
     let latest: (typeof messages)[number] | undefined;
     for (let i = messages.length - 1; i >= 0; i -= 1) {
-      if (previewTextFor(messages[i], { id: participantId, name: displayName }, showSender)) { latest = messages[i]; break; }
+      if (previewTextFor(messages[i], me, showSender)) { latest = messages[i]; break; }
     }
+    const hidden = typeof document !== 'undefined' && document.hidden;
     if (!latest) {
       // Everything deleted/not previewable: clear any stale preview.
-      recordInboxPreview(displayName, previewKey, messages[messages.length - 1], { id: participantId, name: displayName }, { showSender, countUnread: false });
+      recordInboxPreview(displayName, previewKey, messages[messages.length - 1], me, {
+        showSender, unread: hidden ? 'preserve' : 'clear',
+      });
       previewLastIdRef.current = '';
+      previewLastTimeRef.current = 0;
       return;
     }
-    const isNewArrival = !seeding && previewLastIdRef.current !== '' && previewLastIdRef.current !== latest.id
+    const prevLastId = previewLastIdRef.current;
+    const prevLastTime = previewLastTimeRef.current;
+    // Genuine local regression: latest moved backwards because the old
+    // latest was deleted / history shrank — preview must roll back.
+    // A merely stale tab never sets this, so the monotonic guard in
+    // recordInboxPreview stops it overwriting a newer preview.
+    const regressed = prevLastId !== '' && prevLastId !== latest.id && latest.timestamp < prevLastTime;
+    // New arrival includes the very first message of an empty/new chat
+    // (seeding with no previous id): if it is recent and the tab is
+    // hidden, the user has not seen it. Old history is excluded by the
+    // recency window; visible seeding clears below anyway.
+    const isNewArrival = prevLastId !== latest.id && !regressed
       && latest.timestamp >= Date.now() - 120_000;
     previewLastIdRef.current = latest.id;
-    recordInboxPreview(displayName, previewKey, latest, { id: participantId, name: displayName }, {
-      showSender,
-      countUnread: isNewArrival && typeof document !== 'undefined' && document.hidden,
+    previewLastTimeRef.current = latest.timestamp;
+    if (!hidden) {
+      recordInboxPreview(displayName, previewKey, latest, me, {
+        showSender, unread: 'clear', allowRegress: regressed,
+      });
+      return;
+    }
+    if (!isNewArrival) {
+      // Hidden tab + edit/replay/reaction/delete: badge must survive.
+      // If the counted latest was just deleted unseen, drop one count.
+      let unreadDelta = 0;
+      if (regressed) {
+        const gone = messages.find((m) => m.id === prevLastId);
+        if (gone && gone.isDeleted && !isOwnPreview(gone, me)
+          && !displayParts(gone.text || '', gone.forwardedFrom).silent) unreadDelta = -1;
+      }
+      recordInboxPreview(displayName, previewKey, latest, me, {
+        showSender, unread: 'preserve', unreadDelta, allowRegress: regressed,
+      });
+      return;
+    }
+    // Burst: count every incoming non-silent message after the previous
+    // latest, not just the newest one. Seeding / unknown previous id
+    // counts at most the latest itself (history is not a burst).
+    let unreadBy = 0;
+    const prevIndex = prevLastId ? messages.findIndex((m) => m.id === prevLastId) : -1;
+    if (!seeding && prevIndex >= 0) {
+      for (let i = prevIndex + 1; i < messages.length; i += 1) {
+        const m = messages[i];
+        if (m.isDeleted || isOwnPreview(m, me)) continue;
+        if (displayParts(m.text || '', m.forwardedFrom).silent) continue;
+        if (previewTextFor(m, me, showSender)) unreadBy += 1;
+      }
+    } else if (!isOwnPreview(latest, me)
+      && !displayParts(latest.text || '', latest.forwardedFrom).silent) {
+      unreadBy = 1;
+    }
+    recordInboxPreview(displayName, previewKey, latest, me, {
+      showSender, unread: 'count', unreadBy,
     });
   }, [filteredTimeline, previewKey, displayName, participantId]);
   useEffect(() => {
@@ -239,6 +292,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       setForwardMsg(null);
       previewSeededRef.current = false;
       previewLastIdRef.current = '';
+      previewLastTimeRef.current = 0;
     };
     window.addEventListener('voidchat-history-cleared', onCleared);
     return () => window.removeEventListener('voidchat-history-cleared', onCleared);
