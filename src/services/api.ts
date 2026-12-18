@@ -4,6 +4,7 @@
 
 import { RoomInfoResponse, RoomMode } from '../types/protocol.ts';
 import { normalizeRoomCode } from '../utils/room-code.ts';
+import { normalizeForwardedFrom } from '../utils/message-text.ts';
 import { purgeUserStorage, safeGet } from '../utils/storage.ts';
 
 export interface CreateRoomResponse {
@@ -236,7 +237,7 @@ export function sanitizeReactions(raw: unknown): Record<string, string[]> {
   }
   return out;
 }
-export interface HistoryEntry { messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean; isPinned?: boolean; reactions?: Record<string, string[]>; historyEpoch?: number }
+export interface HistoryEntry { messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean; isPinned?: boolean; reactions?: Record<string, string[]>; historyEpoch?: number; forwardedFrom?: string | null }
 export interface HistoryPage { messages: HistoryEntry[]; hasMore: boolean; nextCursor: string | null; historyEpoch?: number }
 
 /** Stored chat history (word-to-word), newest page first via cursor:
@@ -275,6 +276,8 @@ export async function getRoomHistory(code: string, opts?: { limit?: number; befo
       timestamp: m.storedAt && Math.abs(m.storedAt - m.timestamp) > 30 * 24 * 3600_000 ? m.storedAt : m.timestamp,
       isPinned: m.isPinned === true,
       reactions: sanitizeReactions(m.reactions),
+      // Tri-state preserved: string origin / null new-era / undefined legacy.
+      forwardedFrom: normalizeForwardedFrom(m.forwardedFrom),
     }));
   return {
     messages,
@@ -466,11 +469,11 @@ export async function getSavedPreview(): Promise<SavedPreview | null> {
   return pv;
 }
 /** Stored post: channel post/comment or Saved Messages note (no peer needed). */
-export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: { name: string; size: number; type: string; dataUrl: string }; isVoiceNote?: boolean; voiceDurationSec?: number }): Promise<void> {
-  const { messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec } = body;
+export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: { name: string; size: number; type: string; dataUrl: string }; isVoiceNote?: boolean; voiceDurationSec?: number; forwardedFrom?: string | null }): Promise<void> {
+  const { messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec, forwardedFrom } = body;
   await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/post`, {
     method: 'POST',
-    body: JSON.stringify({ messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec }),
+    body: JSON.stringify({ messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec, ...(forwardedFrom !== undefined ? { forwardedFrom } : {}) }),
   });
 }
 
@@ -503,7 +506,7 @@ export async function getPinnedMessages(roomCode: string): Promise<{ pins: Histo
     typeof (m as { messageId?: unknown }).messageId === 'string' &&
     typeof (m as { senderName?: unknown }).senderName === 'string' &&
     isFiniteNumber((m as { timestamp?: unknown }).timestamp))
-    .map((m) => ({ ...m, senderId: typeof m.senderId === 'string' ? m.senderId : '', plainText: typeof m.plainText === 'string' ? m.plainText : null, isPinned: true, reactions: sanitizeReactions(m.reactions) }))
+    .map((m) => ({ ...m, senderId: typeof m.senderId === 'string' ? m.senderId : '', plainText: typeof m.plainText === 'string' ? m.plainText : null, isPinned: true, reactions: sanitizeReactions(m.reactions), forwardedFrom: normalizeForwardedFrom(m.forwardedFrom) }))
     .slice(-100);
   return { pins, historyEpoch };
 }
