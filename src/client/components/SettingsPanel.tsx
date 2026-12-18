@@ -144,7 +144,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
       <span className="text-[#8B9BAB] shrink-0">{icon}</span>
       <span className="flex-1 min-w-0 text-[15px] text-white truncate">{label}</span>
       {sub && <span className="text-sm text-[#6AB3F3] shrink-0">{sub}</span>}
-      <ChevronRight className="w-4 h-4 text-[#5D7285] shrink-0" />
+      <ChevronRight className="w-4 h-4 text-[#8B9BAB] shrink-0" />
     </button>
   );
 
@@ -216,7 +216,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   onClick={() => { void logout().finally(() => window.location.reload()); }}>
                   <LogOut className="w-4 h-4" /> Log Out
                 </button>
-                <div className="text-center text-xs text-[#5D7285]">VoidChat v{APP_VERSION}</div>
+                <div className="text-center text-xs text-[#8B9BAB]">VoidChat v{APP_VERSION}</div>
               </div>
             </div>
           ) : section === 'account' ? (

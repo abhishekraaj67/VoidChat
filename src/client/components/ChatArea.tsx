@@ -456,7 +456,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
         // Calculate active user reactions
         const userReactions = Object.entries(msg.reactions || {})
-          .filter(([_, users]) => users.includes(currentUserId))
+          .filter(([_, users]) => users.includes(currentUserId)
+            || (currentUserName ? users.includes(currentUserName.toLowerCase()) : false))
           .map(([emoji]) => emoji);
 
         return (
@@ -845,7 +846,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             {msg.reactions && Object.keys(msg.reactions).length > 0 && (
               <div className="flex flex-wrap items-center gap-1 -mt-2 relative z-10 px-2">
                 {Object.entries(msg.reactions).map(([emoji, userIds]) => {
-                  const hasReacted = userIds.includes(currentUserId);
+                  const hasReacted = userIds.includes(currentUserId)
+                    || (currentUserName ? userIds.includes(currentUserName.toLowerCase()) : false);
                   return (
                     <button
                       key={emoji}

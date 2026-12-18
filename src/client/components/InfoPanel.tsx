@@ -80,6 +80,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.16',
+    date: '18 December 2026',
+    notes: [
+      'Pin and reactions in personal, group, channel and Saved chats are now saved on the server — they stay after reopening and reach members who were offline (channel pins are owner-only)',
+      'Delete for me now really sticks: the message stays hidden when you reopen the chat, and only for you',
+      'Small text in Settings, Help and the chat list is easier to read in both light and dark mode',
+    ],
+  },
+  {
     version: '1.2.15',
     date: '18 December 2026',
     notes: [
@@ -365,7 +374,7 @@ export const InfoPanel: React.FC<{
         <span className="block text-[15px] truncate">{label}</span>
         <span className="block text-xs text-[#8B9BAB] truncate">{sub}</span>
       </span>
-      <ChevronRight className="w-4 h-4 text-[#5D7285] shrink-0" />
+      <ChevronRight className="w-4 h-4 text-[#8B9BAB] shrink-0" />
     </button>
   );
 
