@@ -203,9 +203,12 @@ const REAUTH_PATHS = new Set(['/auth/change-password','/sessions/revoke-others',
 export class AuthDurableObject {
   /** Serializes mutations: signup check+put and read-modify-write puts
    *  cannot interleave (no account overwrite, no lost updates). */
-  // Keyed write queues: today every POST runs on the 'global' key
-  // (zero behaviour change); per-key routing is the next slice once
-  // identity pre-resolve + cross-key RMW table are designed.
+  // Keyed write queues: most POSTs still run on the 'global' key.
+  // Slice-3 (v1.2.15): group join/manage and channel subscribe run
+  // on group:<id> / channel:<id> — they only read-modify-write that
+  // one record (plus its invite/room indexes), so different groups
+  // no longer block each other, while same-group join-vs-ban order
+  // is still serialized. Account-family routing is the next slice.
   private queues = new Map<string, Promise<unknown>>();
   private enqueue<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.queues.get(key) ?? Promise.resolve();
@@ -278,6 +281,23 @@ export class AuthDurableObject {
         const pre = await this.precomputeAuth(request, pathname);
         if (pre instanceof Response) return pre; // validation error
         return this.enqueue('global', async () => { await this.maybeGc(); return this.handleFetch(request, pre, undefined, true); });
+      }
+      // Group/channel record ops: body is parsed once here (routing
+      // only — auth + record are re-read fresh inside the handler),
+      // then queued per record. TEAM12/invalid ids keep the global
+      // queue. GC stays global-only: it scans session:/idem:/story:
+      // prefixes and must not race login/revoke on the global queue.
+      // inQueue=false below means "does not hold the global queue",
+      // so a legacy-session migration inside auth still serializes
+      // through 'global' and can never resurrect a revoked session.
+      if (pathname === '/groups/join' || pathname === '/groups/manage' || pathname === '/channels/subscribe') {
+        const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+        const id = typeof body.id === 'string' ? body.id : '';
+        if (id && id !== 'TEAM12' && id.length <= 64) {
+          const key = `${pathname === '/channels/subscribe' ? 'channel' : 'group'}:${id}`;
+          return this.enqueue(key, () => this.handleFetch(request, undefined, undefined, false, body));
+        }
+        return this.enqueue('global', async () => { await this.maybeGc(); return this.handleFetch(request, undefined, undefined, true, body); });
       }
       // Re-auth PBKDF2 (verify + new-password hash) runs BEFORE the
       // queue like login: one user's password check must not block
@@ -359,7 +379,7 @@ export class AuthDurableObject {
     return out;
   }
 
-  private async handleFetch(request: Request, pre?: AuthPrecompute, reauth?: ReauthPrecompute, inQueue = false): Promise<Response> {
+  private async handleFetch(request: Request, pre?: AuthPrecompute, reauth?: ReauthPrecompute, inQueue = false, parsedBody?: Record<string, unknown>): Promise<Response> {
     const url = new URL(request.url);
     const authSession = async (): Promise<{ me: Account; sessionKey: string } | null> => {
       const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
@@ -718,7 +738,7 @@ export class AuthDurableObject {
     if (url.pathname === '/groups/join' && request.method === 'POST') {
       const me = await authUser();
       if (!me) return json({ error: 'Login required' }, 401);
-      const b = (await request.json().catch(() => ({}))) as { id?: unknown; inviteCode?: unknown };
+      const b = (parsedBody ?? await request.json().catch(() => ({}))) as { id?: unknown; inviteCode?: unknown };
       const id = typeof b.id === 'string' ? b.id : '';
       const username = me.username;
       if (id === 'TEAM12') return json({ group: { id: 'TEAM12', name: 'TEAM12', createdBy: 'Manager 12', members: username ? [username] : [], roomCode: 'TEAM12' } });
@@ -742,7 +762,7 @@ export class AuthDurableObject {
     if (url.pathname === '/groups/manage' && request.method === 'POST') {
       const me = await authUser();
       if (!me) return json({ error: 'Login required' }, 401);
-      const b = (await request.json().catch(() => ({}))) as { id?: unknown; action?: unknown; target?: unknown; value?: unknown };
+      const b = (parsedBody ?? await request.json().catch(() => ({}))) as { id?: unknown; action?: unknown; target?: unknown; value?: unknown };
       const id = typeof b.id === 'string' ? b.id : '';
       const action = typeof b.action === 'string' ? b.action : '';
       const target = typeof b.target === 'string' ? b.target.trim() : '';
@@ -992,7 +1012,7 @@ export class AuthDurableObject {
     if (url.pathname === '/channels/subscribe' && request.method === 'POST') {
       const me = await authUser();
       if (!me) return json({ error: 'Login required' }, 401);
-      const b = (await request.json().catch(() => ({}))) as { id?: unknown };
+      const b = (parsedBody ?? await request.json().catch(() => ({}))) as { id?: unknown };
       const id = typeof b.id === 'string' ? b.id : '';
       const username = me.username;
       const channel = await this.state.storage.get<{ id: string; name: string; owner: string; subscribers: string[]; roomCode: string }>(`channel:${id}`);
