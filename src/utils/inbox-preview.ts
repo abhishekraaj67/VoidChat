@@ -17,6 +17,7 @@
  * never shows the previous account's previews.
  */
 import { safeGet, safeSet } from './storage.ts';
+import { parsePrefixes, truncateToBoundary } from './message-text.ts';
 
 export interface InboxPreview {
   /** One-line preview, already prefixed ("You: …" / "Name: …"). */
@@ -32,6 +33,7 @@ export interface InboxPreview {
 export type InboxPreviewMap = Record<string, InboxPreview>;
 
 export const INBOX_PREVIEW_EVENT = 'voidchat-inbox-preview';
+export const INBOX_CLEAR_EVENT = 'voidchat-inbox-clear';
 const MAX_ENTRIES = 200;
 const MAX_TEXT = 140;
 
@@ -102,7 +104,8 @@ export function isOwnPreview(msg: PreviewMessage, me: PreviewIdentity): boolean 
 export function previewTextFor(msg: PreviewMessage, me: PreviewIdentity, showSender: boolean): string | null {
   if (msg.isDeleted) return null;
   let body = (msg.text || '').trim();
-  if (body.startsWith('[[SILENT]]')) body = body.slice('[[SILENT]]'.length).trim();
+  body = parsePrefixes(body).body.trim();
+  if (/^\[\[POLL:/.test(body)) body = '📊 Poll';
   const att = msg.attachment || msg.pendingAttachment || null;
   if (msg.isViewOnce) body = '👁 View once';
   else if (msg.isVoiceNote) body = `🎤 Voice message${msg.voiceDurationSec ? ` (${Math.round(msg.voiceDurationSec)}s)` : ''}`;
@@ -115,7 +118,7 @@ export function previewTextFor(msg: PreviewMessage, me: PreviewIdentity, showSen
     body = `📎 ${body}`;
   }
   if (!body) return null;
-  body = body.replace(/\s+/g, ' ').slice(0, MAX_TEXT);
+  body = truncateToBoundary(body.replace(/\s+/g, ' '), MAX_TEXT);
   if (isOwnPreview(msg, me)) return `You: ${body}`;
   return showSender && msg.senderName ? `${msg.senderName}: ${body}` : body;
 }
@@ -184,4 +187,14 @@ export function withServerSavedPreview(
   const local = map.saved;
   if (local && local.time >= server.time) return map;
   return { ...map, saved: { text: server.text, time: server.time, lastId: server.lastId, unread: local?.unread ?? 0 } };
+}
+
+/** Clear-history/delete-chat: drop the preview entirely (was: stale forever). */
+export function clearInboxPreview(username: string, entryKey: string): boolean {
+  if (!username.trim() || !entryKey) return false;
+  const map = loadInboxPreviews(username);
+  const had = entryKey in map;
+  if (had) { delete map[entryKey]; saveInboxPreviews(username, map); }
+  try { window.dispatchEvent(new CustomEvent(INBOX_CLEAR_EVENT, { detail: entryKey })); } catch { /* non-browser */ }
+  return had;
 }
