@@ -80,6 +80,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.19',
+    date: '18 December 2026',
+    notes: [
+      'Blocking now really stops a personal chat: after either person blocks the other, new messages, polls, reactions and edits no longer go through in that chat (you can still read history and delete your own messages)',
+      'Fake poll cards are blocked: typing a poll marker by hand no longer creates a poll-looking message — polls come only from the poll button',
+    ],
+  },
+  {
     version: '1.2.18',
     date: '18 December 2026',
     notes: [
