@@ -4,7 +4,7 @@ import { fakeState, req } from './do-fake.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 import { sanitizeInnerPayload } from '../src/hooks/payload-sanitize.ts';
 
-// v1.2.23 clear-history epoch: a peer offline during a clear must not
+// v1.2.24 clear-history epoch: a peer offline during a clear must not
 // resurrect cleared messages on reconnect / history_sync / preview.
 async function makeRoom() {
   const { state, map } = fakeState();

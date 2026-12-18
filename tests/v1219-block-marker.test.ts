@@ -64,15 +64,19 @@ describe('v1.2.22 block gate + poll marker', () => {
     expect((await history(r)).messages[0].plainText).toBe('hello');
   });
 
-  it('mid-text marker discussion and legit forward marker still post', async () => {
+  it('mid-text marker discussion posts; typed forward marker rejected (structured field instead)', async () => {
     const r = await room();
     expect((await r.fetch(req('/post', {
       headers: { 'X-Username': 'alice' },
-      body: { messageId: 'mid-msg-0000001', text: 'see [[POLL:x]] in the middle' },
+      body: { messageId: 'mid-msg-0000001', text: 'see [[POLL:x]] and [[FWD:Alice]] in the middle' },
     }))).status).toBe(200);
     expect((await r.fetch(req('/post', {
       headers: { 'X-Username': 'alice' },
       body: { messageId: 'fwd-msg-0000001', text: '[[FWD:Alice]] forwarded text' },
+    }))).status).toBe(400);
+    expect((await r.fetch(req('/post', {
+      headers: { 'X-Username': 'alice' },
+      body: { messageId: 'fwd-msg-0000002', text: 'forwarded text', forwardedFrom: 'Alice' },
     }))).status).toBe(200);
   });
 
@@ -86,10 +90,10 @@ describe('v1.2.22 block gate + poll marker', () => {
     expect(String(h.messages[h.messages.length - 1].plainText)).toMatch(/^\[\[POLL:/);
   });
 
-  it('version is 1.2.23 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.23'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.23"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.23');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.23'");
+  it('version is 1.2.24 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.24'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.24"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.24');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.24'");
   });
 });

@@ -12,8 +12,10 @@ describe('v1.2.17 message-text', () => {
     expect(parsePrefixes('plain')).toEqual({ silent: false, forwardedFrom: null, body: 'plain' });
   });
   it('forward overflow returns null, re-forward keeps original sender', () => {
-    expect(buildForward('Bob', 'x'.repeat(2000))).toBeNull();
-    expect(buildForward('Bob', '[[FWD:Alice]] hi')).toBe('[[FWD:Alice]] hi');
+    // Structured forward: no prefix overhead, body cap is the full 2000.
+    expect(buildForward('Bob', 'x'.repeat(2001))).toBeNull();
+    expect(buildForward('Bob', 'x'.repeat(2000))?.body).toHaveLength(2000);
+    expect(buildForward('Bob', '[[FWD:Alice]] hi')).toEqual({ forwardedFrom: 'Alice', body: 'hi' });
     expect(buildSilent('x'.repeat(1991))).toBeNull();
     expect(buildSilent('x'.repeat(1990))?.length).toBe(2000);
   });
@@ -34,10 +36,10 @@ describe('v1.2.17 message-text', () => {
     expect(read('src/utils/inbox-preview.ts')).toContain('clearInboxPreview');
     expect(read('worker/room-do.ts')).toContain('Message too long (2000 characters max)');
   });
-  it('version is 1.2.23 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.23'");
-    expect(read('package.json')).toContain('"version": "1.2.23"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.23');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.23'");
+  it('version is 1.2.24 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.24'");
+    expect(read('package.json')).toContain('"version": "1.2.24"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.24');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.24'");
   });
 });
