@@ -55,10 +55,10 @@ describe('v1.2.16 leave group / clear history / delete chat', () => {
     expect(modal).toContain('flex flex-wrap');
   });
 
-  it('version is 1.2.21 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.21'");
-    expect(read('package.json')).toContain('"version": "1.2.21"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.21');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.21'");
+  it('version is 1.2.22 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.22'");
+    expect(read('package.json')).toContain('"version": "1.2.22"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.22');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.22'");
   });
 });

@@ -4,7 +4,7 @@ import { fakeState, fakeWs, req } from './do-fake.ts';
 import { AuthDurableObject } from '../worker/auth-do.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 
-/** v1.2.21: WS block gate — HTTP writes froze after a block but an
+/** v1.2.22: WS block gate — HTTP writes froze after a block but an
  *  already-open socket kept relaying live E2E frames, and a blocked
  *  peer could fresh-join with the deterministic P-code. Plus PWA
  *  notifications via the service worker (Android constructor throws). */
@@ -37,7 +37,7 @@ async function setup() {
 
 const frames = (ws: ReturnType<typeof fakeWs>) => ws.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
 
-describe('v1.2.21 WS block gate', () => {
+describe('v1.2.22 WS block gate', () => {
   it('unblocked personal relay works; crafted private plainText is not stored', async () => {
     const { room, join, message, aliceToken, bobToken } = await setup();
     const alice = fakeWs(); const bob = fakeWs();
@@ -95,7 +95,7 @@ describe('v1.2.21 WS block gate', () => {
   });
 });
 
-describe('v1.2.21 PWA notification + touch targets', () => {
+describe('v1.2.22 PWA notification + touch targets', () => {
   it('notifications go through SW showNotification with constructor fallback', () => {
     const hook = readFileSync('src/hooks/useTabNotifications.ts', 'utf8');
     expect(hook).toContain('reg.showNotification');
@@ -105,10 +105,10 @@ describe('v1.2.21 PWA notification + touch targets', () => {
     expect(sw).toContain('openWindow');
   });
 
-  it('version is 1.2.21 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.21'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.21"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.21');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.21'");
+  it('version is 1.2.22 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.22'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.22"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.22');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.22'");
   });
 });

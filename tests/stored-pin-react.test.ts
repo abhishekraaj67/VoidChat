@@ -79,7 +79,7 @@ describe('stored pin/react/delete-for-me', () => {
 
   it('wiring: worker routes + client stored branches + meta frame', () => {
     const index = readFileSync(new URL('../worker/index.ts', import.meta.url), 'utf8');
-    expect(index).toContain('pin|react|delete-for-me');
+    expect(index).toContain('pin|pinned|react|delete-for-me');
     expect(index).toContain("access.kind === 'channel'");
     const hook = readFileSync(new URL('../src/hooks/useRoomSocket.ts', import.meta.url), 'utf8');
     expect(hook).toContain('pinStoredMessage(roomCode');
