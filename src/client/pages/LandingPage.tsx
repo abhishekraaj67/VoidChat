@@ -440,7 +440,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {entry.unread > 0 && (
                 <span data-unread-badge="true" aria-label={`${entry.unread} unread message${entry.unread === 1 ? '' : 's'}`} className={`shrink-0 min-w-[22px] h-[22px] px-1.5 rounded-full text-xs font-semibold flex items-center justify-center ${muted ? 'bg-[#3E546A] text-white' : 'bg-[#3390EC] text-white'}`}>{entry.unread > 99 ? '99+' : entry.unread}</span>
               )}
-              {pinned && entry.unread === 0 && <Pin className={`w-4 h-4 shrink-0 rotate-45 ${isSel ? 'text-white/85' : 'text-[#5D7285]'}`} aria-label="Pinned" />}
+              {pinned && entry.unread === 0 && <Pin className={`w-4 h-4 shrink-0 rotate-45 ${isSel ? 'text-white/85' : 'text-[#8B9BAB]'}`} aria-label="Pinned" />}
             </span>
           </span>
         </button>
@@ -736,11 +736,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </span>
               </button>
             </div>
-            <div className="mt-auto px-5 py-4 flex items-center justify-between text-[13px] text-[#5D7285] border-t border-black/30">
+            <div className="mt-auto px-5 py-4 flex items-center justify-between text-[13px] text-[#8B9BAB] border-t border-black/30">
               <div className="leading-tight">
                 <div className="font-semibold text-[#8B9BAB]">VoidChat</div>
                 <button type="button" onClick={() => { setInfoSection('updates'); setDrawerOpen(false); }}
-                  className="text-xs text-[#5D7285] hover:underline cursor-pointer text-left">Version {APP_VERSION} – About</button>
+                  className="text-xs text-[#8B9BAB] hover:underline cursor-pointer text-left">Version {APP_VERSION} – About</button>
               </div>
               <button type="button" onClick={() => { void logout().finally(() => window.location.reload()); }}
                 className="text-rose-400 hover:underline cursor-pointer text-xs">Log Out</button>
