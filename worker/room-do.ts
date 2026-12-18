@@ -541,6 +541,15 @@ export class RoomDurableObject {
       return new Response(JSON.stringify({ ok: true, closed }), { headers: { 'Content-Type': 'application/json' } });
     }
 
+    if (url.pathname === '/allowed-users') {
+      // Internal only: the worker calls this on the DO stub to find a
+      // personal chat's peer for the block gate. It is deliberately not
+      // in the public /api/rooms/:code/<action> allowlist.
+      return new Response(JSON.stringify({ allowedUsers: this.allowedUsers || [] }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
     if (url.pathname === '/info') {
       if (!this.isInitialized() || this.isExpired()) {
         return new Response(
@@ -637,6 +646,13 @@ export class RoomDurableObject {
       const rawText = typeof b.text === 'string' ? b.text.trim() : '';
       if (rawText.length > 2000) return new Response(JSON.stringify({ error: 'Message too long (2000 characters max)' }), { status: 413, headers: { 'Content-Type': 'application/json' } });
       const text = rawText;
+      // Marker spoofing: [[POLL:id]] is created only by the server
+      // (/poll below); a user-typed one would render as a fake poll
+      // card. Anchored + case-sensitive to match the renderer exactly,
+      // so discussing the marker mid-text stays allowed.
+      if (/^\[\[POLL:/.test(text)) {
+        return new Response(JSON.stringify({ error: 'Polls are created with the poll button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
       // Cloud storage: file/voice/photo stored server-side in chunks so it
       // delivers with nobody online (Telegram cloud model).
       const att = (b.attachment && typeof b.attachment === 'object') ? b.attachment as Record<string, unknown> : null;
@@ -726,6 +742,9 @@ export class RoomDurableObject {
       const action = url.pathname === '/delete-message' ? 'delete' as const : 'edit' as const;
       const newText = typeof b.text === 'string' ? b.text.trim() : '';
       if (action === 'edit' && newText.length > 2000) return new Response(JSON.stringify({ error: 'Message too long (2000 characters max)' }), { status: 413, headers: { 'Content-Type': 'application/json' } });
+      if (action === 'edit' && /^\[\[POLL:/.test(newText)) {
+        return new Response(JSON.stringify({ error: 'Polls are created with the poll button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
       if (action === 'edit' && !newText) {
         return new Response(JSON.stringify({ error: 'Text required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
@@ -1615,7 +1634,9 @@ export class RoomDurableObject {
             recipientId: msg.recipientId || null,
             iv: msg.iv,
             ciphertext: msg.ciphertext,
-            plainText: msg.plainText || null,
+            // Never let a typed [[POLL: marker resurrect as a fake
+            // poll card from stored history (live relay is E2E).
+            plainText: typeof msg.plainText === 'string' && /^\[\[POLL:/.test(msg.plainText) ? null : (msg.plainText || null),
             timestamp: msg.timestamp,
             storedAt: Date.now(),
           });

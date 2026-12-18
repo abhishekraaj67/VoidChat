@@ -638,6 +638,44 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         if (access.known && (action === 'post' || action === 'poll') && !access.canPost) {
           return new Response(JSON.stringify({ error: 'Only admins/the channel owner can post here' }), { status: 403, headers: gateHeaders });
         }
+        // Block gate (personal chats): opening a chat checks blocks,
+        // but an already-open chat kept accepting posts after a block.
+        // Freeze visible writes (post/poll/vote/edit/pin/react) when
+        // either side has blocked the other; history and deleting your
+        // own messages stay available. Group behaviour is unchanged.
+        if (/^P[0-9A-F]{11}$/.test(roomCode) &&
+            (action === 'post' || action === 'poll' || action === 'poll-vote' ||
+             action === 'edit-message' || action === 'pin' || action === 'react')) {
+          const me = auth.username.toLowerCase();
+          let peer = '';
+          try {
+            const auRes = await roomStub.fetch(new Request('https://do/allowed-users'));
+            const au = (await auRes.json().catch(() => ({}))) as { allowedUsers?: unknown };
+            const list = Array.isArray(au.allowedUsers)
+              ? au.allowedUsers.filter((u): u is string => typeof u === 'string').map((u) => u.toLowerCase())
+              : [];
+            peer = list.find((u) => u !== me) || '';
+          } catch (err) {
+            console.error(JSON.stringify({ level: 'error', event: 'personal_block_gate_failed', error: String(err) }));
+            return new Response(JSON.stringify({ error: 'Could not send. Please retry.' }), { status: 503, headers: gateHeaders });
+          }
+          if (peer) {
+            let peerBlockedMe = false;
+            try {
+              const accounts = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
+              const exRes = await accounts.fetch(new Request(`https://do/exists?u=${encodeURIComponent(peer)}`));
+              const ex = (await exRes.json().catch(() => ({}))) as { blocked?: unknown };
+              peerBlockedMe = Array.isArray(ex.blocked) &&
+                ex.blocked.some((u) => typeof u === 'string' && u.toLowerCase() === me);
+            } catch (err) {
+              console.error(JSON.stringify({ level: 'error', event: 'personal_block_gate_failed', error: String(err) }));
+              return new Response(JSON.stringify({ error: 'Could not send. Please retry.' }), { status: 503, headers: gateHeaders });
+            }
+            if ((auth.blocked || []).some((u) => u.toLowerCase() === peer) || peerBlockedMe) {
+              return new Response(JSON.stringify({ error: 'Chat unavailable' }), { status: 403, headers: gateHeaders });
+            }
+          }
+        }
         const roomBody = request.method === 'POST' ? await readBodyCapped(request, action === 'post' ? 6 * 1024 * 1024 : 64 * 1024) : undefined;
         if (roomBody === null) return tooLarge(gateHeaders);
         const doResponse = await roomStub.fetch(new Request(`https://do/${action}${action === 'attachment' || action === 'history' ? url.search : ''}`, {
