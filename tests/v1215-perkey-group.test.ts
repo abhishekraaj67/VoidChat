@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { makeAuth, req } from './do-fake.ts';
 import { sessionStorageKey } from '../worker/auth-do.ts';
 
-// v1.2.15 per-key queue slice-3: /groups/join, /groups/manage run on
+// v1.2.16 per-key queue slice-3: /groups/join, /groups/manage run on
 // group:<id> and /channels/subscribe on channel:<id> instead of the
 // single global queue. Same-record ops stay serialized (join vs ban
 // order), different records no longer block each other, and a legacy
@@ -18,7 +18,7 @@ async function setup() {
   return { auth, map, signup, alice, group };
 }
 
-describe('v1.2.15 per-key group/channel queues', () => {
+describe('v1.2.16 per-key group/channel queues', () => {
   it('concurrent joins to the same group lose nobody', async () => {
     const { auth, signup, alice, group } = await setup();
     const users = await Promise.all(['bob', 'carol', 'dave', 'erin', 'frank'].map((u) => signup(u)));
@@ -80,10 +80,10 @@ describe('v1.2.15 per-key group/channel queues', () => {
     expect(src).toContain('GC stays global-only');
   });
 
-  it('version is 1.2.15 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.15'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.15"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.15');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.15'");
+  it('version is 1.2.16 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.16'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.16"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.16');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.16'");
   });
 });

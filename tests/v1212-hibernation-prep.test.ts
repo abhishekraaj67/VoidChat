@@ -5,7 +5,7 @@ import { RoomDurableObject } from '../worker/room-do.ts';
 import { toAttachment } from '../worker/session-attachment.ts';
 import worker from '../worker/index.ts';
 
-// v1.2.15: WS hibernation prep slice 2 — do-fake hibernation surface,
+// v1.2.16: WS hibernation prep slice 2 — do-fake hibernation surface,
 // ensureSessions() wake rebuild (merge-only, garbage/pre-join skipped,
 // auto-response timestamp wins for lastSeen), join-time attachment.
 // Prod behaviour unchanged: no acceptWebSocket call sites yet, so
@@ -34,7 +34,7 @@ async function seededRoom() {
   return fake;
 }
 
-describe('v1.2.15 hibernation wake rebuild', () => {
+describe('v1.2.16 hibernation wake rebuild', () => {
   it('rebuilds sessions from attachments on wake: info count + evict work', async () => {
     const fake = await seededRoom();
     const alice = fakeWs();
@@ -94,12 +94,12 @@ describe('v1.2.15 hibernation wake rebuild', () => {
     const src = readFileSync('worker/room-do.ts', 'utf8');
     expect(src).toContain('serializeAttachment?.(toAttachment(session))');
     expect(src).toContain('ensureSessions()');
-    // Atomic migration shipped in v1.2.15 (see v1213 tests).
+    // Atomic migration shipped in v1.2.16 (see v1213 tests).
     expect(src).toContain('state.acceptWebSocket');
   });
 });
 
-describe('v1.2.15 auth fail-closed on exception', () => {
+describe('v1.2.16 auth fail-closed on exception', () => {
   it('Auth DO throw on a verifyAuth route = 401, never 500', async () => {
     const env = {
       ACCOUNTS: {
@@ -121,7 +121,7 @@ describe('v1.2.15 auth fail-closed on exception', () => {
   });
 });
 
-describe('v1.2.15 light + layout fixes', () => {
+describe('v1.2.16 light + layout fixes', () => {
   it('link card uses flippable surface, deleted sender uses tc-sender-name', () => {
     const chat = readFileSync('src/client/components/ChatArea.tsx', 'utf8');
     expect(chat).not.toContain('bg-black/25');
@@ -138,10 +138,10 @@ describe('v1.2.15 light + layout fixes', () => {
     expect(panel).toContain('shrink-0 whitespace-nowrap');
   });
 
-  it('version is 1.2.15 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.15'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.15"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.15');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.15'");
+  it('version is 1.2.16 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.16'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.16"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.16');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.16'");
   });
 });

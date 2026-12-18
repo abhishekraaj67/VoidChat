@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
-describe('v1.2.15 UI feedback batch', () => {
+describe('v1.2.16 UI feedback batch', () => {
   it('poll create explains missing question/options instead of dead-click', () => {
     const s = read('src/client/components/MessageInput.tsx');
     expect(s).toContain('Add a question first.');
@@ -42,10 +42,10 @@ describe('v1.2.15 UI feedback batch', () => {
     expect(s).toContain("showNote('Poll could not be created");
     expect(s).toContain('5000');
   });
-  it('version is 1.2.15 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.15'");
-    expect(read('package.json')).toContain('"version": "1.2.15"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.15');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.15'");
+  it('version is 1.2.16 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.16'");
+    expect(read('package.json')).toContain('"version": "1.2.16"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.16');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.16'");
   });
 });
