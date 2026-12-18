@@ -19,7 +19,7 @@ import { formatCallDuration } from '../../utils/format.ts';
 import { clearChatHistory, createPoll, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, type HistoryEntry } from '../../services/api.ts';
 import { recordInboxPreview, clearInboxUnread, clearInboxPreview, previewTextFor } from '../../utils/inbox-preview.ts';
 import { isEntryMuted } from '../../utils/mute.ts';
-import { buildForward, parsePrefixes } from '../../utils/message-text.ts';
+import { buildForward, displayParts, SILENT_PREFIX } from '../../utils/message-text.ts';
 
 interface ChatRoomPageProps {
   roomCode: string;
@@ -148,7 +148,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       // Scroll-loaded older pages prepend unseen ids with old
       // timestamps: history, not new messages — never notify for them.
       const isOldHistory = historySeededAtRef.current > 0 && item.timestamp < historySeededAtRef.current - 60_000;
-      if (!seeding && !isOldHistory && !muted && !blockedParticipantIds.has(item.senderId) && !parsePrefixes(item.text || '').silent) notifyIncomingMessage();
+      if (!seeding && !isOldHistory && !muted && !blockedParticipantIds.has(item.senderId) && !displayParts(item.text || '', item.forwardedFrom).silent) notifyIncomingMessage();
     }
     // Cap the seen set (oldest first) so long rooms don't leak memory.
     if (seenIncomingIdsRef.current.size > 2000) {
@@ -298,7 +298,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       .filter((p) => !loadedIds.has(p.messageId) && !timelineIds.has(p.messageId) && !blockedParticipantIds.has(p.senderId))
       .map((p): ChatMessage => ({
         kind: 'message', id: p.messageId, senderId: p.senderId, senderName: p.senderName,
-        text: p.plainText ?? undefined, timestamp: p.timestamp, isPinned: true,
+        text: p.plainText ?? undefined, timestamp: p.timestamp, isPinned: true, forwardedFrom: p.forwardedFrom,
         pendingAttachment: p.attachment ?? undefined,
       } as ChatMessage));
     return [...extra, ...loaded].sort((a, b) => a.timestamp - b.timestamp);
@@ -329,7 +329,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       messageId: msg.id,
       senderId: msg.senderId,
       senderName: msg.senderName,
-      snippet: msg.text?.slice(0, 100),
+      snippet: displayParts(msg.text || '', msg.forwardedFrom).body.slice(0, 100),
       isFile: Boolean(msg.attachment),
       fileName: msg.attachment?.name,
       isViewOnce: msg.isViewOnce,
@@ -338,9 +338,13 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   };
 
   const handleEdit = (msg: ChatMessage) => {
+    // Edit the body only: the forward label lives in the structured
+    // field (legacy prefix migrates server-side on save). The silent
+    // marker stays visible so saving does not silently un-silence.
+    const parts = displayParts(msg.text || '', msg.forwardedFrom);
     setEditingMessage({
       id: msg.id,
-      text: msg.text || '',
+      text: (parts.silent ? SILENT_PREFIX : '') + parts.body,
     });
     setReplyingTo(null);
   };
@@ -413,9 +417,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       if (forwardIntentRef.current.key !== key) {
         forwardIntentRef.current = { key, messageId: `fwd-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`}` };
       }
-      const fwdText = buildForward(forwardMsg.senderName, forwardMsg.text);
-      if (!fwdText) { setForwardNote('This message is too long to forward — it was not sent, so nothing gets cut off.'); return; }
-      await postStoredMessage(code, { messageId: forwardIntentRef.current.messageId, senderId: participantId, senderName: displayName, text: fwdText, timestamp: Date.now() });
+      const fwd = buildForward(forwardMsg.senderName, forwardMsg.text, forwardMsg.forwardedFrom);
+      if (!fwd) { setForwardNote('This message cannot be forwarded as text — it was not sent, so nothing gets cut off.'); return; }
+      await postStoredMessage(code, { messageId: forwardIntentRef.current.messageId, senderId: participantId, senderName: displayName, text: fwd.body, forwardedFrom: fwd.forwardedFrom, timestamp: Date.now() });
       if (gen !== forwardGen.current) return;
       showNote(`Forwarded to ${t.label.replace(/^\S+ /, '')} ✓`);
       forwardTimer.current = window.setTimeout(() => { if (gen === forwardGen.current) setForwardMsg(null); }, 900);
