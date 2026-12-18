@@ -248,6 +248,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   </select>
                 </label>
               </div>
+              <p className="text-xs text-[#8B9BAB]">Saved preference — not enforced yet. People in a chat with you can still see when you are online in that chat. Your photo and bio are currently visible only to you.</p>
               <button type="button" onClick={save} disabled={saving} className="w-full bg-[#3390EC] hover:brightness-95 rounded-xl py-2.5 text-sm font-medium cursor-pointer disabled:opacity-60">{saving ? 'Saving…' : 'Save privacy'}</button>
               <div className="pt-2 border-t border-black/30">
                 <h3 className="text-sm font-medium mb-1">Blocked users</h3>

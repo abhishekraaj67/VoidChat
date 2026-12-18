@@ -76,11 +76,21 @@ const PRIVACY: string[] = [
   '2FA recovery codes: only hashes are stored on the server; plain codes are shown once for you to save offline.',
   'What is stored: account profile, group/channel membership, cloud chat history/attachments, and active sessions. Expired ad-hoc rooms purge their chatlogs automatically.',
   'Chat list preview: the last message of a chat you opened on this device is saved only on this device (to show in the list) and is cleared on logout. Saved Messages is the one exception — its last note is fetched from the server (where it is already stored) so the preview is right on every device.',
+  'Last seen / profile photo settings in Settings are saved preferences that are not enforced yet: people in a chat with you can see when you are online in that chat, and your photo and bio are currently visible only to you.',
   'Ads & tracking: VoidChat runs zero ads and never sells user data.',];
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
-    version: '1.2.21',
+    version: '1.2.22',
+    date: '18 December 2026',
+    notes: [
+      'Pinned bar now shows every pinned message in the chat, even older ones you have not scrolled to — tapping one loads older history and jumps to it',
+      'Light mode no longer flashes dark on app start',
+      'Honest privacy note: last-seen/photo settings are saved but not enforced yet; after a block, the blocked person also cannot delete messages in that personal chat',
+    ],
+  },
+  {
+    version: '1.2.22',
     date: '18 December 2026',
     notes: [
       'Block now also stops live messages and typing in an already-open personal chat, and a blocked person cannot rejoin it',
