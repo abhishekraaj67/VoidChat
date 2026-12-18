@@ -601,7 +601,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {creating && (
           <form onSubmit={make} className="p-3 border-t border-black/40">
             <div className="flex gap-2">
-              <input autoFocus value={newName} onChange={(e) => { setNewName(e.target.value); createRequestRef.current = ''; }}
+              <input autoFocus value={newName} maxLength={60} onChange={(e) => { setNewName(e.target.value); createRequestRef.current = ''; }}
                 placeholder={creating === 'group' ? 'Group name' : 'Channel name'} aria-label={creating === 'group' ? 'Group name' : 'Channel name'}
                 className="flex-1 min-w-0 bg-[#242F3D] rounded-full px-4 py-2.5 outline-none text-sm placeholder:text-[#8B9BAB]" />
               <button type="submit" disabled={createBusy} className="shrink-0 whitespace-nowrap bg-[#3390EC] hover:brightness-95 disabled:opacity-50 text-white font-medium text-sm rounded-full px-4 cursor-pointer">Create</button>
