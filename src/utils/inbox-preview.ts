@@ -17,7 +17,7 @@
  * never shows the previous account's previews.
  */
 import { safeGet, safeSet } from './storage.ts';
-import { parsePrefixes, truncateToBoundary } from './message-text.ts';
+import { displayParts, truncateToBoundary } from './message-text.ts';
 
 export interface InboxPreview {
   /** One-line preview, already prefixed ("You: …" / "Name: …"). */
@@ -89,6 +89,7 @@ export interface PreviewMessage {
   voiceDurationSec?: number;
   attachment?: { name: string; type: string } | null;
   pendingAttachment?: { name: string; type: string } | null;
+  forwardedFrom?: string | null;
 }
 
 export interface PreviewIdentity { id: string; name: string }
@@ -104,7 +105,7 @@ export function isOwnPreview(msg: PreviewMessage, me: PreviewIdentity): boolean 
 export function previewTextFor(msg: PreviewMessage, me: PreviewIdentity, showSender: boolean): string | null {
   if (msg.isDeleted) return null;
   let body = (msg.text || '').trim();
-  body = parsePrefixes(body).body.trim();
+  body = displayParts(body, msg.forwardedFrom).body.trim();
   if (/^\[\[POLL:/.test(body)) body = '📊 Poll';
   const att = msg.attachment || msg.pendingAttachment || null;
   if (msg.isViewOnce) body = '👁 View once';

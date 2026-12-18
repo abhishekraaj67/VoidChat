@@ -1,5 +1,7 @@
 export const SILENT_PREFIX = '[[SILENT]]';
 export const MAX_MESSAGE_UNITS = 2000;
+/** Forwarded-from names are account/display names: same cap as senderName. */
+export const MAX_FORWARDED_FROM = 60;
 export interface ParsedPrefixes { silent: boolean; forwardedFrom: string | null; body: string }
 /** Strip one silent + one forward marker in either order (legacy wire format). */
 export function parsePrefixes(text: string): ParsedPrefixes {
@@ -12,12 +14,81 @@ export function parsePrefixes(text: string): ParsedPrefixes {
   }
   return { silent, forwardedFrom, body };
 }
-/** Forward wire text, or null when it would overflow (never silently cut the tail). Re-forward keeps the original sender. */
-export function buildForward(senderName: string, text: string): string | null {
-  const parsed = parsePrefixes(text);
-  const from = parsed.forwardedFrom || senderName;
-  const out = `[[FWD:${from}]] ${parsed.body}`;
-  return out.length <= MAX_MESSAGE_UNITS ? out : null;
+/**
+ * Structured forwarded-from (FWD migration): new stored messages carry
+ * `forwardedFrom` as a field, never as a `[[FWD:name]]` text prefix, so
+ * typing the marker cannot spoof the "Forwarded from" label.
+ * Tri-state everywhere the field travels:
+ * - string: forwarded, this is the claimed origin name (sanitized).
+ * - null: new-era message, definitely not forwarded — any `[[FWD:` in
+ *   the text is literal user text and renders as-is.
+ * - undefined: legacy message from before the field existed — fall back
+ *   to parsing the old text prefix so old forwards still render.
+ */
+export type ForwardedFrom = string | null | undefined;
+/** Clean a claimed origin name, or null when it is not a usable name. */
+export function sanitizeForwardedFrom(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!cleaned || Array.from(cleaned).length > MAX_FORWARDED_FROM) return null;
+  return cleaned;
+}
+/** Normalize an untrusted wire/storage value to the tri-state above:
+ * a valid name stays, explicit null stays null, anything else (absent
+ * legacy field, garbage) is undefined = legacy/unknown. */
+export function normalizeForwardedFrom(value: unknown): ForwardedFrom {
+  if (value === null) return null;
+  return sanitizeForwardedFrom(value) ?? undefined;
+}
+/**
+ * Display parts for one message. Structured era (forwardedFrom is a
+ * string or null): label comes only from the field; only the silent
+ * prefix is stripped from the body (silent stays a prefix — typing it
+ * is the same choice as the silent-send button, no attribution harm).
+ * Legacy (undefined): old prefix parsing, both marker orders.
+ */
+export function displayParts(text: string, forwardedFrom: ForwardedFrom): ParsedPrefixes {
+  const raw = text || '';
+  if (forwardedFrom === undefined) return parsePrefixes(raw);
+  const silent = raw.startsWith(SILENT_PREFIX);
+  return {
+    silent,
+    forwardedFrom: sanitizeForwardedFrom(forwardedFrom),
+    body: silent ? raw.slice(SILENT_PREFIX.length) : raw,
+  };
+}
+/**
+ * True when plain text starts with a typed forward marker (either
+ * marker order the legacy renderer would honour). Server rejects this
+ * on new posts/edits like the poll marker; mid-text discussion of the
+ * marker stays allowed.
+ */
+export function hasTypedForwardMarker(text: string): boolean {
+  const raw = text || '';
+  const rest = raw.startsWith(SILENT_PREFIX) ? raw.slice(SILENT_PREFIX.length) : raw;
+  return /^\[\[FWD:/.test(rest);
+}
+export interface ForwardPayload { forwardedFrom: string; body: string }
+/**
+ * Build a structured forward, or null when the body would overflow
+ * (never silently cut the tail). Re-forward keeps the original sender:
+ * structured field first, then the legacy text prefix, then the
+ * immediate sender. A forwarded poll forwards its question text, not
+ * the poll marker (the poll itself lives in the source room).
+ */
+export function buildForward(
+  senderName: string,
+  text: string,
+  existingForwardedFrom?: ForwardedFrom,
+): ForwardPayload | null {
+  const parsed = displayParts(text, existingForwardedFrom);
+  const from = sanitizeForwardedFrom(parsed.forwardedFrom) || sanitizeForwardedFrom(senderName);
+  if (!from) return null;
+  let body = parsed.body;
+  const poll = body.match(/^\[\[POLL:[A-Za-z0-9_-]{1,64}\]\]\s?([\s\S]*)$/);
+  if (poll) body = poll[1];
+  if (!body.trim() || body.length > MAX_MESSAGE_UNITS) return null;
+  return { forwardedFrom: from, body };
 }
 export function buildSilent(text: string): string | null {
   const out = SILENT_PREFIX + text;
