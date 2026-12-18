@@ -106,6 +106,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [storyPhotoError, setStoryPhotoError] = useState(false);
   const [storyComposeOpen, setStoryComposeOpen] = useState(false);
   const [storyText, setStoryText] = useState('');
+  const [storyError, setStoryError] = useState('');
   const [storyBusy, setStoryBusy] = useState(false);
   const [groups, setGroups] = useState<ChatGroup[]>([]);
   const [channels, setChannels] = useState<ChatChannel[]>([]);
@@ -365,6 +366,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   };
   const addStory = () => {
     setError('');
+    setStoryError('');
     setStoryText('');
     setStoryComposeOpen(true);
   };
@@ -376,7 +378,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     postStory(clean)
       .then(() => listStories().then(setStories))
       .then(() => { setStoryText(''); setStoryComposeOpen(false); })
-      .catch(() => setError('Could not post story — try again.'))
+      .catch(() => setStoryError('Could not post story — try again.'))
       .finally(() => setStoryBusy(false));
   };
   const toggleNight = () => {
@@ -815,6 +817,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <button type="button" aria-label="Close add story" onClick={() => setStoryComposeOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
             <form onSubmit={submitStory} className="space-y-3">
+              {storyError && <p role="alert" className="text-sm text-red-400">{storyError}</p>}
               <textarea
                 autoFocus
                 rows={4}

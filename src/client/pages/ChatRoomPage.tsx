@@ -384,9 +384,9 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     if (prev.key !== key || Date.now() - prev.at > 60_000) {
       pollIntentRef.current = { key, at: Date.now(), requestId: globalThis.crypto?.randomUUID?.() || `poll-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` };
     }
-    createPoll(roomCode, question, options, displayName, participantId, pollIntentRef.current.requestId)
-      .then(() => showNote(''))
-      .catch(() => showNote('Poll could not be created — try again.'));
+    return createPoll(roomCode, question, options, displayName, participantId, pollIntentRef.current.requestId)
+      .then(() => { showNote(''); return true; })
+      .catch(() => { showNote('Poll could not be created — try again.'); return false; });
   }, [roomCode, displayName, participantId, showNote]);
 
   const handleOpenViewOnce = (imageUrl: string, senderName: string, messageId: string) => {
