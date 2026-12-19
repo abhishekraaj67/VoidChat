@@ -254,6 +254,10 @@ export function useRoomSocket({
   const [maxParticipants, setMaxParticipants] = useState<number>(2);
   const [disappearingTtlMs, setDisappearingTtlState] = useState<number>(0);
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  // False until the first stored-history fetch settles: the chat must
+  // never claim "No messages yet" while history is still loading
+  // (Abhishek real-user bug, 2026-12-19 evening).
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   const [loadingOlderHistory, setLoadingOlderHistory] = useState(false);
   const [callState, setCallStateState] = useState<CallState>('idle');
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
@@ -375,6 +379,7 @@ export function useRoomSocket({
       the broadcast echo alone left the initiator's timeline stale). */
   const clearTimelineLocally = useCallback(() => {
     setTimeline([]);
+    setHistoryLoaded(true);
     historyCursorRef.current = null;
     setHasMoreHistory(false);
     seenMessageIdsRef.current.clear();
@@ -448,6 +453,7 @@ export function useRoomSocket({
     historyLoadingRef.current = false;
     setHasMoreHistory(false);
     setLoadingOlderHistory(false);
+    setHistoryLoaded(false);
     setErrorBannerState(null);
     setDisappearingTtl(0);
     unverifiedWarnedRef.current.clear();
@@ -1858,6 +1864,10 @@ export function useRoomSocket({
     let cancelled = false;
     historyCursorRef.current = null;
     setHasMoreHistory(false);
+    setHistoryLoaded(false);
+    // A hung fetch must not leave a permanent loading state: after
+    // 12s the empty state may show; a late page still ingests.
+    const settleTimer = setTimeout(() => { if (!cancelled) setHistoryLoaded(true); }, 12000);
     void (async () => {
       try {
         let page = await getRoomHistory(roomCode, { limit: HISTORY_PAGE_SIZE });
@@ -1875,8 +1885,9 @@ export function useRoomSocket({
           added = ingestHistoryPage(page.messages, roomCode, page.historyEpoch);
         }
       } catch { /* ad-hoc/private room without stored history */ }
+      finally { if (!cancelled) setHistoryLoaded(true); }
     })();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; clearTimeout(settleTimer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode]);
 
@@ -2411,8 +2422,12 @@ export function useRoomSocket({
   const missingKeyPeerIds = otherParticipants
     .map((p) => p.id)
     .filter((id) => !(crypto.peerIds as string[]).includes(id));
+  // Stored (cloud) chats post over HTTP with optimistic bubble +
+  // failed/retry state, so the composer must not wait for the socket:
+  // typing/sending works the moment the chat opens, even while the
+  // live connection is still connecting or reconnecting.
   const isReadyToSend = storedChat
-    ? status === 'connected'
+    ? true
     : status === 'connected' && otherParticipants.length > 0 && missingKeyPeerIds.length === 0;
 
   return {
@@ -2422,6 +2437,7 @@ export function useRoomSocket({
     participants,
     timeline,
     hasMoreHistory,
+    historyLoaded,
     loadingOlderHistory,
     loadOlderHistory,
     clearTimelineLocally,
