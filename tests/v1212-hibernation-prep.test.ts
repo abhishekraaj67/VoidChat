@@ -138,10 +138,10 @@ describe('v1.2.16 light + layout fixes', () => {
     expect(panel).toContain('shrink-0 whitespace-nowrap');
   });
 
-  it('version is 1.2.30 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.30'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.30"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.30');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.30'");
+  it('version is 1.2.32 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.32'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.32"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.32');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.32'");
   });
 });
