@@ -82,6 +82,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     participants,
     timeline,
     hasMoreHistory,
+    historyLoaded,
     loadingOlderHistory,
     loadOlderHistory,
     clearTimelineLocally,
@@ -612,15 +613,18 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [callActive, callMinimized, isLeaveConfirmOpen, isSearchOpen, viewOnceData, replyingTo, editingMessage, forwardMsg, closeForward]);
 
-  const isInputDisabled = status !== 'connected' || !isReadyToSend || roomExpired;
+  // Stored chats send over HTTP (isReadyToSend), so only the
+  // encrypted route waits for the socket; a stored composer is
+  // usable immediately on open instead of showing Connecting...
+  const isInputDisabled = roomExpired || !isReadyToSend;
   let disabledReason: string | undefined;
   if (roomExpired) {
     disabledReason = 'This chat is no longer available.';
-  } else if (status === 'connecting') {
+  } else if (!storedChat && status === 'connecting') {
     disabledReason = 'Connecting...';
-  } else if (status === 'reconnecting') {
+  } else if (!storedChat && status === 'reconnecting') {
     disabledReason = 'Reconnecting...';
-  } else if (status === 'disconnected') {
+  } else if (!storedChat && status === 'disconnected') {
     disabledReason = 'You are offline';
   } else if (!isReadyToSend) {
     disabledReason = missingKeyCount > 0
@@ -826,7 +830,8 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             onRetry={retrySendMessage}
             onRetryAttachment={retryAttachmentLoad}
             onBlockSender={blockParticipant}
-            suppressEmptyState={false}
+            suppressEmptyState={!historyLoaded}
+            historyLoading={!historyLoaded}
             chatKind={chatKind}
             chatTitle={chatTitle}
             roomCode={roomCode}
