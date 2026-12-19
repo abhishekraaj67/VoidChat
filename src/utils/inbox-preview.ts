@@ -301,16 +301,16 @@ export function clearInboxUnread(username: string, entryKey: string): boolean {
   return saveOnePreview(username, entryKey, { ...prev, unread: 0 });
 }
 
-export interface ServerPreviewSeed { text: string; time: number; lastId: string }
+export interface ServerPreviewSeed { text: string; time: number; lastId: string; unread?: number }
 
 /**
  * Merge server inbox seeds into the device-local map for display:
  * whichever is newer wins per chat, so a message from another device
  * (or a chat never opened here) shows up, and a fresher local preview
- * is never clobbered by a stale server read. The local unread badge
- * is preserved — the server has no read marker, so it must not invent
- * or clear unread. Pure — does not persist (the local record is
- * written when the chat is actually opened on this device).
+ * is never clobbered by a stale server read. Unread comes from the
+ * server read marker when the seed carries it (v1.2.30, so reading on
+ * one device clears the badge everywhere); without it the local badge
+ * is preserved, never invented. Pure — does not persist.
  */
 export function withServerInboxPreviews(
   map: InboxPreviewMap,
@@ -320,9 +320,10 @@ export function withServerInboxPreviews(
   for (const [key, seed] of Object.entries(server)) {
     if (!seed || !seed.text || !seed.time) continue;
     const local = out[key];
-    if (local && local.time >= seed.time) continue;
+    if (local && local.time > seed.time) continue;
     if (out === map) out = { ...map };
-    out[key] = { text: seed.text, time: seed.time, lastId: seed.lastId, unread: local?.unread ?? 0 };
+    out[key] = { text: seed.text, time: seed.time, lastId: seed.lastId,
+      unread: typeof seed.unread === 'number' ? seed.unread : (local?.unread ?? 0) };
   }
   return out;
 }
