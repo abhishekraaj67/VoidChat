@@ -172,8 +172,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   useEffect(() => {
     let alive = true;
     const refresh = () => {
-      // Focus can fire in bursts; one summary read per 15s is plenty.
-      if (Date.now() - inboxFetchAtRef.current < 15000) return;
+      // Focus can fire in bursts; one summary read per 3s is plenty.
+      // (Was 15s — unread badges felt stuck long after opening a chat,
+      // Abhishek 2026-12-19.)
+      if (Date.now() - inboxFetchAtRef.current < 3000) return;
       inboxFetchAtRef.current = Date.now();
       getInboxPreviews(openedPersonalRef.current).then(({ previews, personalPeers }) => {
         if (!alive) return;
@@ -191,7 +193,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     };
     refresh();
     window.addEventListener('focus', refresh);
-    return () => { alive = false; window.removeEventListener('focus', refresh); };
+    // Returning to the list (chat closed / tab visible again) must
+    // re-read the summary at once so cleared unread badges and fresh
+    // previews show immediately, not on the next window focus.
+    const onVisible = () => { if (!document.hidden) refresh(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener(INBOX_PREVIEW_EVENT, refresh);
+    return () => {
+      alive = false;
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener(INBOX_PREVIEW_EVENT, refresh);
+    };
   }, [username]);
   useEffect(() => {
     const reload = () => {

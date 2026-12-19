@@ -322,8 +322,17 @@ export function withServerInboxPreviews(
     const local = out[key];
     if (local && local.time > seed.time) continue;
     if (out === map) out = { ...map };
+    // Same latest message on both sides: the smaller unread wins.
+    // A badge cleared by opening the chat here (local 0) must not be
+    // resurrected by a stale server seed fetched before the read
+    // marker landed, and a badge cleared on another device (seed 0)
+    // must clear here too. (Abhishek 2026-12-19: unread tick bahut
+    // der baad update ho raha tha.)
+    const sameLatest = local && local.time === seed.time && local.lastId === seed.lastId;
     out[key] = { text: seed.text, time: seed.time, lastId: seed.lastId,
-      unread: typeof seed.unread === 'number' ? seed.unread : (local?.unread ?? 0) };
+      unread: typeof seed.unread === 'number'
+        ? (sameLatest ? Math.min(seed.unread, local.unread) : seed.unread)
+        : (local?.unread ?? 0) };
   }
   return out;
 }

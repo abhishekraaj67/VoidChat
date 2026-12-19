@@ -82,6 +82,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.33',
+    date: '19 December 2026',
+    notes: [
+      'Unread badge now clears the moment you open the chat — it no longer stays stuck or updates late after you come back to the chat list',
+    ],
+  },
+  {
     version: '1.2.32',
     date: '19 December 2026',
     notes: [
