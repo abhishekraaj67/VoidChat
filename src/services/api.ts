@@ -528,6 +528,29 @@ export async function postStoredMessage(roomCode: string, body: { messageId: str
   });
 }
 
+/** Server-scheduled messages (v1.2.37): stored chats only — the room
+ *  DO alarm posts at the chosen time even with the app closed. */
+export interface ServerScheduled { id: string; text: string; at: number }
+export async function scheduleServerMessage(roomCode: string, id: string, text: string, at: number): Promise<void> {
+  await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/schedule`, {
+    method: 'POST', body: JSON.stringify({ id, text, at }),
+  });
+}
+export async function listServerScheduled(roomCode: string): Promise<ServerScheduled[]> {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/scheduled`, { method: 'GET' }) as { scheduled?: unknown };
+  if (!Array.isArray(data.scheduled)) return [];
+  return data.scheduled.filter((i): i is ServerScheduled =>
+    !!i && typeof i === 'object' &&
+    typeof (i as { id?: unknown }).id === 'string' &&
+    typeof (i as { text?: unknown }).text === 'string' &&
+    isFiniteNumber((i as { at?: unknown }).at)).slice(0, 20);
+}
+export async function cancelServerScheduled(roomCode: string, id: string): Promise<void> {
+  await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/schedule-cancel`, {
+    method: 'POST', body: JSON.stringify({ id }),
+  });
+}
+
 /** Stored delete-for-everyone / edit: server tombstone/edit, survives reload. */
 export async function deleteStoredMessage(roomCode: string, messageId: string): Promise<void> {
   await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/delete-message`, {
