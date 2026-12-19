@@ -82,6 +82,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.32',
+    date: '19 December 2026',
+    notes: [
+      'Delete chat now sticks: a deleted personal chat no longer comes back in your chat list on this or any other device — searching the person again starts a fresh chat',
+    ],
+  },
+  {
     version: '1.2.31',
     date: '19 December 2026',
     notes: [
