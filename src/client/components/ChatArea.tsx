@@ -53,6 +53,8 @@ interface ChatAreaProps {
   onRetryAttachment?: (messageId: string) => void;
   onBlockSender?: (senderId: string) => void;
   suppressEmptyState?: boolean;
+  /** First history page still loading: show a loading row, never the false empty state. */
+  historyLoading?: boolean;
   roomCode?: string;
   currentUserName?: string;
   onForward?: (message: ChatMessage) => void;
@@ -172,6 +174,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onRetryAttachment,
   onBlockSender,
   suppressEmptyState,
+  historyLoading,
   roomCode = '',
   currentUserName = '',
   onForward,
@@ -337,6 +340,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       }}
       className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-3 sm:px-6 md:px-12 sm:py-5 text-sm font-sans select-text flex flex-col"
     >
+      {historyLoading && timeline.length === 0 && (
+        <div className="my-auto flex items-center justify-center py-10 text-center" role="status" aria-label="Loading messages">
+          <span className="text-sm text-[#8B9BAB]">Loading messages…</span>
+        </div>
+      )}
+
       {/* Empty state — shown when there are 0 real chat messages */}
       {!hasChatMessages && timeline.length === 0 && !suppressEmptyState && (
         <div

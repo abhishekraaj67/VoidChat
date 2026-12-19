@@ -82,6 +82,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.36',
+    date: '20 December 2026',
+    notes: [
+      'Opening a chat no longer flashes "No messages yet" or "Connecting..." — history shows a loading state until it arrives, and the message box is ready to type in straight away',
+    ],
+  },
+  {
     version: '1.2.35',
     date: '19 December 2026',
     notes: [
@@ -89,7 +96,7 @@ const UPDATES: { version: string; date: string; notes: string[] }[] = [
     ],
   },
   {
-    version: '1.2.35',
+    version: '1.2.34',
     date: '19 December 2026',
     notes: [
       'Search now finds archived chats too, and matches the last message text — not only the chat name',
