@@ -19,6 +19,7 @@ import { loadListState, setListFlag, hasListFlag } from '../../utils/list-state.
 import { loadInboxPreviews, INBOX_PREVIEW_EVENT, INBOX_CLEAR_EVENT, InboxPreviewMap, withServerInboxPreviews, previewTextFor, type ServerPreviewSeed } from '../../utils/inbox-preview.ts';
 import { MUTE_CHANGED_EVENT } from '../../utils/mute.ts';
 import { getChatInitials } from '../../utils/format.ts';
+import { folderMatches, folderEmptyState, isFolder, searchMatches, type Folder } from '../../utils/chat-folders.ts';
 
 interface LandingPageProps {
   username: string;
@@ -31,7 +32,6 @@ interface LandingPageProps {
   onOpenSaved: () => void;
 }
 
-type Folder = 'all' | 'unread' | 'personal' | 'channels' | 'groups' | 'contacts';
 type Kind = 'saved' | 'personal' | 'group' | 'channel';
 interface Entry { key: string; kind: Kind; name: string; preview: string; roomCode?: string; time?: number; unread: number; joined?: boolean; open: () => void }
 
@@ -51,7 +51,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   username, embedded = false, activeRoomCode, openingKey = '', onOpenPersonal, onOpenGroup, onOpenChannel, onOpenSaved,
 }) => {
   const [query, setQuery] = useState('');
-  const [folder, setFolder] = useState<Folder>('all');
+  const folderKey = `voidchat-folder-${username.toLowerCase()}`;
+  const [folder, setFolder] = useState<Folder>(() => {
+    const saved = safeGet('local', folderKey);
+    return isFolder(saved) ? saved : 'all';
+  });
+  // Picking a folder leaves search: while searching, folder clicks used
+  // to look dead because search ignored the folder filter entirely.
+  const chooseFolder = (f: Folder) => { setFolder(f); safeSet('local', folderKey, f); setQuery(''); };
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [infoSection, setInfoSection] = useState<InfoSection | null>(null);
@@ -394,25 +401,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       }
       return { ...e, preview: pv.text, time: pv.time, unread: pv.unread };
     });
-    return withPreview.filter((e) => !searching || e.name.toLowerCase().includes(q));
+    return withPreview.filter((e) => !searching || searchMatches(e.name, e.preview, q));
   }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q, username, blockedUsers, openedPersonal, serverPersonal, inboxPreviews, serverSeeds]);
 
-  const inFolder = (e: Entry) => searching || folder === 'all' ||
-    (folder === 'unread' && e.unread > 0) ||
-    (folder === 'personal' && (e.kind === 'personal' || e.kind === 'saved')) ||
-    (folder === 'channels' && e.kind === 'channel') ||
-    (folder === 'groups' && e.kind === 'group') ||
-    (folder === 'contacts' && e.kind === 'personal');
+  const inFolder = (e: Entry) => searching || folderMatches(folder, e.kind, e.unread);
   const byPinned = (a: Entry, b: Entry) =>
     Number(listState.pinned.includes(b.key)) - Number(listState.pinned.includes(a.key)) || (b.time || 0) - (a.time || 0);
-  const visible = entries.filter((e) => e.joined && inFolder(e) && !listState.archived.includes(e.key)).sort(byPinned);
-  const discover = searching ? entries.filter((e) => !e.joined && inFolder(e) && !listState.archived.includes(e.key)).sort(byPinned) : [];
-  const archived = entries.filter((e) => listState.archived.includes(e.key)).sort(byPinned);
+  // Search spans archived joined chats too (Telegram behaviour) —
+  // before, an archived chat could not be found by searching its name.
+  const visible = entries.filter((e) => e.joined && inFolder(e) && (searching || !listState.archived.includes(e.key))).sort(byPinned);
+  const discover = searching ? entries.filter((e) => !e.joined && !listState.archived.includes(e.key)).sort(byPinned) : [];
+  // Only joined chats belong in Archived; an archived Discover row is
+  // not a chat of yours and must not pose as one.
+  const archived = entries.filter((e) => e.joined && listState.archived.includes(e.key)).sort(byPinned);
+  const archivedUnread = archived.reduce((a, e) => a + e.unread, 0);
   const countFor = (f: Folder) => entries.filter((e) => e.joined && !listState.archived.includes(e.key) &&
-    (f === 'all' || (f === 'unread' && e.unread > 0) ||
-     (f === 'personal' && (e.kind === 'personal' || e.kind === 'saved')) ||
-     (f === 'channels' && e.kind === 'channel') || (f === 'groups' && e.kind === 'group') ||
-     (f === 'contacts' && e.kind === 'personal'))).reduce((a, e) => a + e.unread, 0);
+    folderMatches(f, e.kind, e.unread)).reduce((a, e) => a + e.unread, 0);
 
   const make = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -562,7 +566,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           const count = countFor(f.id);
           const active = folder === f.id && !searching;
           return (
-            <button key={f.id} type="button" onClick={() => setFolder(f.id)} aria-pressed={active}
+            <button key={f.id} type="button" onClick={() => chooseFolder(f.id)} aria-pressed={active}
               className={`relative flex flex-col items-center gap-1 py-2.5 cursor-pointer ${active ? 'text-[#6AB3F3] bg-[#17212B]' : 'text-[#8B9BAB] hover:text-white hover:bg-[#17212B]/60'}`}>
               {active && <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded bg-[#3390EC]" />}
               <span className="relative">{f.icon}
@@ -604,9 +608,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             const active = folder === f.id && !searching;
             return (
               <button key={f.id} type="button" role="tab" aria-selected={active}
-                onClick={() => setFolder(f.id)}
+                onClick={() => chooseFolder(f.id)}
                 className={`py-2 text-sm font-medium whitespace-nowrap cursor-pointer border-b-2 transition-colors ${active ? 'border-[#3390EC] text-[#6AB3F3]' : 'border-transparent text-[#8B9BAB] hover:text-white'}`}>
                 {f.label}
+                {countFor(f.id) > 0 && <span aria-label={`${countFor(f.id)} unread`} className="ml-1.5 inline-flex min-w-[18px] h-[18px] px-1 rounded-full bg-[#3E546A] text-white text-[11px] font-semibold items-center justify-center align-middle">{countFor(f.id) > 99 ? '99+' : countFor(f.id)}</span>}
               </button>
             );
           })}
@@ -638,6 +643,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     {archived.length ? archived.map((a) => a.name).join(', ') : 'No archived chats'}
                   </span>
                 </span>
+                {archivedUnread > 0 && (
+                  <span aria-label={`${archivedUnread} unread in archived chats`} className="shrink-0 min-w-[22px] h-[22px] px-1.5 rounded-full text-xs font-semibold flex items-center justify-center bg-[#3E546A] text-white">{archivedUnread > 99 ? '99+' : archivedUnread}</span>
+                )}
                 <ChevronDown className={`w-4 h-4 text-[#8B9BAB] transition-transform ${showArchived ? 'rotate-180' : ''}`} />
               </button>
               {showArchived && archived.map(row)}
@@ -661,11 +669,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           )}
           {!loading && visible.map(row)}
           {!loading && discover.length > 0 && (<><p className="px-4 pt-4 pb-1 text-xs font-semibold uppercase tracking-wide text-[#8B9BAB]">Discover</p>{discover.map(row)}</>)}
-          {!loading && visible.length === 0 && (
+          {!loading && visible.length === 0 && discover.length === 0 && (
             <div className="px-6 py-10 text-center">
-              <p className="text-[15px] font-medium">{searching ? 'No results found' : 'No chats here yet'}</p>
-              <p className="mt-1 text-sm text-[#8B9BAB]">{usersSearchError ? 'People search failed — check your connection and try again.' : searching ? 'Try another name.' : 'Start a group or search for a person above.'}</p>
-              {!searching && <button type="button" onClick={() => setCreating('group')} className="mt-4 rounded-full bg-[#3390EC] hover:brightness-95 px-5 py-2.5 text-sm font-medium text-white cursor-pointer">New group</button>}
+              <p className="text-[15px] font-medium">{searching ? 'No results found' : folderEmptyState(folder).title}</p>
+              <p className="mt-1 text-sm text-[#8B9BAB]">{usersSearchError ? 'People search failed — check your connection and try again.' : searching ? 'Try another name.' : folderEmptyState(folder).hint}</p>
+              {!searching && folderEmptyState(folder).action === 'group' && <button type="button" onClick={() => setCreating('group')} className="mt-4 rounded-full bg-[#3390EC] hover:brightness-95 px-5 py-2.5 text-sm font-medium text-white cursor-pointer">New group</button>}
+              {!searching && folderEmptyState(folder).action === 'channel' && <button type="button" onClick={() => setCreating('channel')} className="mt-4 rounded-full bg-[#3390EC] hover:brightness-95 px-5 py-2.5 text-sm font-medium text-white cursor-pointer">New channel</button>}
+              {!searching && folderEmptyState(folder).action === 'person' && <button type="button" onClick={() => setNewChatOpen(true)} className="mt-4 rounded-full bg-[#3390EC] hover:brightness-95 px-5 py-2.5 text-sm font-medium text-white cursor-pointer">Add person</button>}
             </div>
           )}
         </nav>
@@ -790,7 +800,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {drawerItem(<Pencil className="w-[22px] h-[22px]" />, 'New Chat', () => { setDrawerOpen(false); setNewChatOpen(true); })}
               {drawerItem(<Users className="w-[22px] h-[22px]" />, 'New Group', () => { setCreating('group'); setDrawerOpen(false); })}
               {drawerItem(<Megaphone className="w-[22px] h-[22px]" />, 'New Channel', () => { setCreating('channel'); setDrawerOpen(false); })}
-              {drawerItem(<Contact className="w-[22px] h-[22px]" />, 'Contacts', () => { setFolder('contacts'); setDrawerOpen(false); })}
+              {drawerItem(<Contact className="w-[22px] h-[22px]" />, 'Contacts', () => { chooseFolder('contacts'); setDrawerOpen(false); })}
               {drawerItem(<Bookmark className="w-[22px] h-[22px]" />, 'Saved Messages', () => { setDrawerOpen(false); onOpenSaved(); })}
               {drawerItem(<Settings className="w-[22px] h-[22px]" />, 'Settings', () => { setSettingsOpen(true); setDrawerOpen(false); })}
               {drawerItem(<Info className="w-[22px] h-[22px]" />, 'Help & About', () => { setInfoSection('menu'); setDrawerOpen(false); })}
