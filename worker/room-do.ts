@@ -24,6 +24,7 @@ import { validateClientMessage, validateStoredAttachment } from './validation.ts
 import { hasTypedForwardMarker, parsePrefixes, sanitizeForwardedFrom } from '../src/utils/message-text.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 import { DurableObjectState } from './types.ts';
+import { ensureDataEpoch } from './data-epoch.ts';
 import { toAttachment, fromAttachment } from './session-attachment.ts';
 
 function safeDecode(v: string): string { try { return decodeURIComponent(v); } catch { return v; } }
@@ -500,6 +501,7 @@ export class RoomDurableObject {
 
     // Restore persistent metadata if available
     this.state.blockConcurrencyWhile(async () => {
+      await ensureDataEpoch(this.state.storage);
       const stored = await this.state.storage.get<{
         roomCode: string;
         mode?: RoomMode;

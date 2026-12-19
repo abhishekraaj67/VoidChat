@@ -1,6 +1,7 @@
 /** Basic accounts: username + PBKDF2-hashed password, session token. */
 import { DurableObjectState } from './types.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
+import { ensureDataEpoch } from './data-epoch.ts';
 
 function safeDecode(v: string): string { try { return decodeURIComponent(v); } catch { return v; } }
 
@@ -298,6 +299,7 @@ export class AuthDurableObject {
   }
 
   async fetch(request: Request): Promise<Response> {
+    await ensureDataEpoch(this.state.storage);
     if (request.method === 'POST') {
       const pathname = new URL(request.url).pathname;
       if (pathname === '/login' || pathname === '/signup') {

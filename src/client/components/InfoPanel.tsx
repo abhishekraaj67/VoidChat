@@ -82,6 +82,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.31',
+    date: '19 December 2026',
+    notes: [
+      'Fresh start: all old accounts, groups, channels and chat history were deleted on 19 December 2026 — create a new account to begin again',
+    ],
+  },
+  {
     version: '1.2.30',
     date: '19 December 2026',
     notes: [

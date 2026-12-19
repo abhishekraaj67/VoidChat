@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'fs';
 import { AuthDurableObject } from '../worker/auth-do.ts';
 import { fakeState, req } from './do-fake.ts';
+import { DATA_EPOCH } from '../worker/data-epoch.ts';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -17,6 +18,7 @@ function advanceHour(now: { t: number }) {
 describe('Auth DO opportunistic GC', () => {
   it('deletes expired + legacy sessions, keeps active ones', async () => {
     const { state, map } = fakeState();
+    map.set('__data_epoch', DATA_EPOCH); // post-wipe storage
     const auth = new AuthDurableObject(state as never);
     const now = Date.now();
     map.set('session:expired', { username: 'a', createdAt: now - 40 * 86400_000, expiresAt: now - 1000 });
@@ -30,6 +32,7 @@ describe('Auth DO opportunistic GC', () => {
 
   it('rotates prefixes hourly: loginfail decayed only, idem stamped then expired, story swept', async () => {
     const { state, map } = fakeState();
+    map.set('__data_epoch', DATA_EPOCH); // post-wipe storage
     const auth = new AuthDurableObject(state as never);
     const clock = { t: Date.now() };
     vi.spyOn(Date, 'now').mockImplementation(() => clock.t);
@@ -56,6 +59,7 @@ describe('Auth DO opportunistic GC', () => {
 describe('stories photo split', () => {
   it('list is metadata-only; photo fetched per story; expired is 404', async () => {
     const { state, map } = fakeState();
+    map.set('__data_epoch', DATA_EPOCH); // post-wipe storage
     const auth = new AuthDurableObject(state as never);
     const su = await auth.fetch(req('/signup', { body: { username: 'storyuser', password: 'long-enough' } }));
     const { token } = (await su.json()) as { token: string };
@@ -94,6 +98,7 @@ describe('focus trap wiring', () => {
 describe('stream C small fixes', () => {
   it('privacy values are allowlisted; block dedupe is case-insensitive', async () => {
     const { state, map } = fakeState();
+    map.set('__data_epoch', DATA_EPOCH); // post-wipe storage
     const auth = new AuthDurableObject(state as never);
     const su = await auth.fetch(req('/signup', { body: { username: 'privuser', password: 'long-enough' } }));
     const { token } = (await su.json()) as { token: string };
@@ -107,6 +112,7 @@ describe('stream C small fixes', () => {
   it('history prune deletes pruned attachment chunks', async () => {
     const { RoomDurableObject } = await import('../worker/room-do.ts');
     const { state, map } = fakeState();
+    map.set('__data_epoch', DATA_EPOCH); // post-wipe storage
     const room = new RoomDurableObject(state as never, {});
     await room.fetch(req('/init', { body: { roomCode: 'PRUNEROOM1', mode: 'group', allowedUsers: ['alice'] } }));
     for (let i = 0; i < 1105; i += 1) {
