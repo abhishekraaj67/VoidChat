@@ -32,7 +32,7 @@ describe('v1.2.22 block gate + poll marker', () => {
     expect(src).toContain('/^P[0-9A-F]{11}$/.test(roomCode)');
     expect(src).toContain("action === 'post' || action === 'poll' || action === 'poll-vote'");
     expect(src).toContain("action === 'edit-message' || action === 'pin' || action === 'react'");
-    expect(src).toContain("action === 'clear-history'))");
+    expect(src).toContain("action === 'clear-history' || action === 'schedule'))");
     expect(src).toContain('https://do/allowed-users');
     expect(src).toContain('peerBlockedMe');
     expect(src).toContain("error: 'Chat unavailable' }), { status: 403");
@@ -90,10 +90,10 @@ describe('v1.2.22 block gate + poll marker', () => {
     expect(String(h.messages[h.messages.length - 1].plainText)).toMatch(/^\[\[POLL:/);
   });
 
-  it('version is 1.2.36 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.36'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.36"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.36');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.36'");
+  it('version is 1.2.37 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.37'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.37"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.37');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.37'");
   });
 });

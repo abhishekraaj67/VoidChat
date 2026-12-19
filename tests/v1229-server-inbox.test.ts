@@ -66,7 +66,7 @@ describe('v1.2.29 server inbox summary', () => {
     expect(block).toContain('.slice(0, 50)');
     expect(block).toContain('targets.slice(0, 80)');
     // Read-only history reads; never creates a room. Unread comes
-    // from the server read marker since v1.2.36 (limit 50 page).
+    // from the server read marker since v1.2.37 (limit 50 page).
     expect(block).toContain('/history?limit=50');
     expect(block).not.toContain('/init');
     expect(block).toContain('unreadFromMessages');
@@ -85,13 +85,13 @@ describe('v1.2.29 server inbox summary', () => {
     expect(landing).toContain('delete next[key]');
   });
 
-  it('version is 1.2.36 everywhere with its own Update Log entry', () => {
-    expect(read('src/version.ts')).toContain("'1.2.36'");
-    expect(read('package.json')).toContain('"version": "1.2.36"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.36');
+  it('version is 1.2.37 everywhere with its own Update Log entry', () => {
+    expect(read('src/version.ts')).toContain("'1.2.37'");
+    expect(read('package.json')).toContain('"version": "1.2.37"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.37');
     const info = read('src/client/components/InfoPanel.tsx');
-    expect(info).toContain("version: '1.2.36'");
+    expect(info).toContain("version: '1.2.37'");
     expect(info).toContain("version: '1.2.29'");
-    expect(info.indexOf("version: '1.2.36'")).toBeLessThan(info.indexOf("version: '1.2.29'"));
+    expect(info.indexOf("version: '1.2.37'")).toBeLessThan(info.indexOf("version: '1.2.29'"));
   });
 });
