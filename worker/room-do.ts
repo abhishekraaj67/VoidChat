@@ -166,6 +166,111 @@ export class RoomDurableObject {
     try { return await lookup; } finally { if (this.blockInflight === lookup) this.blockInflight = null; }
   }
 
+  /** Server-scheduled messages (v1.2.37): stored chats only. The item
+   *  lives in this room DO under sched:<id> and the DO alarm fires it,
+   *  so it sends at its time even with the sender's app closed (the
+   *  old client queue only fired while the chat was open). Persistent
+   *  rooms never expire, so their alarm was free; ephemeral ad-hoc
+   *  rooms keep the client queue (their alarm is the expiry wipe). */
+  private async listScheduled(): Promise<Array<{ id: string; senderName: string; text: string; at: number; createdAt: number; attempts: number }>> {
+    const rows = await this.state.storage.list({ prefix: 'sched:' });
+    const items: Array<{ id: string; senderName: string; text: string; at: number; createdAt: number; attempts: number }> = [];
+    for (const v of rows.values()) {
+      const it = v as { id?: unknown; senderName?: unknown; text?: unknown; at?: unknown; createdAt?: unknown; attempts?: unknown };
+      if (typeof it?.id === 'string' && typeof it.senderName === 'string' && typeof it.text === 'string'
+        && typeof it.at === 'number' && Number.isFinite(it.at)) {
+        items.push({
+          id: it.id, senderName: it.senderName, text: it.text, at: it.at,
+          createdAt: typeof it.createdAt === 'number' ? it.createdAt : 0,
+          attempts: typeof it.attempts === 'number' && Number.isFinite(it.attempts) ? Math.max(0, Math.floor(it.attempts)) : 0,
+        });
+      }
+    }
+    return items.sort((a, b) => a.at - b.at);
+  }
+
+  /** Point the DO alarm at the next thing that must happen: the
+   *  earliest scheduled message, or the ephemeral expiry, whichever
+   *  is sooner. No candidates = no alarm. */
+  private async armAlarm(): Promise<void> {
+    const items = await this.listScheduled();
+    const candidates: number[] = [];
+    if (items.length) candidates.push(items[0].at);
+    if (!this.persistent && this.isInitialized()) candidates.push(this.expiresAt());
+    if (!candidates.length) {
+      await this.state.storage.deleteAlarm().catch(() => undefined);
+      return;
+    }
+    await this.state.storage.setAlarm(Math.min(...candidates));
+  }
+
+  /** May this scheduled item post now? 'drop' = sender lost the right
+   *  to post here (removed/banned/blocked/onlyAdminsPost) — the item
+   *  dies silently, exactly like a live post would be refused.
+   *  'retry' = the check itself could not run (accounts DO down). */
+  private async scheduledPostGate(senderName: string): Promise<'ok' | 'drop' | 'retry'> {
+    if (!this.userAllowed(senderName)) return 'drop';
+    const block = await this.personalBlockState(senderName);
+    if (block !== 'clear') return block === 'unknown' ? 'retry' : 'drop';
+    if (!this.allowedUsers && this.persistent) {
+      // Group/channel: membership lives in the accounts DO. Re-check
+      // at fire time so a member removed after scheduling cannot post.
+      try {
+        const envNs = this.env as { ACCOUNTS?: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } }; AUTH_DO?: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } } };
+        const accounts = envNs.ACCOUNTS ?? envNs.AUTH_DO;
+        if (!accounts) return 'retry';
+        const stub = accounts.get(accounts.idFromName('accounts'));
+        const res = await stub.fetch(new Request(
+          `https://do/room-access?roomCode=${encodeURIComponent(this.roomCode)}&u=${encodeURIComponent(senderName)}`));
+        if (!res.ok) return 'retry';
+        const access = (await res.json().catch(() => null)) as { known?: unknown; allowed?: unknown; canPost?: unknown } | null;
+        if (!access || typeof access.known !== 'boolean') return 'retry';
+        if (access.known && (access.allowed !== true || access.canPost !== true)) return 'drop';
+      } catch (err) {
+        console.error(JSON.stringify({ level: 'error', event: 'scheduled_gate_failed', error: String(err) }));
+        return 'retry';
+      }
+    }
+    return 'ok';
+  }
+
+  /** Fire every due scheduled item. Returns true when a retry was
+   *  deferred (alarm re-armed by the caller via armAlarm). */
+  private async fireDueScheduled(): Promise<void> {
+    const now = Date.now();
+    for (const item of await this.listScheduled()) {
+      if (item.at > now) break;
+      const gate = await this.scheduledPostGate(item.senderName);
+      if (gate === 'retry' && item.attempts < 5) {
+        await this.state.storage.put(`sched:${item.id}`, { ...item, attempts: item.attempts + 1, at: now + 60_000 });
+        continue;
+      }
+      // Delete first: a crash after this point loses the message
+      // rather than posting it twice (the chatlog dedupe below is
+      // the second guard, keyed on sender+id like /post retries).
+      await this.state.storage.delete(`sched:${item.id}`);
+      if (gate !== 'ok') continue;
+      const timestamp = Date.now();
+      const epoch = this.historyEpoch;
+      let stored = false;
+      try {
+        stored = await this.appendChatlog({
+          messageId: item.id, clientMessageId: item.id,
+          senderId: item.senderName, senderName: item.senderName, recipientId: null,
+          iv: null, ciphertext: null, plainText: item.text, timestamp, storedAt: timestamp,
+          forwardedFrom: null, attachment: null, isVoiceNote: false,
+        }, epoch);
+      } catch (err) {
+        console.error(JSON.stringify({ level: 'error', event: 'scheduled_store_failed', error: String(err) }));
+        continue;
+      }
+      if (stored) {
+        this.lastActiveAt = timestamp;
+        this.broadcast({ type: 'stored-message', messageId: item.id, senderId: item.senderName, senderName: item.senderName, text: item.text, timestamp, forwardedFrom: null, attachment: null, isVoiceNote: false, expiresAt: this.expiresAt(), historyEpoch: epoch });
+      }
+    }
+  }
+
   /** In-memory dedupe index (dedupe -> storage key), built once per DO
    *  lifetime inside the write queue. The DO is the sole writer and all
    *  appends are serialized, so this stays exact; eviction/restart
@@ -475,6 +580,10 @@ export class RoomDurableObject {
     for (const k of atts.keys()) await this.state.storage.delete(k);
     const delme = await this.state.storage.list({ prefix: 'delme:' });
     for (const k of delme.keys()) await this.state.storage.delete(k);
+    // Pending scheduled messages die with the history they belonged
+    // to — a clear must not leave a message that posts afterwards.
+    const sched = await this.state.storage.list({ prefix: 'sched:' });
+    for (const k of sched.keys()) await this.state.storage.delete(k);
     return this.historyEpoch;
   }
 
@@ -525,7 +634,9 @@ export class RoomDurableObject {
         // the alarm. Recover the true last-activity time from the alarm so a
         // restarted DO does not expire an active room early.
         const alarmAt = await this.state.storage.getAlarm().catch(() => null);
-        if (alarmAt && alarmAt - this.inactivityTimeoutMs > this.lastActiveAt) {
+        // Persistent rooms: the alarm is a scheduled-message time
+        // (v1.2.37), not an expiry — never derive activity from it.
+        if (!this.persistent && alarmAt && alarmAt - this.inactivityTimeoutMs > this.lastActiveAt) {
           this.lastActiveAt = alarmAt - this.inactivityTimeoutMs;
         }
       }
@@ -580,7 +691,7 @@ export class RoomDurableObject {
         }
         this.persistent = true;
         await this.persistMeta();
-        await this.state.storage.deleteAlarm().catch(() => undefined);
+        await this.armAlarm(); // keep any scheduled-message alarm
         return new Response(JSON.stringify({ success: true, bound: true }), { headers: { 'Content-Type': 'application/json' } });
       }
 
@@ -772,6 +883,67 @@ export class RoomDurableObject {
       return new Response(JSON.stringify({ roomCode: this.roomCode, count: capped.length, messages: capped, historyEpoch: this.historyEpoch }), {
         headers: { 'Content-Type': 'application/json' },
       });
+    }
+
+    // Server-scheduled messages (v1.2.37): create/list/cancel own
+    // pending items in this stored chat. The worker gate has already
+    // verified login + membership + canPost; allowedUsers is checked
+    // again here, and membership is re-checked at fire time.
+    if ((url.pathname === '/schedule' || url.pathname === '/scheduled' || url.pathname === '/schedule-cancel')) {
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (!this.isInitialized() || this.isExpired()) return json({ error: 'Chat not open' }, 404);
+      const username = (request.headers.get('X-Username') || '').slice(0, 60);
+      if (!username) return json({ error: 'Login required' }, 401);
+      if (!this.userAllowed(username)) return json({ error: 'Not a member of this chat' }, 403);
+      if (url.pathname === '/scheduled' && request.method === 'GET') {
+        const mine = (await this.listScheduled())
+          .filter((i) => i.senderName.toLowerCase() === username.toLowerCase())
+          .map((i) => ({ id: i.id, text: i.text, at: i.at }));
+        return json({ scheduled: mine });
+      }
+      if (url.pathname === '/schedule-cancel' && request.method === 'POST') {
+        const b = (await request.json().catch(() => ({}))) as { id?: unknown };
+        const id = typeof b.id === 'string' ? b.id : '';
+        const item = (await this.listScheduled()).find((i) => i.id === id);
+        // Only the owner can cancel; someone else's item reads as absent.
+        if (!item || item.senderName.toLowerCase() !== username.toLowerCase()) return json({ error: 'Scheduled message not found' }, 404);
+        await this.state.storage.delete(`sched:${id}`);
+        await this.armAlarm();
+        return json({ ok: true, id });
+      }
+      if (url.pathname === '/schedule' && request.method === 'POST') {
+        if (!this.persistent) {
+          return json({ error: 'Server scheduling is only for stored chats', code: 'not-stored' }, 400);
+        }
+        const b = (await request.json().catch(() => ({}))) as { id?: unknown; text?: unknown; at?: unknown };
+        const id = typeof b.id === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(b.id) ? b.id : '';
+        if (!id) return json({ error: 'Bad scheduled id' }, 400);
+        const text = typeof b.text === 'string' ? b.text.trim() : '';
+        if (!text) return json({ error: 'Text required' }, 400);
+        if (text.length > 2000) return json({ error: 'Message too long (2000 characters max)' }, 413);
+        if (/^\[\[POLL:/.test(text) || hasTypedForwardMarker(text)) {
+          return json({ error: 'That marker cannot be scheduled' }, 400);
+        }
+        const at = typeof b.at === 'number' && Number.isFinite(b.at) ? Math.floor(b.at) : NaN;
+        const now = Date.now();
+        if (!Number.isFinite(at) || at < now + 5_000) return json({ error: 'Pick a future time' }, 400);
+        if (at > now + 31 * 24 * 60 * 60 * 1000) return json({ error: 'Schedule at most 31 days ahead' }, 400);
+        const existing = await this.listScheduled();
+        const dupe = existing.find((i) => i.id === id);
+        if (dupe) {
+          // Idempotent retry of the same create (same owner only).
+          if (dupe.senderName.toLowerCase() !== username.toLowerCase()) return json({ error: 'Bad scheduled id' }, 400);
+          return json({ ok: true, id, at: dupe.at, duplicate: true });
+        }
+        if (existing.filter((i) => i.senderName.toLowerCase() === username.toLowerCase()).length >= 20) {
+          return json({ error: 'Too many scheduled messages in this chat (20 max)' }, 429);
+        }
+        if (existing.length >= 100) return json({ error: 'Too many scheduled messages in this chat' }, 429);
+        await this.state.storage.put(`sched:${id}`, { id, senderName: username, text, at, createdAt: now, attempts: 0 });
+        await this.armAlarm();
+        return json({ ok: true, id, at });
+      }
+      return json({ error: 'Method not allowed' }, 405);
     }
 
     if (url.pathname === '/post' && request.method === 'POST') {
@@ -1029,6 +1201,7 @@ export class RoomDurableObject {
       if (!this.userAllowed(username)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
       const epoch = await this.enqueueWrite(async () => this.clearStoredHistory('bump'));
       await this.touchActivity();
+      await this.armAlarm(); // scheduled items were wiped with history
       this.broadcast({ type: 'history-cleared', senderName: username, expiresAt: this.expiresAt(), historyEpoch: epoch });
       return new Response(JSON.stringify({ ok: true, historyEpoch: epoch }), { headers: { 'Content-Type': 'application/json' } });
     }
@@ -1190,7 +1363,14 @@ export class RoomDurableObject {
    * Durable Object Alarm triggered when room inactivity timeout elapses.
    */
   async alarm(): Promise<void> {
-    if (this.persistent) return; // persistent chats never self-destruct
+    // Scheduled messages fire first, in every room kind (v1.2.37):
+    // a persistent chat's alarm exists only for this.
+    if (this.isInitialized()) {
+      try { await this.fireDueScheduled(); } catch (err) {
+        console.error(JSON.stringify({ level: 'error', event: 'scheduled_fire_failed', error: String(err) }));
+      }
+    }
+    if (this.persistent) { await this.armAlarm(); return; } // never self-destruct
     const now = Date.now();
     if (!this.isInitialized()) {
       this.msgIndex = null;
@@ -1231,7 +1411,7 @@ export class RoomDurableObject {
       this.msgIndex = null;
       await this.state.storage.deleteAll();
     } else {
-      await this.state.storage.setAlarm(this.lastActiveAt + this.inactivityTimeoutMs);
+      await this.armAlarm();
     }
   }
 
