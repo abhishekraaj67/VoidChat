@@ -162,6 +162,7 @@ export interface InboxPreviewPayload {
   isVoiceNote: boolean; voiceDurationSec?: number;
   attachment: { name: string; type: string } | null;
   forwardedFrom: string | null;
+  unread?: number; unreadCapped?: boolean;
 }
 
 /** Latest previewable message of a stored room, or null. Deleted,
@@ -192,6 +193,29 @@ export function previewFromMessages(msgs: Array<Record<string, unknown>>): Inbox
     };
   }
   return null;
+}
+
+/** Server unread count for one chat from its read marker (v1.2.30).
+ *  Only incoming, non-deleted, previewable messages after the marker
+ *  count. No marker = undefined: unread is never invented for a chat
+ *  the user has not opened since markers existed. The history page
+ *  is capped, so a full page of unread reports capped=true. */
+export function unreadFromMessages(
+  msgs: Array<Record<string, unknown>>, meLower: string, markerTs: number | undefined,
+): { count: number; capped: boolean } | undefined {
+  if (typeof markerTs !== 'number' || !Number.isFinite(markerTs) || markerTs <= 0) return undefined;
+  let count = 0;
+  for (const m of msgs) {
+    if (!m || m.deleted === true) continue;
+    const ts = typeof m.timestamp === 'number' && Number.isFinite(m.timestamp) ? m.timestamp : 0;
+    if (!ts || ts <= markerTs) continue;
+    const sender = typeof m.senderName === 'string' ? m.senderName.toLowerCase() : '';
+    if (!sender || sender === meLower) continue;
+    const text = typeof m.plainText === 'string' ? m.plainText.trim() : '';
+    if (!text && !m.attachment && m.isVoiceNote !== true) continue;
+    count += 1;
+  }
+  return { count, capped: msgs.length >= 50 && count >= 50 };
 }
 
 export default {
@@ -281,7 +305,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     }
 
     // Code-free chats (Abhishek): users, groups, personal open by username.
-    if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname === '/api/sessions/revoke-others' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/auth/change-password' || url.pathname === '/api/stories' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe') {
+    if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname === '/api/sessions/revoke-others' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/auth/change-password' || url.pathname === '/api/stories' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/read-marker' || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe') {
       // 2FA codes and password re-auth are guessable: same per-IP budget as login.
       if ((url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/auth/change-password' || url.pathname === '/api/sessions/revoke-others') && request.method === 'POST') {
         const twoFaAllowed = await rateAllowed(env.AUTH_LIMITER ?? env.RATE_LIMIT, `2fa:${clientIp}`, authLimiter);
@@ -362,6 +386,13 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
           return new Response(JSON.stringify({ error: 'Could not open chat. Please retry.' }), { status: 503, headers });
         }
       }
+      // Register the pair server-side so the chat row exists on every
+      // device (v1.2.30). Best-effort: a registry failure must not
+      // block opening the chat itself; inbox backfill retries later.
+      await accounts.fetch(new Request('https://do/personal-register', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ a: me, b: other }),
+      })).catch(() => null);
       return new Response(JSON.stringify({ roomCode, mode: 'private' }), { headers });
     }
     if ((url.pathname === '/api/group-open' || url.pathname === '/api/channel-open') && request.method === 'POST') {
@@ -406,9 +437,9 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     // from the account registry (roomCode is only present for joined
     // chats, banned groups are filtered there), personal peers are
     // the device-known list the client sends and each room still
-    // enforces allowedUsers, Saved is owner-bound. No unread count is
-    // invented here: there is no server read marker yet, so badges
-    // stay device-local and honest.
+    // enforces allowedUsers, Saved is owner-bound. Unread (v1.2.30)
+    // is counted from the server read marker only; a chat with no
+    // marker gets no server unread, never a guess.
     if (url.pathname === '/api/inbox' && request.method === 'GET') {
       const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       applySecurityHeaders(headers, effectiveCorsOrigin);
@@ -418,9 +449,11 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const blocked = new Set((auth.blocked || []).map((u) => u.toLowerCase()));
       const accounts = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
       const authHeaders = { Authorization: request.headers.get('Authorization') || '', Cookie: request.headers.get('Cookie') || '' };
-      const [groupsRes, channelsRes] = await Promise.all([
+      const [groupsRes, channelsRes, registryRes, markersRes] = await Promise.all([
         accounts.fetch(new Request('https://do/groups?limit=500', { headers: authHeaders })).catch(() => null),
         accounts.fetch(new Request('https://do/channels?limit=500', { headers: authHeaders })).catch(() => null),
+        accounts.fetch(new Request('https://do/personal-registry', { headers: authHeaders })).catch(() => null),
+        accounts.fetch(new Request('https://do/read-markers', { headers: authHeaders })).catch(() => null),
       ]);
       if (!groupsRes?.ok || !channelsRes?.ok) {
         return new Response(JSON.stringify({ error: 'Could not load chat previews. Please retry.' }), { status: 503, headers });
@@ -439,9 +472,34 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
           targets.push({ key: `channel:${c.id}`, roomCode: normalizeRoomCode(c.roomCode) });
         }
       }
-      const peers = [...new Set((url.searchParams.get('personal') || '').split(',')
+      // Personal peers: server registry (every device) merged with the
+      // device-known list. Device-known peers missing from the
+      // registry are backfilled one-way (only my list grows; the
+      // peer's row appears when the chat is actually opened).
+      const registryData = registryRes?.ok
+        ? (await registryRes.json().catch(() => ({}))) as { peers?: unknown } : {};
+      const registryPeers = (Array.isArray(registryData.peers) ? registryData.peers : [])
+        .filter((u): u is string => typeof u === 'string' && /^[A-Za-z0-9_]{3,24}$/.test(u))
+        .filter((u) => u.toLowerCase() !== me && !blocked.has(u.toLowerCase()));
+      const devicePeers = [...new Set((url.searchParams.get('personal') || '').split(',')
         .map((u) => u.trim().toLowerCase())
         .filter((u) => /^[a-z0-9_]{3,24}$/.test(u) && u !== me && !blocked.has(u)))].slice(0, 50);
+      const known = new Set(registryPeers.map((u) => u.toLowerCase()));
+      const missing = devicePeers.filter((u) => !known.has(u));
+      if (missing.length) {
+        await Promise.all(missing.map((peer) => accounts.fetch(new Request('https://do/personal-register', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ a: me, b: peer, oneWay: true }),
+        })).catch(() => null)));
+      }
+      const peerNames = new Map<string, string>();
+      for (const u of registryPeers) peerNames.set(u.toLowerCase(), u);
+      for (const u of devicePeers) if (!peerNames.has(u)) peerNames.set(u, u);
+      const peers = [...peerNames.keys()].slice(0, 50);
+      const markersData = markersRes?.ok
+        ? (await markersRes.json().catch(() => ({}))) as { markers?: unknown } : {};
+      const markers = (markersData.markers && typeof markersData.markers === 'object' && !Array.isArray(markersData.markers))
+        ? markersData.markers as Record<string, unknown> : {};
       for (const peer of peers) {
         const pair = [me, peer].sort().join(':');
         targets.push({ key: `personal:${peer}`, roomCode: await hashRoomCode('P', `personal:${pair}`) });
@@ -453,16 +511,21 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       await Promise.all(capped.map(async (t) => {
         try {
           const stub = roomsNs(env).get(roomsNs(env).idFromName(t.roomCode));
-          const hist = await stub.fetch(new Request('https://do/history?limit=20', {
+          const hist = await stub.fetch(new Request('https://do/history?limit=50', {
             headers: { 'X-Username': auth.username },
           }));
           if (!hist.ok) return;
           const data = (await hist.json().catch(() => ({}))) as { messages?: Array<Record<string, unknown>> };
-          const pv = previewFromMessages(Array.isArray(data.messages) ? data.messages : []);
-          if (pv) previews[t.key] = pv;
+          const msgs = Array.isArray(data.messages) ? data.messages : [];
+          const pv = previewFromMessages(msgs);
+          if (pv) {
+            const marker = markers[t.key];
+            const unread = unreadFromMessages(msgs, me, typeof marker === 'number' ? marker : undefined);
+            previews[t.key] = unread ? { ...pv, unread: unread.count, unreadCapped: unread.capped } : pv;
+          }
         } catch { /* one dead room never breaks the whole list */ }
       }));
-      return new Response(JSON.stringify({ previews, truncated: targets.length > capped.length }), { headers });
+      return new Response(JSON.stringify({ previews, personalPeers: peers.map((u) => peerNames.get(u) || u), truncated: targets.length > capped.length }), { headers });
     }
 
     // Saved Messages last-message preview for the chat list: the list

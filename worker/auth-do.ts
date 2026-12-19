@@ -335,7 +335,7 @@ export class AuthDurableObject {
       // still re-reads fresh session + account inside the queue.
       // Peek miss (no/unknown token) falls back to global so 401
       // behaviour is unchanged.
-      if (reauth || pathname === '/logout' || pathname === '/profile' || pathname === '/sessions/revoke') {
+      if (reauth || pathname === '/logout' || pathname === '/profile' || pathname === '/sessions/revoke' || pathname === '/read-marker') {
         const who = reauth?.username?.toLowerCase() ?? await this.peekSessionUsername(request);
         if (who) {
           return this.enqueue(`account:${who}`,
@@ -550,6 +550,85 @@ export class AuthDurableObject {
           canPost: channel.owner === username, isAdmin: channel.owner === username });
       }
       return json({ allowed: false, canPost: false, known: false, username });
+    }
+    // Server personal registry + read markers (v1.2.30): personal
+    // chats used to exist only in one device's localStorage, so a new
+    // device showed no personal rows and unread badges never synced.
+    // Per-entry keys (personal:<me>:<peer>, read:<me>:<chatKey>) so
+    // concurrent devices never whole-map overwrite each other.
+    // /personal-register is internal only (worker calls it after a
+    // verified personal open / inbox backfill); it is never routed
+    // publicly, and both accounts + block state are re-checked here.
+    if (url.pathname === '/personal-register' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as { a?: unknown; b?: unknown; oneWay?: unknown };
+      const a = typeof b.a === 'string' ? b.a.trim().toLowerCase() : '';
+      const peer = typeof b.b === 'string' ? b.b.trim().toLowerCase() : '';
+      if (!/^[a-z0-9_]{3,24}$/.test(a) || !/^[a-z0-9_]{3,24}$/.test(peer) || a === peer) {
+        return json({ error: 'Invalid users' }, 400);
+      }
+      const accA = await this.state.storage.get<Account>(`user:${a}`);
+      const accB = await this.state.storage.get<Account>(`user:${peer}`);
+      if (!accA || !accB) return json({ error: 'User not found' }, 404);
+      const blocked = (acc: Account, who: string) =>
+        (acc.blocked || []).map((u) => u.toLowerCase()).includes(who);
+      if (blocked(accA, peer) || blocked(accB, a)) return json({ error: 'Chat unavailable' }, 403);
+      const now = Date.now();
+      const put = async (me: string, other: Account) => {
+        const key = `personal:${me}:${other.username.toLowerCase()}`;
+        if (await this.state.storage.get(key)) return; // keep first-seen order
+        const existing = await this.state.storage.list({ prefix: `personal:${me}:`, limit: 500 });
+        if (existing.size >= 500) return; // cap: never grow unbounded
+        await this.state.storage.put(key, { peer: other.username, at: now });
+      };
+      await put(a, accB);
+      if (b.oneWay !== true) await put(peer, accA);
+      return json({ ok: true });
+    }
+    if (url.pathname === '/personal-registry' && request.method === 'GET') {
+      const me = await authUser();
+      if (!me) return json({ error: 'Login required' }, 401);
+      const rows = await this.state.storage.list<{ peer?: unknown; at?: unknown }>({
+        prefix: `personal:${me.username.toLowerCase()}:`, limit: 500,
+      });
+      const peers = [...rows.values()]
+        .filter((r) => typeof r?.peer === 'string' && /^[A-Za-z0-9_]{3,24}$/.test(r.peer))
+        .sort((x, y) => (typeof y.at === 'number' ? y.at : 0) - (typeof x.at === 'number' ? x.at : 0))
+        .map((r) => r.peer as string);
+      return json({ peers });
+    }
+    if (url.pathname === '/read-marker' && request.method === 'POST') {
+      const me = await authUser();
+      if (!me) return json({ error: 'Login required' }, 401);
+      const b = (await request.json().catch(() => ({}))) as { key?: unknown; ts?: unknown };
+      const key = typeof b.key === 'string' ? b.key : '';
+      if (!/^(saved|group:[A-Za-z0-9_-]{1,64}|channel:[A-Za-z0-9_-]{1,64}|personal:[a-z0-9_]{3,24})$/.test(key)) {
+        return json({ error: 'Invalid chat' }, 400);
+      }
+      if (typeof b.ts !== 'number' || !Number.isFinite(b.ts) || b.ts <= 0) {
+        return json({ error: 'Invalid timestamp' }, 400);
+      }
+      // Sender clocks skew: never let a marker run far into the future
+      // (it would hide genuinely new messages as already-read).
+      const ts = Math.min(b.ts, Date.now() + 5 * 60_000);
+      const storageKey = `read:${me.username.toLowerCase()}:${encodeURIComponent(key)}`;
+      const prev = await this.state.storage.get<{ ts?: unknown }>(storageKey);
+      const prevTs = typeof prev?.ts === 'number' ? prev.ts : 0;
+      // Monotonic: a stale device can never move the marker backwards
+      // and resurrect unread badges the user already cleared.
+      if (ts > prevTs) await this.state.storage.put(storageKey, { key, ts });
+      return json({ ok: true, ts: Math.max(ts, prevTs) });
+    }
+    if (url.pathname === '/read-markers' && request.method === 'GET') {
+      const me = await authUser();
+      if (!me) return json({ error: 'Login required' }, 401);
+      const rows = await this.state.storage.list<{ key?: unknown; ts?: unknown }>({
+        prefix: `read:${me.username.toLowerCase()}:`, limit: 500,
+      });
+      const markers: Record<string, number> = {};
+      for (const r of rows.values()) {
+        if (typeof r?.key === 'string' && typeof r.ts === 'number' && r.ts > 0) markers[r.key] = r.ts;
+      }
+      return json({ markers });
     }
     // Phase 4: profile / privacy / blocked / sessions / 2FA (token required)
     if (url.pathname === '/profile' || url.pathname === '/sessions' || url.pathname.startsWith('/2fa') || url.pathname === '/sessions/revoke' || url.pathname === '/sessions/revoke-others' || url.pathname === '/auth/change-password') {
