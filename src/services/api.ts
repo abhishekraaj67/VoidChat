@@ -5,7 +5,7 @@
 import { RoomInfoResponse, RoomMode } from '../types/protocol.ts';
 import { normalizeRoomCode } from '../utils/room-code.ts';
 import { normalizeForwardedFrom } from '../utils/message-text.ts';
-import { purgeUserStorage, safeGet } from '../utils/storage.ts';
+import { purgeUserStorage, safeGet, safeSet } from '../utils/storage.ts';
 
 export interface CreateRoomResponse {
   roomCode: string;
@@ -578,6 +578,22 @@ export async function deleteForMeStoredMessage(roomCode: string, messageId: stri
 export async function clearChatHistory(roomCode: string): Promise<number | undefined> {
   const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/clear-history`, { method: 'POST', body: JSON.stringify({}) }) as { historyEpoch?: unknown };
   return typeof data?.historyEpoch === 'number' && Number.isInteger(data.historyEpoch) ? data.historyEpoch : undefined;
+}
+
+/** Delete chat sync (v1.2.32): drop my server registry row + read
+ * marker for this peer and forget the device-known row, so the chat
+ * does not resurrect in the list on this or any other device. The
+ * peer's own list is untouched; re-opening the chat re-registers it. */
+export async function removePersonalChat(username: string, peer: string): Promise<void> {
+  await apiJson('/api/personal/remove', { method: 'POST', body: JSON.stringify({ peer }) });
+  const key = `voidchat-opened-personal-${username.toLowerCase()}`;
+  try {
+    const v = JSON.parse(safeGet('local', key) || '[]') as unknown;
+    if (Array.isArray(v)) {
+      safeSet('local', key, JSON.stringify(v.filter((x) => typeof x === 'string' && x.toLowerCase() !== peer.toLowerCase())));
+    }
+  } catch { /* device list is a cache; server row is already gone */ }
+  try { window.dispatchEvent(new CustomEvent('voidchat-personal-removed', { detail: peer.toLowerCase() })); } catch { /* non-browser */ }
 }
 
 export async function getStoredAttachment(roomCode: string, ref: string, chunks: number): Promise<string> {
