@@ -16,7 +16,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
 import { AlertCircle, RefreshCw, Phone, PhoneOff, Mic, MicOff } from 'lucide-react';
 import { formatCallDuration } from '../../utils/format.ts';
-import { clearChatHistory, createPoll, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, type HistoryEntry } from '../../services/api.ts';
+import { clearChatHistory, createPoll, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, markChatRead, type HistoryEntry } from '../../services/api.ts';
 import { recordInboxPreview, clearInboxUnread, clearInboxPreview, previewTextFor, isOwnPreview } from '../../utils/inbox-preview.ts';
 import { isEntryMuted } from '../../utils/mute.ts';
 import { buildForward, displayParts, SILENT_PREFIX } from '../../utils/message-text.ts';
@@ -193,6 +193,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   // the tab was hidden). History load never counts as unread; viewing
   // the chat clears the badge. Blocked senders never preview.
   const previewSeededRef = useRef(false);
+  const readMarkerSentRef = useRef(0);
   const previewLastIdRef = useRef('');
   const previewLastTimeRef = useRef(0);
   useEffect(() => {
@@ -238,6 +239,14 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       recordInboxPreview(displayName, previewKey, latest, me, {
         showSender, unread: 'clear', allowRegress: regressed,
       });
+      // Server read marker: reading here clears the badge on every
+      // device. Throttled by timestamp so re-renders do not spam it.
+      if (latest.timestamp > readMarkerSentRef.current) {
+        readMarkerSentRef.current = latest.timestamp;
+        markChatRead(previewKey, latest.timestamp).catch(() => {
+          readMarkerSentRef.current = 0; // retry on next visible update
+        });
+      }
       return;
     }
     if (!isNewArrival) {

@@ -159,11 +159,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // refreshed when an opened chat records one, on cross-tab storage
   // writes, and when the tab regains focus.
   const [inboxPreviews, setInboxPreviews] = useState<InboxPreviewMap>(() => loadInboxPreviews(username));
-  // Server inbox summary (v1.2.29): last-message seeds for every
-  // joined cloud chat, so previews are fresh on any device without
-  // opening each chat. Newer of server/local wins per chat and the
-  // local unread badge is preserved (no server read marker yet).
+  // Server inbox summary (v1.2.29, registry+read markers v1.2.30):
+  // last-message seeds for every joined cloud chat, so previews,
+  // personal rows and unread badges are fresh on any device.
   const [serverSeeds, setServerSeeds] = useState<Record<string, ServerPreviewSeed>>({});
+  // Server personal registry (v1.2.30): personal rows exist on every
+  // device, not only where the chat was first opened.
+  const [serverPersonal, setServerPersonal] = useState<string[]>([]);
   const inboxFetchAtRef = useRef(0);
   const openedPersonalRef = useRef(openedPersonal);
   openedPersonalRef.current = openedPersonal;
@@ -173,15 +175,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       // Focus can fire in bursts; one summary read per 15s is plenty.
       if (Date.now() - inboxFetchAtRef.current < 15000) return;
       inboxFetchAtRef.current = Date.now();
-      getInboxPreviews(openedPersonalRef.current).then((previews) => {
+      getInboxPreviews(openedPersonalRef.current).then(({ previews, personalPeers }) => {
         if (!alive) return;
+        setServerPersonal(personalPeers);
         const seeds: Record<string, ServerPreviewSeed> = {};
         for (const [key, pv] of Object.entries(previews)) {
           const showSender = key.startsWith('group:') || key.startsWith('channel:');
           const text = previewTextFor(
             { id: pv.messageId, senderId: '', senderName: pv.senderName, text: pv.text, timestamp: pv.timestamp, isVoiceNote: pv.isVoiceNote, voiceDurationSec: pv.voiceDurationSec, attachment: pv.attachment ?? null, forwardedFrom: pv.forwardedFrom ?? null },
             { id: '', name: username }, showSender);
-          if (text) seeds[key] = { text, time: pv.timestamp, lastId: pv.messageId };
+          if (text) seeds[key] = { text, time: pv.timestamp, lastId: pv.messageId, unread: pv.unread };
         }
         setServerSeeds(seeds);
       }).catch(() => { /* local previews stay; list must not break */ });
@@ -333,7 +336,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           time: (g as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenGroup(g),
         };
       }),
-      ...(!searching ? openedPersonal.filter((u) => u.toLowerCase() !== me).map((u): Entry => ({
+      ...(!searching ? [...new Map([...openedPersonal, ...serverPersonal]
+        .filter((u) => u.toLowerCase() !== me)
+        .map((u) => [u.toLowerCase(), u] as const)).values()].map((u): Entry => ({
         key: `personal:${u.toLowerCase()}`, kind: 'personal', name: u, joined: true,
         preview: blocked.has(u.toLowerCase()) ? 'Blocked' : 'Tap to chat', unread: 0,
         open: () => { if (blocked.has(u.toLowerCase())) { setError(`${u} is blocked. Unblock them in Settings to chat.`); return; } openPersonalTracked(u); },
@@ -363,7 +368,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       return { ...e, preview: pv.text, time: pv.time, unread: pv.unread };
     });
     return withPreview.filter((e) => !searching || e.name.toLowerCase().includes(q));
-  }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q, username, blockedUsers, openedPersonal, inboxPreviews, serverSeeds]);
+  }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q, username, blockedUsers, openedPersonal, serverPersonal, inboxPreviews, serverSeeds]);
 
   const inFolder = (e: Entry) => searching || folder === 'all' ||
     (folder === 'unread' && e.unread > 0) ||
