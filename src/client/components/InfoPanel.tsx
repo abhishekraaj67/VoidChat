@@ -82,6 +82,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.34',
+    date: '19 December 2026',
+    notes: [
+      'Search now finds archived chats too, and matches the last message text — not only the chat name',
+      'Tapping a folder (All, Unread, Groups…) while searching now opens that folder instead of looking stuck; your last folder is remembered on this device',
+      'Archived chats show their unread count, folder tabs on mobile show unread counts, and each empty folder explains itself (Unread says All caught up)',
+    ],
+  },
+  {
     version: '1.2.33',
     date: '19 December 2026',
     notes: [
