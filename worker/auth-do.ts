@@ -598,6 +598,24 @@ export class AuthDurableObject {
         .map((r) => r.peer as string);
       return json({ peers });
     }
+    // Delete chat (v1.2.32): removing a personal chat must also drop
+    // my registry row + read marker, otherwise the row resurrects on
+    // every device at the next inbox fetch. Only MY row goes — the
+    // peer keeps theirs (their history copy decision is theirs), and
+    // re-opening the chat re-registers it. Idempotent.
+    if (url.pathname === '/personal/remove' && request.method === 'POST') {
+      const me = await authUser();
+      if (!me) return json({ error: 'Login required' }, 401);
+      const b = (await request.json().catch(() => ({}))) as { peer?: unknown };
+      const peer = typeof b.peer === 'string' ? b.peer.trim().toLowerCase() : '';
+      if (!/^[a-z0-9_]{3,24}$/.test(peer) || peer === me.username.toLowerCase()) {
+        return json({ error: 'Invalid user' }, 400);
+      }
+      const mine = me.username.toLowerCase();
+      await this.state.storage.delete(`personal:${mine}:${peer}`);
+      await this.state.storage.delete(`read:${mine}:${encodeURIComponent(`personal:${peer}`)}`);
+      return json({ ok: true });
+    }
     if (url.pathname === '/read-marker' && request.method === 'POST') {
       const me = await authUser();
       if (!me) return json({ error: 'Login required' }, 401);
