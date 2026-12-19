@@ -76,11 +76,19 @@ const PRIVACY: string[] = [
   'Passwords: plaintext passwords are never stored — only salted PBKDF2 hashes. Web sessions stay in HttpOnly cookies with hashed server tokens.',
   '2FA recovery codes: only hashes are stored on the server; plain codes are shown once for you to save offline.',
   'What is stored: account profile, group/channel membership, cloud chat history/attachments, and active sessions. Expired ad-hoc rooms purge their chatlogs automatically.',
-  'Chat list preview: the last message of each joined cloud chat is fetched from the server (where the chat is already stored) so the list is right on every device, and a device-local copy is kept for unread badges and cleared on logout. No unread count is invented from the server preview.',
+  'Chat list preview: the last message of each joined cloud chat is fetched from the server (where the chat is already stored) so the list is right on every device. The server also stores which personal chats you have opened and how far you have read each chat, so personal rows and unread badges sync across your devices; a device-local preview copy is cleared on logout.',
   'Last seen / profile photo settings in Settings are saved preferences that are not enforced yet: people in a chat with you can see when you are online in that chat, and your photo and bio are currently visible only to you.',
   'Ads & tracking: VoidChat runs zero ads and never sells user data.',];
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
+  {
+    version: '1.2.30',
+    date: '19 December 2026',
+    notes: [
+      'Personal chats now follow your account: a personal chat you opened on one device appears in your chat list on every device, with its last message — no need to search the person again',
+      'Unread badges sync across devices: reading a chat on one device clears its badge everywhere, and messages that arrive while you are away show their count (up to 50) on the next device you open',
+    ],
+  },
   {
     version: '1.2.29',
     date: '19 December 2026',
