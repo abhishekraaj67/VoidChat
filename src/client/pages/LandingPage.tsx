@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import {
   listUsers, listGroups, createGroup, ChatGroup,
-  listChannels, createChannel, ChatChannel, listStories, getStory, postStory, Story, getProfile, updateProfile, Profile, logout, manageGroup, getSavedPreview,
+  listChannels, createChannel, ChatChannel, listStories, getStory, postStory, Story, getProfile, updateProfile, Profile, logout, manageGroup, getInboxPreviews,
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
 import { InfoPanel, InfoSection } from '../components/InfoPanel.tsx';
@@ -16,7 +16,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { useLongPress } from '../../hooks/useLongPress.ts';
 import { safeGet, safeSet, type ListState } from '../../utils/storage.ts';
 import { loadListState, setListFlag, hasListFlag } from '../../utils/list-state.ts';
-import { loadInboxPreviews, INBOX_PREVIEW_EVENT, INBOX_CLEAR_EVENT, InboxPreviewMap, withServerSavedPreview, previewTextFor } from '../../utils/inbox-preview.ts';
+import { loadInboxPreviews, INBOX_PREVIEW_EVENT, INBOX_CLEAR_EVENT, InboxPreviewMap, withServerInboxPreviews, previewTextFor, type ServerPreviewSeed } from '../../utils/inbox-preview.ts';
 import { MUTE_CHANGED_EVENT } from '../../utils/mute.ts';
 import { getChatInitials } from '../../utils/format.ts';
 
@@ -159,24 +159,49 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // refreshed when an opened chat records one, on cross-tab storage
   // writes, and when the tab regains focus.
   const [inboxPreviews, setInboxPreviews] = useState<InboxPreviewMap>(() => loadInboxPreviews(username));
-  // Server seed for Saved Messages only: a note saved on another
-  // device must preview here too, not the generic label. Newer wins
-  // against the device-local record (withServerSavedPreview).
-  const [savedSeed, setSavedSeed] = useState<{ text: string; time: number; lastId: string } | null>(null);
+  // Server inbox summary (v1.2.29): last-message seeds for every
+  // joined cloud chat, so previews are fresh on any device without
+  // opening each chat. Newer of server/local wins per chat and the
+  // local unread badge is preserved (no server read marker yet).
+  const [serverSeeds, setServerSeeds] = useState<Record<string, ServerPreviewSeed>>({});
+  const inboxFetchAtRef = useRef(0);
+  const openedPersonalRef = useRef(openedPersonal);
+  openedPersonalRef.current = openedPersonal;
   useEffect(() => {
     let alive = true;
-    getSavedPreview().then((pv) => {
-      if (!alive || !pv) return;
-      const text = previewTextFor(
-        { id: pv.messageId, senderId: '', senderName: username, text: pv.text, timestamp: pv.timestamp, isVoiceNote: pv.isVoiceNote, voiceDurationSec: pv.voiceDurationSec, attachment: pv.attachment ?? null },
-        { id: '', name: username }, false);
-      if (text) setSavedSeed({ text, time: pv.timestamp, lastId: pv.messageId });
-    }).catch(() => { /* generic label stays; list must not break */ });
-    return () => { alive = false; };
+    const refresh = () => {
+      // Focus can fire in bursts; one summary read per 15s is plenty.
+      if (Date.now() - inboxFetchAtRef.current < 15000) return;
+      inboxFetchAtRef.current = Date.now();
+      getInboxPreviews(openedPersonalRef.current).then((previews) => {
+        if (!alive) return;
+        const seeds: Record<string, ServerPreviewSeed> = {};
+        for (const [key, pv] of Object.entries(previews)) {
+          const showSender = key.startsWith('group:') || key.startsWith('channel:');
+          const text = previewTextFor(
+            { id: pv.messageId, senderId: '', senderName: pv.senderName, text: pv.text, timestamp: pv.timestamp, isVoiceNote: pv.isVoiceNote, voiceDurationSec: pv.voiceDurationSec, attachment: pv.attachment ?? null, forwardedFrom: pv.forwardedFrom ?? null },
+            { id: '', name: username }, showSender);
+          if (text) seeds[key] = { text, time: pv.timestamp, lastId: pv.messageId };
+        }
+        setServerSeeds(seeds);
+      }).catch(() => { /* local previews stay; list must not break */ });
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => { alive = false; window.removeEventListener('focus', refresh); };
   }, [username]);
   useEffect(() => {
     const reload = () => { setInboxPreviews(loadInboxPreviews(username)); setListState(loadListState(username)); };
-    const onClear = (e: Event) => { if ((e as CustomEvent).detail === 'saved') setSavedSeed(null); reload(); };
+    const onClear = (e: Event) => {
+      // A cleared chat's stale server seed must not resurrect its
+      // preview; the next summary fetch re-seeds from real history.
+      const key = (e as CustomEvent).detail;
+      if (typeof key === 'string') setServerSeeds((cur) => {
+        if (!(key in cur)) return cur;
+        const next = { ...cur }; delete next[key]; return next;
+      });
+      reload();
+    };
     reload();
     window.addEventListener(INBOX_PREVIEW_EVENT, reload);
     window.addEventListener(INBOX_CLEAR_EVENT, onClear);
@@ -323,15 +348,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           open: () => { if (blocked.has(u.toLowerCase())) { setError(`${u} is blocked. Unblock them in Settings to chat.`); return; } openPersonalTracked(u); },
         })) : []),
     ];
-    // Joined chats this device has opened show their real last
-    // message/time/unread instead of member counts / "Tap to chat".
-    const previews = withServerSavedPreview(inboxPreviews, savedSeed);
+    // Joined chats show their real last message/time/unread instead
+    // of member counts / "Tap to chat" — device-local record merged
+    // with the server inbox summary (newer wins).
+    const previews = withServerInboxPreviews(inboxPreviews, serverSeeds);
     const withPreview = all.map((e) => {
       const pv = e.joined ? previews[e.key] : undefined;
-      return pv ? { ...e, preview: pv.text, time: pv.time, unread: pv.unread } : e;
+      if (!pv) return e;
+      // A blocked personal chat keeps its Blocked label; the preview
+      // text must not override it (time still sorts the row).
+      if (e.kind === 'personal' && blocked.has(e.name.toLowerCase())) {
+        return { ...e, time: pv.time, unread: 0 };
+      }
+      return { ...e, preview: pv.text, time: pv.time, unread: pv.unread };
     });
     return withPreview.filter((e) => !searching || e.name.toLowerCase().includes(q));
-  }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q, username, blockedUsers, openedPersonal, inboxPreviews, savedSeed]);
+  }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q, username, blockedUsers, openedPersonal, inboxPreviews, serverSeeds]);
 
   const inFolder = (e: Entry) => searching || folder === 'all' ||
     (folder === 'unread' && e.unread > 0) ||
