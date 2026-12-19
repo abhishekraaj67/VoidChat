@@ -74,12 +74,25 @@ if (
           navigator.serviceWorker.addEventListener('controllerchange', () => {
             if (prompted) return;
             prompted = true;
+            // Sits ABOVE the composer, has a close button and
+            // auto-dismisses: the old bar covered the message box
+            // with no way to remove it (Abhishek 2026-12-19 meeting).
             const bar = document.createElement('div');
-            bar.textContent = 'New version available — tap to reload';
-            bar.setAttribute('role', 'button');
-            bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:9999;background:#2B5278;color:#fff;padding:10px 18px;border-radius:999px;font:14px system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.4)';
-            bar.onclick = () => window.location.reload();
+            bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:88px;z-index:9999;background:#2B5278;color:#fff;padding:8px 8px 8px 16px;border-radius:999px;font:14px system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.4);display:flex;align-items:center;gap:6px;max-width:calc(100vw - 24px)';
+            const label = document.createElement('span');
+            label.textContent = 'New version available — tap to reload';
+            label.setAttribute('role', 'button');
+            label.style.cssText = 'cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+            label.onclick = () => window.location.reload();
+            const close = document.createElement('button');
+            close.textContent = '✕';
+            close.setAttribute('aria-label', 'Dismiss update notice');
+            close.style.cssText = 'background:transparent;border:0;color:#fff;font:14px system-ui,sans-serif;cursor:pointer;padding:4px 8px;border-radius:999px';
+            const dismiss = () => { bar.remove(); };
+            close.onclick = dismiss;
+            bar.append(label, close);
             document.body.appendChild(bar);
+            setTimeout(dismiss, 15_000);
           });
         }
       })

@@ -82,7 +82,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
-    version: '1.2.34',
+    version: '1.2.35',
+    date: '19 December 2026',
+    notes: [
+      'The "new version" notice no longer covers the message box — it sits above it, can be closed, and goes away on its own',
+    ],
+  },
+  {
+    version: '1.2.35',
     date: '19 December 2026',
     notes: [
       'Search now finds archived chats too, and matches the last message text — not only the chat name',
