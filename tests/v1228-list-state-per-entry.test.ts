@@ -95,11 +95,11 @@ describe('v1.2.29 per-entry list-state keys', () => {
     expect(src).not.toContain('saveListState');
   });
 
-  it('version is 1.2.35 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.35'");
-    expect(read('package.json')).toContain('"version": "1.2.35"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.35');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.35'");
+  it('version is 1.2.36 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.36'");
+    expect(read('package.json')).toContain('"version": "1.2.36"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.36');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.36'");
     // Previous release keeps its own label (no duplicate-label regression).
     expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.28'");
   });
