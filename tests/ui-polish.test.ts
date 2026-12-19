@@ -9,7 +9,7 @@ describe('UI/UX polish design system', () => {
   });
   it('chat list: desktop width, skeleton, retry, Ctrl+K, draft preview', () => {
     const f = read('src/client/pages/LandingPage.tsx');
-    for (const t of ['sm:w-[340px]', 'tc-skeleton', 'Retry', "e.key.toLowerCase() === 'k'", 'voidchat-draft:', 'No chats here yet', 'w-[46px] h-[46px]']) expect(f).toContain(t);
+    for (const t of ['sm:w-[340px]', 'tc-skeleton', 'Retry', "e.key.toLowerCase() === 'k'", 'voidchat-draft:', 'folderEmptyState(folder).title', 'w-[46px] h-[46px]']) expect(f).toContain(t);
   });
   it('bubbles: date pill, grouped corners, emoji-only, scroll-down', () => {
     const f = read('src/client/components/ChatArea.tsx');
