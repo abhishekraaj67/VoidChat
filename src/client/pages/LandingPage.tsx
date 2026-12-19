@@ -194,7 +194,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     return () => { alive = false; window.removeEventListener('focus', refresh); };
   }, [username]);
   useEffect(() => {
-    const reload = () => { setInboxPreviews(loadInboxPreviews(username)); setListState(loadListState(username)); };
+    const reload = () => {
+      setInboxPreviews(loadInboxPreviews(username)); setListState(loadListState(username));
+      // A personal chat deleted in the chat pane (or another tab) must
+      // leave this list too, not wait for a full reload.
+      try { const v = JSON.parse(safeGet('local', openedKey) || '[]'); if (Array.isArray(v)) setOpenedPersonal(v.filter((x) => typeof x === 'string')); } catch { /* keep current */ }
+    };
     const onClear = (e: Event) => {
       // A cleared chat's stale server seed must not resurrect its
       // preview; the next summary fetch re-seeds from real history.
@@ -208,12 +213,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     reload();
     window.addEventListener(INBOX_PREVIEW_EVENT, reload);
     window.addEventListener(INBOX_CLEAR_EVENT, onClear);
+    const onPersonalRemoved = (e: Event) => {
+      const peer = (e as CustomEvent).detail;
+      if (typeof peer === 'string') {
+        setServerPersonal((cur) => cur.filter((u) => u.toLowerCase() !== peer));
+        setOpenedPersonal((cur) => cur.filter((u) => u.toLowerCase() !== peer));
+      }
+    };
+    window.addEventListener('voidchat-personal-removed', onPersonalRemoved);
     window.addEventListener(MUTE_CHANGED_EVENT, reload);
     window.addEventListener('storage', reload);
     window.addEventListener('focus', reload);
     return () => {
       window.removeEventListener(INBOX_PREVIEW_EVENT, reload);
       window.removeEventListener(INBOX_CLEAR_EVENT, onClear);
+      window.removeEventListener('voidchat-personal-removed', onPersonalRemoved);
       window.removeEventListener(MUTE_CHANGED_EVENT, reload);
       window.removeEventListener('storage', reload);
       window.removeEventListener('focus', reload);

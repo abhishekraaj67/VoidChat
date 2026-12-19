@@ -16,7 +16,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
 import { AlertCircle, RefreshCw, Phone, PhoneOff, Mic, MicOff } from 'lucide-react';
 import { formatCallDuration } from '../../utils/format.ts';
-import { clearChatHistory, createPoll, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, markChatRead, type HistoryEntry } from '../../services/api.ts';
+import { clearChatHistory, removePersonalChat, createPoll, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, markChatRead, type HistoryEntry } from '../../services/api.ts';
 import { recordInboxPreview, clearInboxUnread, clearInboxPreview, previewTextFor, isOwnPreview } from '../../utils/inbox-preview.ts';
 import { isEntryMuted } from '../../utils/mute.ts';
 import { buildForward, displayParts, SILENT_PREFIX } from '../../utils/message-text.ts';
@@ -552,7 +552,17 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     title: 'Delete chat?',
     description: 'This chat and its history will be deleted for everyone. This cannot be undone.',
     confirmLabel: 'Delete chat',
-    run: () => { void clearChatHistory(roomCode).then((epoch) => { applyHistoryEpoch(epoch); clearTimelineLocally(); setServerPins([]); setReplyingTo(null); setEditingMessage(null); setForwardMsg(null); if (previewKey) clearInboxPreview(displayName, previewKey); leaveRoom(); onLeave(); }).catch((e) => setDangerNote(e instanceof Error ? e.message : 'Failed')); },
+    run: () => { void (async () => {
+      const epoch = await clearChatHistory(roomCode);
+      applyHistoryEpoch(epoch); clearTimelineLocally(); setServerPins([]); setReplyingTo(null); setEditingMessage(null); setForwardMsg(null);
+      if (previewKey) clearInboxPreview(displayName, previewKey);
+      // Personal chat: also drop the server registry row + device row,
+      // else the deleted chat resurrects in the list on every device.
+      if (previewKey?.startsWith('personal:')) {
+        await removePersonalChat(displayName, previewKey.slice('personal:'.length));
+      }
+      leaveRoom(); onLeave();
+    })().catch((e) => setDangerNote(e instanceof Error ? e.message : 'Failed')); },
   });
 
   const handleConfirmLeave = () => {
