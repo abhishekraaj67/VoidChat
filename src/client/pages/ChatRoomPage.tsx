@@ -857,6 +857,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             roomCode={roomCode}
             chatKind={chatKind}
             allowViewOnce={!storedChat}
+            serverScheduled={storedChat}
           />
         </main>
 
