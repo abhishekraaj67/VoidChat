@@ -17,9 +17,9 @@ describe('v1.2.16 add-member autocomplete + search errors',()=>{
   expect(s).toContain('usersSearchError');
   expect(s).not.toContain(".catch(() => undefined);\n    }, 200);");
  });
- it('version synced 1.2.28',()=>{
-  expect(read('src/version.ts')).toContain("1.2.28");
-  expect(read('package.json')).toContain('"version": "1.2.28"');
-  expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.28'");
+ it('version synced 1.2.29',()=>{
+  expect(read('src/version.ts')).toContain("1.2.29");
+  expect(read('package.json')).toContain('"version": "1.2.29"');
+  expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.29'");
  });
 });

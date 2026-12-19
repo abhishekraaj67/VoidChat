@@ -5,12 +5,12 @@ import { RoomDurableObject } from '../worker/room-do.ts';
 
 const read = (f: string) => readFileSync(f, 'utf8');
 
-// v1.2.28 view-once honesty: stored (cloud) chats keep media in server
+// v1.2.29 view-once honesty: stored (cloud) chats keep media in server
 // history, so view-once cannot be honoured there. Before this fix the
 // 1x toggle showed in stored chats and the flag was silently dropped,
 // sending a normal permanent photo. Now: no toggle in stored chats,
 // the send hook refuses loudly, and the server rejects the flag.
-describe('v1.2.28 view-once honesty', () => {
+describe('v1.2.29 view-once honesty', () => {
   it('server /post rejects isViewOnce and stores nothing', async () => {
     const { state, map } = fakeState();
     const r = new RoomDurableObject(state as never, {});
@@ -51,10 +51,10 @@ describe('v1.2.28 view-once honesty', () => {
     expect(hook).toContain('if (storedChat && message.isViewOnce)');
   });
 
-  it('version is 1.2.28 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.28'");
-    expect(read('package.json')).toContain('"version": "1.2.28"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.28');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.28'");
+  it('version is 1.2.29 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.29'");
+    expect(read('package.json')).toContain('"version": "1.2.29"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.29');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.29'");
   });
 });

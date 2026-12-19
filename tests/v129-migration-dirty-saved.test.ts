@@ -51,7 +51,7 @@ describe('v1.2.16 legacy session migration race', () => {
 
   it('migration write is queue-routed with in-queue re-reads', () => {
     const src = read('worker/auth-do.ts');
-    expect(src).toContain('account:${legacyPeek.username.toLowerCase()}'); // v1.2.28: account key, not global
+    expect(src).toContain('account:${legacyPeek.username.toLowerCase()}'); // v1.2.29: account key, not global
     expect(src).toContain('inQueue');
   });
 });
@@ -92,7 +92,7 @@ describe('v1.2.16 saved preview server seed', () => {
     expect(src).toContain("url.pathname === '/api/saved/preview' && request.method === 'GET'");
     expect(src).toContain('m.deleted === true');
     const landing = read('src/client/pages/LandingPage.tsx');
-    expect(landing).toContain('getSavedPreview()');
-    expect(landing).toContain('withServerSavedPreview(inboxPreviews, savedSeed)');
+    expect(landing).toContain('getInboxPreviews(');
+    expect(landing).toContain('withServerInboxPreviews(inboxPreviews, serverSeeds)');
   });
 });

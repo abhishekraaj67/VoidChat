@@ -24,7 +24,7 @@ beforeEach(() => {
   (globalThis as Record<string, unknown>).window = { dispatchEvent: () => true };
 });
 
-describe('v1.2.28 per-entry list-state keys', () => {
+describe('v1.2.29 per-entry list-state keys', () => {
   it('flagging one chat never rewrites another chat (cross-tab lost-update gone)', () => {
     setListFlag('Abhishek', 'pinned', 'personal:ravi', true);
     // Another tab mutes a different chat after our tab loaded.
@@ -95,12 +95,12 @@ describe('v1.2.28 per-entry list-state keys', () => {
     expect(src).not.toContain('saveListState');
   });
 
-  it('version is 1.2.28 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.28'");
-    expect(read('package.json')).toContain('"version": "1.2.28"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.28');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.28'");
+  it('version is 1.2.29 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.29'");
+    expect(read('package.json')).toContain('"version": "1.2.29"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.29');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.29'");
     // Previous release keeps its own label (no duplicate-label regression).
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.27'");
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.28'");
   });
 });
