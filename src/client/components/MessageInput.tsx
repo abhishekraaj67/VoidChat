@@ -25,6 +25,7 @@ import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea.ts';
 import { EncryptedFileAttachment, ReplyReference } from '../../types/protocol.ts';
 import { formatFileSize, formatCallDuration } from '../../utils/format.ts';
 import { truncateToBoundary } from '../../utils/message-text.ts';
+import { scheduleServerMessage, listServerScheduled, cancelServerScheduled, ServerScheduled } from '../../services/api.ts';
 
 const MAX_CHAR_COUNT = 2000;
 const SILENT_PREFIX_LEN = 10; // [[SILENT]] counts toward the 2000 cap
@@ -73,6 +74,10 @@ interface MessageInputProps {
    * chats keep media in history, so the toggle must not be offered
    * there — it used to silently send a normal permanent photo. */
   allowViewOnce?: boolean;
+  /** Stored (cloud) chat: scheduled messages go to the server and
+   *  send at their time even with the app closed (v1.2.37). Encrypted
+   *  ad-hoc rooms keep the on-device queue. */
+  serverScheduled?: boolean;
 }
 
 export const MessageInput: React.FC<MessageInputProps> = ({
@@ -89,6 +94,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   roomCode = '',
   chatKind = 'chat',
   allowViewOnce = false,
+  serverScheduled = false,
 }) => {
   const [text, setText] = useState('');
   const [stagedFile, setStagedFile] = useState<EncryptedFileAttachment | null>(null);
@@ -104,6 +110,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const [pollOpts, setPollOpts] = useState('');
   const [pollError, setPollError] = useState('');
   const [scheduledNote, setScheduledNote] = useState('');
+  const [serverSched, setServerSched] = useState<ServerScheduled[]>([]);
   const sendRef = useRef(onSendMessage); sendRef.current = onSendMessage;
   const schedBusyRef = useRef(false);
   const disabledRef = useRef(disabled); disabledRef.current = disabled;
@@ -184,10 +191,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     if (!sent) setScheduledNote('Scheduled message could not send — will retry while this chat is open.');
     else setScheduledNote(remaining.length ? `${remaining.length} scheduled message(s) pending — sends while this chat is open` : '');
   };
-  // Restore scheduled messages for this room (client-side timer).
+  // Restore scheduled messages for this room. Stored chats: the
+  // server holds them (list + cancel here). Encrypted rooms: the
+  // on-device queue with its client-side timer, as before.
   useEffect(() => {
     if (!roomCode) return;
     let cancelled = false;
+    if (serverScheduled) {
+      void listServerScheduled(roomCode)
+        .then((items) => { if (!cancelled) setServerSched(items); })
+        .catch(() => { if (!cancelled) setServerSched([]); });
+    }
     void (async () => {
       const queue = await readQueue(roomCode).catch(() => null);
       if (cancelled || !queue?.length) return;
@@ -396,6 +410,21 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         owner: owner(), attempts: 0, state: 'pending',
       };
       const mins = scheduleMin;
+      if (serverScheduled) {
+        // Server holds it and posts at the time, app open or not.
+        // Composer clears only after the server confirms.
+        void scheduleServerMessage(roomCode, item.id, item.text, item.at).then(() => {
+          setServerSched((prev) => [...prev, { id: item.id, text: item.text, at: item.at }].sort((a, b) => a.at - b.at));
+          setScheduledNote(`Scheduled in ${mins} min — sends even if you close the app`);
+          setScheduleMin(0);
+          setSilent(false);
+          setText('');
+          if (onCancelReply) onCancelReply();
+          onTyping(false);
+        }).catch(() => setScheduledNote('Could not schedule on the server — your text is still here.'))
+          .finally(() => { schedBusyRef.current = false; });
+        return;
+      }
       // Persist BEFORE clearing the composer: if storage fails the
       // text stays put and the note says so (was: false "Scheduled").
       void withQueueLock(roomCode, async () => {
@@ -731,6 +760,24 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           </div>
         )}
         {scheduledNote && <div className="mb-1 text-[11px] text-[#8B9BAB]">🕐 {scheduledNote}</div>}
+        {serverSched.length > 0 && (
+          <div className="mb-1.5 rounded-xl bg-[#17212B] border border-black/40 px-3 py-2 text-[12px] text-[#8B9BAB]">
+            <div className="mb-1 text-[#6AB3F3]">🕐 Scheduled ({serverSched.length}) — sends even if you close the app</div>
+            {serverSched.map((i) => (
+              <div key={i.id} className="flex items-center gap-2 py-0.5">
+                <span className="shrink-0">{new Date(i.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+                <span className="truncate text-white/80">{i.text.replace(/^\[\[SILENT\]\]/, '')}</span>
+                <button type="button" aria-label="Cancel scheduled message"
+                  className="ml-auto shrink-0 text-[#6AB3F3] hover:underline cursor-pointer"
+                  onClick={() => {
+                    void cancelServerScheduled(roomCode, i.id)
+                      .then(() => setServerSched((prev) => prev.filter((x) => x.id !== i.id)))
+                      .catch(() => setScheduledNote('Could not cancel that scheduled message — try again.'));
+                  }}>Cancel</button>
+              </div>
+            ))}
+          </div>
+        )}
         {panel && (
           <div className="mb-2 bg-[#17212B] rounded-2xl p-3 text-white border border-black/40 shadow-xl">
             <div className="flex items-center gap-2 mb-2 text-xs" role="tablist" aria-label="Composer pickers">

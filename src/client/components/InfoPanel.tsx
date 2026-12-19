@@ -36,7 +36,7 @@ const FEATURES: { title: string; items: string[] }[] = [
       'Private invite-only groups: only invited users can join, and non-members cannot read chat history. Public discoverable groups are optional.',
       'Invite link reset: admins can revoke the old link and issue a new one — removed or banned users cannot rejoin with an old link.',
       'Group polls: vote, live results, and clear error feedback if a vote fails instead of silent drops.',
-      'Scheduled messages: pick a delay to queue messages while the chat remains open.',
+      'Scheduled messages: pick a delay and the server sends at that time, even if you close the app (cloud chats; encrypted code rooms send while the chat is open).',
     ],
   },
   {
@@ -64,7 +64,7 @@ const FAQ: { q: string; a: string }[] = [
   { q: 'What is the difference between private and public groups?', a: 'Private groups require an invite link to join and keep history restricted to members. Public groups appear in search Discovery and allow anyone to join. New groups are private by default — uncheck Private during creation to make a group public.' },
   { q: 'What if an invite link leaks to the wrong person?', a: 'Admins can press "Reset link" in Group Info — the previous invite link stops working immediately.' },
   { q: 'What if I forget my password?', a: 'Email-based password reset is not supported right now. While logged in, you can change your password in Settings. If 2FA is enabled, you can recover access using an unused single-use recovery code.' },
-  { q: 'Do scheduled messages send if I close the tab?', a: 'Scheduled messages dispatch while the chat stays open — if the app closes before send time, queued messages send the next time you open that chat.' },
+  { q: 'Do scheduled messages send if I close the tab?', a: 'In cloud chats (personal, group, channel, Saved) yes — the server holds the message and sends it at the chosen time, and you can cancel it from the list above the message box. In encrypted code rooms the queue stays on your device and sends while that chat is open.' },
   { q: 'What is a safety number?', a: 'Live encrypted sessions generate a session safety number. Comparing it with your peer over a trusted channel confirms there is no interception; VoidChat alerts you if a key changes.' },
   { q: 'Why does search miss older messages?', a: 'In-chat search currently scans messages loaded in memory. Click "Load older" (or scroll up) to fetch earlier pages and search across them.' },
 ];
@@ -75,12 +75,19 @@ const PRIVACY: string[] = [
   'Encrypted route: ad-hoc code rooms and live encrypted key exchanges run ECDH + AES-256-GCM inside your browser; verify peers using safety numbers in Chat Info.',
   'Passwords: plaintext passwords are never stored — only salted PBKDF2 hashes. Web sessions stay in HttpOnly cookies with hashed server tokens.',
   '2FA recovery codes: only hashes are stored on the server; plain codes are shown once for you to save offline.',
-  'What is stored: account profile, group/channel membership, cloud chat history/attachments, and active sessions. Expired ad-hoc rooms purge their chatlogs automatically.',
+  'What is stored: account profile, group/channel membership, cloud chat history/attachments, pending scheduled messages (until they send or you cancel), and active sessions. Expired ad-hoc rooms purge their chatlogs automatically.',
   'Chat list preview: the last message of each joined cloud chat is fetched from the server (where the chat is already stored) so the list is right on every device. The server also stores which personal chats you have opened and how far you have read each chat, so personal rows and unread badges sync across your devices; a device-local preview copy is cleared on logout.',
   'Last seen / profile photo settings in Settings are saved preferences that are not enforced yet: people in a chat with you can see when you are online in that chat, and your photo and bio are currently visible only to you.',
   'Ads & tracking: VoidChat runs zero ads and never sells user data.',];
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
+  {
+    version: '1.2.37',
+    date: '20 December 2026',
+    notes: [
+      'Scheduled messages in cloud chats now send from the server at the chosen time — even if you close the app. Pending ones are listed above the message box and can be cancelled',
+    ],
+  },
   {
     version: '1.2.36',
     date: '20 December 2026',
