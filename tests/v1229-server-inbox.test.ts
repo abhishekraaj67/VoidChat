@@ -65,10 +65,11 @@ describe('v1.2.29 server inbox summary', () => {
     expect(block).toContain('!blocked.has(u)');
     expect(block).toContain('.slice(0, 50)');
     expect(block).toContain('targets.slice(0, 80)');
-    // Read-only history reads; never creates a room, never invents unread.
-    expect(block).toContain('/history?limit=20');
+    // Read-only history reads; never creates a room. Unread comes
+    // from the server read marker since v1.2.30 (limit 50 page).
+    expect(block).toContain('/history?limit=50');
     expect(block).not.toContain('/init');
-    expect(block).not.toContain('unread');
+    expect(block).toContain('unreadFromMessages');
   });
 
   it('client validates the summary shape and Landing merges it honestly', () => {
@@ -84,13 +85,13 @@ describe('v1.2.29 server inbox summary', () => {
     expect(landing).toContain('delete next[key]');
   });
 
-  it('version is 1.2.29 everywhere with its own Update Log entry', () => {
-    expect(read('src/version.ts')).toContain("'1.2.29'");
-    expect(read('package.json')).toContain('"version": "1.2.29"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.29');
+  it('version is 1.2.30 everywhere with its own Update Log entry', () => {
+    expect(read('src/version.ts')).toContain("'1.2.30'");
+    expect(read('package.json')).toContain('"version": "1.2.30"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.30');
     const info = read('src/client/components/InfoPanel.tsx');
+    expect(info).toContain("version: '1.2.30'");
     expect(info).toContain("version: '1.2.29'");
-    expect(info).toContain("version: '1.2.28'");
-    expect(info.indexOf("version: '1.2.29'")).toBeLessThan(info.indexOf("version: '1.2.28'"));
+    expect(info.indexOf("version: '1.2.30'")).toBeLessThan(info.indexOf("version: '1.2.29'"));
   });
 });
