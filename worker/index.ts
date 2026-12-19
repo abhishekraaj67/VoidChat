@@ -150,6 +150,50 @@ function unauthorized(headers: Headers): Response {
   return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers });
 }
 
+/** Deterministic personal/Saved room code (same derivation everywhere). */
+async function hashRoomCode(prefix: string, seed: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(seed));
+  const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+  return `${prefix}${hex.slice(0, 11)}`;
+}
+
+export interface InboxPreviewPayload {
+  messageId: string; senderName: string; text: string; timestamp: number;
+  isVoiceNote: boolean; voiceDurationSec?: number;
+  attachment: { name: string; type: string } | null;
+  forwardedFrom: string | null;
+}
+
+/** Latest previewable message of a stored room, or null. Deleted,
+ *  empty and ciphertext-only (plainText null) entries never preview —
+ *  the server must not invent text it cannot read. */
+export function previewFromMessages(msgs: Array<Record<string, unknown>>): InboxPreviewPayload | null {
+  for (let i = msgs.length - 1; i >= 0; i -= 1) {
+    const m = msgs[i];
+    if (!m || m.deleted === true) continue;
+    const text = typeof m.plainText === 'string' ? m.plainText.trim() : '';
+    const att = (m.attachment && typeof m.attachment === 'object')
+      ? m.attachment as { name?: unknown; type?: unknown } : null;
+    if (!text && !att && m.isVoiceNote !== true) continue;
+    const ts = typeof m.timestamp === 'number' && Number.isFinite(m.timestamp) ? m.timestamp : 0;
+    if (!ts) continue;
+    return {
+      messageId: typeof m.messageId === 'string' ? m.messageId : '',
+      senderName: typeof m.senderName === 'string' ? m.senderName.slice(0, 60) : '',
+      text: text.slice(0, 200),
+      timestamp: ts,
+      isVoiceNote: m.isVoiceNote === true,
+      voiceDurationSec: typeof m.voiceDurationSec === 'number' ? m.voiceDurationSec : undefined,
+      attachment: att ? {
+        name: typeof att.name === 'string' ? att.name.slice(0, 120) : 'file',
+        type: typeof att.type === 'string' ? att.type.slice(0, 80) : '',
+      } : null,
+      forwardedFrom: typeof m.forwardedFrom === 'string' ? m.forwardedFrom.slice(0, 60) : null,
+    };
+  }
+  return null;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
@@ -354,6 +398,73 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       return new Response(JSON.stringify({ roomCode, mode: 'group' }), { headers });
     }
 
+    // Server inbox summary (v1.2.29): last-message previews for every
+    // joined cloud chat, so the chat list is fresh on any device
+    // without opening each chat (before, only Saved had a server seed
+    // and every other preview was device-local). Read-only: never
+    // creates a room. Membership is the gate — groups/channels come
+    // from the account registry (roomCode is only present for joined
+    // chats, banned groups are filtered there), personal peers are
+    // the device-known list the client sends and each room still
+    // enforces allowedUsers, Saved is owner-bound. No unread count is
+    // invented here: there is no server read marker yet, so badges
+    // stay device-local and honest.
+    if (url.pathname === '/api/inbox' && request.method === 'GET') {
+      const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      applySecurityHeaders(headers, effectiveCorsOrigin);
+      const auth = await verifyAuth(request, env);
+      if (!auth) return unauthorized(headers);
+      const me = auth.username.toLowerCase();
+      const blocked = new Set((auth.blocked || []).map((u) => u.toLowerCase()));
+      const accounts = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
+      const authHeaders = { Authorization: request.headers.get('Authorization') || '', Cookie: request.headers.get('Cookie') || '' };
+      const [groupsRes, channelsRes] = await Promise.all([
+        accounts.fetch(new Request('https://do/groups?limit=500', { headers: authHeaders })).catch(() => null),
+        accounts.fetch(new Request('https://do/channels?limit=500', { headers: authHeaders })).catch(() => null),
+      ]);
+      if (!groupsRes?.ok || !channelsRes?.ok) {
+        return new Response(JSON.stringify({ error: 'Could not load chat previews. Please retry.' }), { status: 503, headers });
+      }
+      const groupsData = (await groupsRes.json().catch(() => ({}))) as { groups?: Array<{ id?: unknown; roomCode?: unknown }> };
+      const channelsData = (await channelsRes.json().catch(() => ({}))) as { channels?: Array<{ id?: unknown; roomCode?: unknown }> };
+      type Target = { key: string; roomCode: string };
+      const targets: Target[] = [{ key: 'saved', roomCode: await hashRoomCode('S', `saved:${me}`) }];
+      for (const g of Array.isArray(groupsData.groups) ? groupsData.groups : []) {
+        if (typeof g.id === 'string' && typeof g.roomCode === 'string' && isValidRoomCode(normalizeRoomCode(g.roomCode))) {
+          targets.push({ key: `group:${g.id}`, roomCode: normalizeRoomCode(g.roomCode) });
+        }
+      }
+      for (const c of Array.isArray(channelsData.channels) ? channelsData.channels : []) {
+        if (typeof c.id === 'string' && typeof c.roomCode === 'string' && isValidRoomCode(normalizeRoomCode(c.roomCode))) {
+          targets.push({ key: `channel:${c.id}`, roomCode: normalizeRoomCode(c.roomCode) });
+        }
+      }
+      const peers = [...new Set((url.searchParams.get('personal') || '').split(',')
+        .map((u) => u.trim().toLowerCase())
+        .filter((u) => /^[a-z0-9_]{3,24}$/.test(u) && u !== me && !blocked.has(u)))].slice(0, 50);
+      for (const peer of peers) {
+        const pair = [me, peer].sort().join(':');
+        targets.push({ key: `personal:${peer}`, roomCode: await hashRoomCode('P', `personal:${pair}`) });
+      }
+      // Hard cap: one history read per chat must never fan out without
+      // bound. Joined chats come first in the registry order.
+      const capped = targets.slice(0, 80);
+      const previews: Record<string, InboxPreviewPayload> = {};
+      await Promise.all(capped.map(async (t) => {
+        try {
+          const stub = roomsNs(env).get(roomsNs(env).idFromName(t.roomCode));
+          const hist = await stub.fetch(new Request('https://do/history?limit=20', {
+            headers: { 'X-Username': auth.username },
+          }));
+          if (!hist.ok) return;
+          const data = (await hist.json().catch(() => ({}))) as { messages?: Array<Record<string, unknown>> };
+          const pv = previewFromMessages(Array.isArray(data.messages) ? data.messages : []);
+          if (pv) previews[t.key] = pv;
+        } catch { /* one dead room never breaks the whole list */ }
+      }));
+      return new Response(JSON.stringify({ previews, truncated: targets.length > capped.length }), { headers });
+    }
+
     // Saved Messages last-message preview for the chat list: the list
     // preview is device-local, so a saved note from another device (or
     // after logout purge) showed the generic label until Saved was
@@ -364,37 +475,14 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const auth = await verifyAuth(request, env);
       if (!auth) return unauthorized(headers);
       const me = auth.username.toLowerCase();
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`saved:${me}`));
-      const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
-      const roomCode = `S${hex.slice(0, 11)}`;
+      const roomCode = await hashRoomCode('S', `saved:${me}`);
       const stub = roomsNs(env).get(roomsNs(env).idFromName(roomCode));
       const hist = await stub.fetch(new Request('https://do/history?limit=20', {
         headers: { 'X-Username': me },
       }));
       if (!hist.ok) return new Response(JSON.stringify({ preview: null }), { headers });
       const data = (await hist.json().catch(() => ({}))) as { messages?: Array<Record<string, unknown>> };
-      const msgs = Array.isArray(data.messages) ? data.messages : [];
-      // Latest previewable note; deleted/empty entries never preview.
-      for (let i = msgs.length - 1; i >= 0; i -= 1) {
-        const m = msgs[i];
-        if (!m || m.deleted === true) continue;
-        const text = typeof m.plainText === 'string' ? m.plainText.trim() : '';
-        const att = (m.attachment && typeof m.attachment === 'object')
-          ? m.attachment as { name?: unknown; type?: unknown } : null;
-        if (!text && !att && m.isVoiceNote !== true) continue;
-        return new Response(JSON.stringify({ preview: {
-          messageId: typeof m.messageId === 'string' ? m.messageId : '',
-          text: text.slice(0, 200),
-          timestamp: typeof m.timestamp === 'number' ? m.timestamp : 0,
-          isVoiceNote: m.isVoiceNote === true,
-          voiceDurationSec: typeof m.voiceDurationSec === 'number' ? m.voiceDurationSec : undefined,
-          attachment: att ? {
-            name: typeof att.name === 'string' ? att.name.slice(0, 120) : 'file',
-            type: typeof att.type === 'string' ? att.type.slice(0, 80) : '',
-          } : null,
-        } }), { headers });
-      }
-      return new Response(JSON.stringify({ preview: null }), { headers });
+      return new Response(JSON.stringify({ preview: previewFromMessages(Array.isArray(data.messages) ? data.messages : []) }), { headers });
     }
 
     // Saved Messages: personal self-chat, deterministic room, owner-bound.
