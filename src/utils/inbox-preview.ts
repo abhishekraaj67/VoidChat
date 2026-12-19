@@ -4,12 +4,13 @@
  * (Telegram-style), instead of "Tap to chat" / member counts.
  *
  * Honesty rules:
- * - Only chats actually opened on this device get a preview. There is
- *   no server inbox summary yet, so nothing is invented for chats this
- *   device has never seen.
+ * - The server inbox summary (v1.2.29, GET /api/inbox) seeds previews
+ *   for joined cloud chats on any device; whichever of server/local
+ *   is newer wins, so a fresher local record is never clobbered.
  * - Unread only counts messages that arrived in the open chat while
- *   the tab was hidden; opening/viewing the chat clears it. Cross-chat
- *   unread needs the server summary (queue item) — never faked here.
+ *   the tab was hidden; opening/viewing the chat clears it. The
+ *   server summary carries no read marker, so cross-chat unread is
+ *   never faked from it — the local badge is preserved as-is.
  * - View-once content and deleted messages never land in the preview.
  *
  * Storage is per-account and per-chat
@@ -300,21 +301,38 @@ export function clearInboxUnread(username: string, entryKey: string): boolean {
   return saveOnePreview(username, entryKey, { ...prev, unread: 0 });
 }
 
+export interface ServerPreviewSeed { text: string; time: number; lastId: string }
+
 /**
- * Merge a server-provided Saved Messages preview into the device-local
- * map for display: whichever is newer wins, so a note saved on another
- * device shows up here, and a fresher local preview is never clobbered
- * by a stale server read. Pure — does not persist (the local record is
- * written when Saved is actually opened on this device).
+ * Merge server inbox seeds into the device-local map for display:
+ * whichever is newer wins per chat, so a message from another device
+ * (or a chat never opened here) shows up, and a fresher local preview
+ * is never clobbered by a stale server read. The local unread badge
+ * is preserved — the server has no read marker, so it must not invent
+ * or clear unread. Pure — does not persist (the local record is
+ * written when the chat is actually opened on this device).
  */
+export function withServerInboxPreviews(
+  map: InboxPreviewMap,
+  server: Record<string, ServerPreviewSeed>,
+): InboxPreviewMap {
+  let out = map;
+  for (const [key, seed] of Object.entries(server)) {
+    if (!seed || !seed.text || !seed.time) continue;
+    const local = out[key];
+    if (local && local.time >= seed.time) continue;
+    if (out === map) out = { ...map };
+    out[key] = { text: seed.text, time: seed.time, lastId: seed.lastId, unread: local?.unread ?? 0 };
+  }
+  return out;
+}
+
+/** Saved-only wrapper kept for older callers/tests. */
 export function withServerSavedPreview(
   map: InboxPreviewMap,
-  server: { text: string; time: number; lastId: string } | null,
+  server: ServerPreviewSeed | null,
 ): InboxPreviewMap {
-  if (!server || !server.text || !server.time) return map;
-  const local = map.saved;
-  if (local && local.time >= server.time) return map;
-  return { ...map, saved: { text: server.text, time: server.time, lastId: server.lastId, unread: local?.unread ?? 0 } };
+  return server ? withServerInboxPreviews(map, { saved: server }) : map;
 }
 
 /** Clear-history/delete-chat: drop the preview entirely (was: stale forever). */
