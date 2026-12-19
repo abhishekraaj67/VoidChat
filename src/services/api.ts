@@ -468,6 +468,44 @@ export async function getSavedPreview(): Promise<SavedPreview | null> {
   if (!pv || typeof pv.timestamp !== 'number' || !pv.timestamp) return null;
   return pv;
 }
+export interface InboxPreview extends SavedPreview { senderName: string; forwardedFrom?: string | null }
+/**
+ * Server inbox summary: last-message preview per joined cloud chat
+ * (saved/group/channel/personal), keyed like the chat-list entries.
+ * Personal peers are the device-known list; the server still enforces
+ * room membership per chat. Shape-validated — a malformed entry is
+ * dropped, never rendered.
+ */
+export async function getInboxPreviews(personalPeers: string[] = []): Promise<Record<string, InboxPreview>> {
+  const peers = [...new Set(personalPeers.map((u) => u.trim().toLowerCase())
+    .filter((u) => /^[a-z0-9_]{3,24}$/.test(u)))].slice(0, 50);
+  const qs = peers.length ? `?personal=${peers.map(encodeURIComponent).join(',')}` : '';
+  const data = await apiJson(`/api/inbox${qs}`) as { previews?: unknown };
+  const out: Record<string, InboxPreview> = {};
+  if (!data?.previews || typeof data.previews !== 'object' || Array.isArray(data.previews)) return out;
+  for (const [key, value] of Object.entries(data.previews as Record<string, unknown>)) {
+    if (!/^(saved|group:[A-Za-z0-9_-]+|channel:[A-Za-z0-9_-]+|personal:[a-z0-9_]{3,24})$/.test(key)) continue;
+    if (!value || typeof value !== 'object') continue;
+    const v = value as Record<string, unknown>;
+    if (typeof v.timestamp !== 'number' || !Number.isFinite(v.timestamp) || !v.timestamp) continue;
+    const att = (v.attachment && typeof v.attachment === 'object')
+      ? v.attachment as { name?: unknown; type?: unknown } : null;
+    out[key] = {
+      messageId: typeof v.messageId === 'string' ? v.messageId : '',
+      senderName: typeof v.senderName === 'string' ? v.senderName.slice(0, 60) : '',
+      text: typeof v.text === 'string' ? v.text.slice(0, 200) : '',
+      timestamp: v.timestamp,
+      isVoiceNote: v.isVoiceNote === true,
+      voiceDurationSec: typeof v.voiceDurationSec === 'number' ? v.voiceDurationSec : undefined,
+      attachment: att ? {
+        name: typeof att.name === 'string' ? att.name.slice(0, 120) : 'file',
+        type: typeof att.type === 'string' ? att.type.slice(0, 80) : '',
+      } : null,
+      forwardedFrom: typeof v.forwardedFrom === 'string' ? v.forwardedFrom.slice(0, 60) : null,
+    };
+  }
+  return out;
+}
 /** Stored post: channel post/comment or Saved Messages note (no peer needed). */
 export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: { name: string; size: number; type: string; dataUrl: string }; isVoiceNote?: boolean; voiceDurationSec?: number; forwardedFrom?: string | null }): Promise<void> {
   const { messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec, forwardedFrom } = body;
