@@ -1,15 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, UserCircle2, Lock, MessageSquare, MonitorSmartphone,
-  ShieldCheck, Globe, LogOut, Camera, ChevronRight,
+  ShieldCheck, Globe, LogOut, Camera, ChevronRight, Mail,
 } from 'lucide-react';
-import { getProfile, updateProfile, listSessions, revokeSessions, revokeOtherSessions, setup2fa, enable2fa, disable2fa, regenerateRecoveryCodes, changePassword, logout, Profile } from '../../services/api.ts';
+import { getProfile, updateProfile, listSessions, revokeSessions, revokeOtherSessions, setup2fa, enable2fa, disable2fa, regenerateRecoveryCodes, changePassword, requestAddEmail, confirmEmail, removeEmail, logout, Profile } from '../../services/api.ts';
 import { APP_VERSION } from '../../version.ts';
 import { safeGet, safeSet, purgeUserStorage } from '../../utils/storage.ts';
 import { isProfileDirty, profileDraftOf, ProfileDraft } from '../../utils/settings-dirty.ts';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 
-type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password';
+type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password' | 'email';
 
 /** Telegram Desktop style Settings modal with categorized sub-screens. */
 export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
@@ -23,6 +23,8 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [newPw, setNewPw] = useState('');
   const [newPw2, setNewPw2] = useState('');
   const [blockName, setBlockName] = useState('');
+  const [emailInput, setEmailInput] = useState('');
+  const [emailCode, setEmailCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [savedCodes, setSavedCodes] = useState(false);
   const [note, setNote] = useState('');
@@ -136,6 +138,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     sessions: 'Active Sessions',
     '2fa': 'Two-step verification',
     password: 'Change password',
+    email: 'Email OTP login',
   };
 
   const menuRow = (icon: React.ReactNode, label: string, sub: string | undefined, onClick: () => void) => (
@@ -202,6 +205,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 {menuRow(<MonitorSmartphone className="w-5 h-5" />, 'Active Sessions', String(sessions.length), () => setSection('sessions'))}
                 {menuRow(<ShieldCheck className="w-5 h-5" />, 'Two-step verification', profile.totpEnabled ? 'On' : 'Off', () => setSection('2fa'))}
                 {menuRow(<Lock className="w-5 h-5" />, 'Change password', undefined, () => setSection('password'))}
+                {menuRow(<Mail className="w-5 h-5" />, 'Email OTP login', profile.email ? 'On' : 'Optional', () => setSection('email'))}
                 <div className="w-full flex items-center gap-3.5 px-5 py-3 text-[15px] text-white">
                   <span className="text-[#8B9BAB]"><Globe className="w-5 h-5" /></span>
                   <span className="flex-1">Language</span>
@@ -315,6 +319,38 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 Change password
               </button>
               {newPw && newPw2 && newPw !== newPw2 && <p className="text-xs text-rose-400">New passwords do not match.</p>}
+              {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
+            </div>
+          ) : section === 'email' ? (
+            <div className="p-5 space-y-3">
+              <p className="text-xs text-[#8B9BAB]">Optional extra way to log in: add an email and you can also log in with a 6-digit code sent to it. Your username and password keep working either way — an email is never required.</p>
+              {profile.email ? (
+                <>
+                  <p className="text-sm">Verified email: <b>{profile.email}</b></p>
+                  <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Your password (required to remove)" autoComplete="current-password" aria-label="Your password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
+                  <button type="button" disabled={!!busyAction || !pw} className="w-full py-2.5 rounded-xl bg-rose-500/15 text-sm text-rose-400 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    onClick={() => act('remove-email', async () => { await removeEmail(pw); setPw(''); setNote('Email removed — OTP login is off. Password login is unchanged.'); load(); }, 'Could not remove email')}>
+                    Remove email
+                  </button>
+                </>
+              ) : (
+                <>
+                  {profile.emailPending && <p className="text-sm">Waiting to verify: <b>{profile.emailPending}</b></p>}
+                  <input type="email" value={emailInput} onChange={(e) => setEmailInput(e.target.value)} placeholder="Email address" autoComplete="email" aria-label="Email address" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
+                  <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Your password (required)" autoComplete="current-password" aria-label="Your password" className="w-full bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
+                  <button type="button" disabled={!!busyAction || !emailInput.trim() || !pw} className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    onClick={() => act('add-email', async () => { await requestAddEmail(emailInput.trim(), pw); setPw(''); setNote('Code sent — enter it below to verify this email.'); load(); }, 'Could not send the code')}>
+                    Send verification code
+                  </button>
+                  <div className="flex gap-2">
+                    <input value={emailCode} onChange={(e) => setEmailCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" aria-label="Email verification code" className="flex-1 bg-[#242F3D] rounded-xl px-3 py-2.5 text-sm outline-none" />
+                    <button type="button" disabled={!!busyAction || emailCode.trim().length !== 6} className="bg-[#3390EC] rounded-xl px-4 text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      onClick={() => act('confirm-email', async () => { await confirmEmail(emailCode.trim()); setEmailCode(''); setEmailInput(''); setNote('Email verified ✓ You can now also log in with an email code.'); load(); }, 'Invalid or expired code')}>
+                      Verify
+                    </button>
+                  </div>
+                </>
+              )}
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
             </div>
           ) : (

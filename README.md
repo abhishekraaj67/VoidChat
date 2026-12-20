@@ -9,7 +9,7 @@
   ╚═══╝   ╚═════╝ ╚═╝╚═════╝  ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝   
 ```
 
-### **VoidChat v1.2.36**
+### **VoidChat v1.2.39**
 ### **CLOUD CHATS • GROUPS • CHANNELS • ENCRYPTED ROOMS**
 
 [![Live Deployment](https://img.shields.io/badge/Live-voidchat.bholu12.workers.dev-38BDF8?style=for-the-badge&logo=cloudflare&logoColor=white)](https://voidchat.bholu12.workers.dev)

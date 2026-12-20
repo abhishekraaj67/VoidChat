@@ -82,6 +82,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.39',
+    date: '20 December 2026',
+    notes: [
+      'Optional email OTP login: add and verify an email in Settings (or optionally at sign-up) and you can also log in with a 6-digit code sent to that email. Username and password stay the default and keep working — an email is never required',
+    ],
+  },
+  {
     version: '1.2.38',
     date: '20 December 2026',
     notes: [

@@ -702,7 +702,7 @@ export async function listPolls(roomCode: string, force = false): Promise<ChatPo
 function invalidatePolls(roomCode: string): void { pollsCache.delete(normalizeRoomCode(roomCode)); }
 
 /** Phase 4: profile / privacy / blocked / sessions / 2FA. */
-export interface Profile { username: string; displayName: string; bio: string; photo: string; emojiStatus: string; privacy: { lastSeen: string; photo: string }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number }
+export interface Profile { username: string; displayName: string; bio: string; photo: string; emojiStatus: string; privacy: { lastSeen: string; photo: string }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number; email: string; emailPending: string }
 export async function getProfile(): Promise<Profile> {
   return apiGetCoalesced('profile', async () => {
     const data = await apiJson('/api/profile');
@@ -725,6 +725,8 @@ export async function getProfile(): Promise<Profile> {
       blocked: stringArray(p.blocked),
       totpEnabled: Boolean(p.totpEnabled),
       recoveryCodesRemaining: isFiniteNumber(p.recoveryCodesRemaining) ? p.recoveryCodesRemaining : 0,
+      email: typeof p.email === 'string' ? p.email : '',
+      emailPending: typeof p.emailPending === 'string' ? p.emailPending : '',
     };
   });
 }
@@ -769,6 +771,19 @@ export async function regenerateRecoveryCodes(code: string, password: string): P
   return { recoveryCodes: isRecord(data) ? stringArray(data.recoveryCodes) : [] };
 }
 export async function disable2fa(code: string, password: string): Promise<void> { await apiJson('/api/2fa/disable', { method: 'POST', body: JSON.stringify({ code, password }) }); }
+/** Optional email OTP login: email is an extra login route, never required. */
+export async function requestAddEmail(email: string, password: string): Promise<void> {
+  await apiJson('/api/email/request', { method: 'POST', body: JSON.stringify({ email, password }) });
+  invalidateApiCache('profile');
+}
+export async function confirmEmail(code: string): Promise<void> {
+  await apiJson('/api/email/confirm', { method: 'POST', body: JSON.stringify({ code }) });
+  invalidateApiCache('profile');
+}
+export async function removeEmail(password: string): Promise<void> {
+  await apiJson('/api/email/remove', { method: 'POST', body: JSON.stringify({ password }) });
+  invalidateApiCache('profile');
+}
 export async function logout(): Promise<void> {
   await apiJson('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => undefined);
   invalidateApiCache();

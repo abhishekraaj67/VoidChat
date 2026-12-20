@@ -55,6 +55,10 @@ export interface Env {
   RATE_LIMIT?: RateLimitBinding;
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
   ENVIRONMENT?: string;
+  // Optional email OTP login (Resend). Secret set in Cloudflare, never in repo.
+  RESEND_API_KEY?: string;
+  OTP_FROM_EMAIL?: string;
+  OTP_FETCH?: typeof fetch; // test seam only
   INACTIVITY_TIMEOUT_MS?: string;
 }
 

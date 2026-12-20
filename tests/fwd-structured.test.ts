@@ -23,7 +23,7 @@ async function history(r: RoomDurableObject, user = 'bob') {
   const res = await r.fetch(req('/history', { method: 'GET', headers: { 'X-Username': user } }));
   return (await res.json()) as { messages: Array<Record<string, unknown>> };
 }
-// v1.2.38: a forwardedFrom claim is accepted only on the worker's
+// v1.2.39: a forwardedFrom claim is accepted only on the worker's
 // verified path; this helper simulates that internal header.
 const post = (r: RoomDurableObject, body: Record<string, unknown>, user = 'alice') =>
   r.fetch(req('/post', { headers: { 'X-Username': user, 'X-Forward-Verified': '1' }, body }));

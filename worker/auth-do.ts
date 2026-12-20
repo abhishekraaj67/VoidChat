@@ -1,5 +1,6 @@
 /** Basic accounts: username + PBKDF2-hashed password, session token. */
-import { DurableObjectState } from './types.ts';
+import { DurableObjectState, Env } from './types.ts';
+import { normalizeEmail, generateOtpCode, otpCodeHash, otpSendAllowed, nextOtpRate, sendOtpEmail, OTP_TTL_MS, OTP_MAX_TRIES, OtpPurpose, OtpRecord, OtpRateRecord } from './email-otp.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 import { ensureDataEpoch } from './data-epoch.ts';
 
@@ -11,7 +12,10 @@ interface Account { username: string; salt: string; hash: string; createdAt: num
   privacy?: { lastSeen: string; photo: string }; blocked?: string[];
   totpSecret?: string; totpEnabled?: boolean;
   pendingTotpSecret?: string; pendingTotpExpiresAt?: number;
-  recoveryCodeHashes?: string[]; recoveryCodesCreatedAt?: number }
+  recoveryCodeHashes?: string[]; recoveryCodesCreatedAt?: number;
+  // Optional email OTP login: only a verified email is indexed for
+  // login; pendingEmail waits for its verification code.
+  email?: string; pendingEmail?: string }
 
 // Cloudflare Workers hard-caps PBKDF2 at 100,000 iterations:
 // deriveBits throws NotSupportedError above that (local workerd does
@@ -187,7 +191,7 @@ async function secondFactorOk(me: Account, code: unknown): Promise<boolean> {
  *  session semantics are unchanged — but a login (or login spam with
  *  dummy hashes) no longer blocks every other POST in the app. */
 interface AuthPrecompute {
-  username: string; password: string; code?: unknown;
+  username: string; password: string; code?: unknown; email?: string;
   snapshotSalt?: string; snapshotHash?: string; candidate?: string;
   upgradeSalt?: string; upgradeHash?: string;
   signupSalt?: string; signupHash?: string;
@@ -199,7 +203,7 @@ interface ReauthPrecompute {
   snapshotIterations?: number; candidate?: string;
   newSalt?: string; newHash?: string;
 }
-const REAUTH_PATHS = new Set(['/auth/change-password','/sessions/revoke-others','/2fa/setup','/2fa/enable','/2fa/disable','/2fa/recovery/regenerate']);
+const REAUTH_PATHS = new Set(['/auth/change-password','/sessions/revoke-others','/2fa/setup','/2fa/enable','/2fa/disable','/2fa/recovery/regenerate','/email/request','/email/remove']);
 
 export class AuthDurableObject {
   /** Serializes mutations: signup check+put and read-modify-write puts
@@ -223,7 +227,7 @@ export class AuthDurableObject {
     return run;
   }
   private creationLimiter = new SlidingWindowRateLimiter({ windowMs: 3600_000, maxRequests: 30 });
-  constructor(private state: DurableObjectState) {}
+  constructor(private state: DurableObjectState, private env?: Env) {}
 
   // Opportunistic GC: expired sessions / decayed login-fail counters /
   // old idempotency records / expired stories used to accumulate
@@ -237,7 +241,7 @@ export class AuthDurableObject {
     const now = Date.now();
     if (now - this.gcLastAt < 3600_000) return;
     this.gcLastAt = now;
-    const prefixes = ['session:', 'loginfail:', 'idem:', 'story:'];
+    const prefixes = ['session:', 'loginfail:', 'idem:', 'story:', 'otp:', 'otprate:'];
     const prefix = prefixes[this.gcPrefixIdx++ % prefixes.length];
     try {
       const cursorKey = `meta:gc-cursor:${prefix.slice(0, -1)}`;
@@ -265,6 +269,10 @@ export class AuthDurableObject {
             stamps++;
             await this.state.storage.put(k, { ...v, createdAt: now });
           }
+        } else if (prefix === 'otp:') {
+          if (typeof v?.expiresAt !== 'number' || v.expiresAt < now) dead.push(k);
+        } else if (prefix === 'otprate:') {
+          if (typeof v?.lastSentAt !== 'number' || now - v.lastSentAt > 24 * 3600_000) dead.push(k);
         } else if (prefix === 'story:') {
           if (typeof v?.createdAt === 'number' && now - v.createdAt >= 24 * 3600_000) {
             dead.push(k);
@@ -289,6 +297,8 @@ export class AuthDurableObject {
           } else if (prefix === 'loginfail:') {
             const f = cur as unknown as LoginFail;
             if (f.lockedUntil <= now && now - f.lastFailAt > LOGIN_FAIL_DECAY_MS) stillDead.push(k);
+          } else if (prefix === 'otp:') {
+            if (typeof cur.expiresAt !== 'number' || cur.expiresAt < now) stillDead.push(k);
           } else stillDead.push(k);
         }
         if (stillDead.length) await this.state.storage.delete(stillDead);
@@ -309,6 +319,20 @@ export class AuthDurableObject {
         // every other POST; same-account commits stay serialized.
         return this.enqueue(`account:${pre.username.toLowerCase()}`,
           () => this.handleFetch(request, pre, undefined, true));
+      }
+      // Optional email OTP login. Request queues per email (rate +
+      // code store); verify queues on the account the email belongs
+      // to (2FA counters/recovery codes are account writes), or per
+      // email when unknown so tries stay serialized either way.
+      if (pathname === '/auth/otp/request' || pathname === '/auth/otp/verify') {
+        const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+        const email = normalizeEmail(body.email);
+        let key = `otp:${email || 'invalid'}`;
+        if (pathname === '/auth/otp/verify' && email) {
+          const owner = await this.state.storage.get<string>(`emailidx:${email}`);
+          if (owner) key = `account:${owner}`;
+        }
+        return this.enqueue(key, () => this.handleFetch(request, undefined, undefined, true, body));
       }
       // Group/channel record ops: body is parsed once here (routing
       // only — auth + record are re-read fresh inside the handler),
@@ -337,7 +361,7 @@ export class AuthDurableObject {
       // still re-reads fresh session + account inside the queue.
       // Peek miss (no/unknown token) falls back to global so 401
       // behaviour is unchanged.
-      if (reauth || pathname === '/logout' || pathname === '/profile' || pathname === '/sessions/revoke' || pathname === '/read-marker') {
+      if (reauth || pathname === '/logout' || pathname === '/profile' || pathname === '/sessions/revoke' || pathname === '/read-marker' || pathname === '/email/confirm') {
         const who = reauth?.username?.toLowerCase() ?? await this.peekSessionUsername(request);
         if (who) {
           return this.enqueue(`account:${who}`,
@@ -367,16 +391,23 @@ export class AuthDurableObject {
    *  snapshots only; every decision is re-checked on fresh state
    *  inside the queue. Returns a Response for validation errors. */
   private async precomputeAuth(request: Request, pathname: string): Promise<AuthPrecompute | Response> {
-    const body = (await request.json().catch(() => ({}))) as { username?: unknown; password?: unknown; code?: unknown };
+    const body = (await request.json().catch(() => ({}))) as { username?: unknown; password?: unknown; code?: unknown; email?: unknown };
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
     if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) return json({ error: 'Username 3-24 letters, numbers or _' }, 400);
     if (pathname === '/signup' && password.length < 6) return json({ error: 'Password at least 6 characters' }, 400);
     if (pathname === '/signup' && password.length > 128) return json({ error: 'Password at most 128 characters' }, 400);
     if (!password) return json({ error: 'Password required' }, 400);
+    // Email is optional at signup and only ever an extra login
+    // route; a supplied-but-invalid one is a plain validation error.
+    let email: string | undefined;
+    if (pathname === '/signup' && typeof body.email === 'string' && body.email.trim()) {
+      email = normalizeEmail(body.email);
+      if (!email) return json({ error: 'Enter a valid email address, or leave it blank' }, 400);
+    }
     if (pathname === '/signup') {
       const signupSalt = b64(crypto.getRandomValues(new Uint8Array(16)));
-      return { username, password, signupSalt, signupHash: await hashPassword(password, signupSalt) };
+      return { username, password, email, signupSalt, signupHash: await hashPassword(password, signupSalt) };
     }
     const account = await this.state.storage.get<Account>(`user:${username.toLowerCase()}`);
     // Legacy accounts were hashed at lower iterations; verify with
@@ -651,7 +682,7 @@ export class AuthDurableObject {
       return json({ markers });
     }
     // Phase 4: profile / privacy / blocked / sessions / 2FA (token required)
-    if (url.pathname === '/profile' || url.pathname === '/sessions' || url.pathname.startsWith('/2fa') || url.pathname === '/sessions/revoke' || url.pathname === '/sessions/revoke-others' || url.pathname === '/auth/change-password') {
+    if (url.pathname === '/profile' || url.pathname === '/sessions' || url.pathname.startsWith('/2fa') || url.pathname === '/sessions/revoke' || url.pathname === '/sessions/revoke-others' || url.pathname === '/auth/change-password' || url.pathname.startsWith('/email/')) {
       const sessInfo = await authSession();
       if (!sessInfo) return json({ error: 'Login required' }, 401);
       // A re-auth request precomputed for a session that has since
@@ -660,7 +691,7 @@ export class AuthDurableObject {
       const me = sessInfo.me;
       const key = `user:${me.username.toLowerCase()}`;
       if (url.pathname === '/profile' && request.method === 'GET') {
-        return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', emojiStatus: me.emojiStatus || '', privacy: me.privacy || { lastSeen: 'everyone', photo: 'everyone' }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled), recoveryCodesRemaining: me.recoveryCodeHashes?.length ?? 0 } });
+        return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', emojiStatus: me.emojiStatus || '', privacy: me.privacy || { lastSeen: 'everyone', photo: 'everyone' }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled), recoveryCodesRemaining: me.recoveryCodeHashes?.length ?? 0, email: me.email || '', emailPending: me.pendingEmail || '' } });
       }
       if (url.pathname === '/profile' && request.method === 'POST') {
         const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
@@ -814,6 +845,64 @@ export class AuthDurableObject {
         me.recoveryCodesCreatedAt = Date.now();
         await this.state.storage.put(key, me);
         return json({ ok: true, recoveryCodes: recovery.plain }, 200, { 'Cache-Control': 'no-store' });
+      }
+      // Optional email OTP login: adding an email is a credential
+      // change (it becomes a login route), so request/remove need
+      // the password; confirm needs the code sent to that inbox.
+      if (url.pathname === '/email/request' && request.method === 'POST') {
+        const b = (reauth?.body ?? await request.json().catch(() => ({}))) as { email?: unknown; password?: unknown };
+        if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to add an email' }, 401);
+        const email = normalizeEmail(b.email);
+        if (!email) return json({ error: 'Enter a valid email address' }, 400);
+        if (me.email === email) return json({ ok: true, alreadyVerified: true });
+        const owner = await this.state.storage.get<string>(`emailidx:${email}`);
+        if (owner && owner !== me.username.toLowerCase()) return json({ error: 'That email is already used by another account' }, 409);
+        const issued = await this.issueOtp(email, 'verify', me.username);
+        if (issued === 'not-configured') return json({ error: 'Email service is not set up yet, so codes cannot be sent. Username and password login works as before.' }, 503);
+        if (issued === 'rate-limited') return json({ error: 'Please wait a minute before asking for another code.' }, 429);
+        if (issued === 'send-failed') return json({ error: 'Could not send the code. Try again later.' }, 502);
+        me.pendingEmail = email;
+        await this.state.storage.put(key, me);
+        return json({ ok: true, emailPending: email });
+      }
+      if (url.pathname === '/email/confirm' && request.method === 'POST') {
+        const b = (await request.json().catch(() => ({}))) as { code?: unknown };
+        const email = me.pendingEmail || '';
+        if (!email) return json({ error: 'No email is waiting for verification' }, 400);
+        const code = typeof b.code === 'string' ? b.code.trim() : '';
+        if (!(await this.checkOtp(email, 'verify', code, me.username))) {
+          return json({ error: 'Invalid or expired code' }, 401);
+        }
+        const owner = await this.state.storage.get<string>(`emailidx:${email}`);
+        if (owner && owner !== me.username.toLowerCase()) {
+          await this.state.storage.delete(`otp:verify:${email}`);
+          return json({ error: 'That email is already used by another account' }, 409);
+        }
+        const oldEmail = me.email;
+        me.email = email;
+        me.pendingEmail = undefined;
+        await this.state.storage.put(key, me);
+        await this.state.storage.put(`emailidx:${email}`, me.username.toLowerCase());
+        if (oldEmail && oldEmail !== email) {
+          const oldOwner = await this.state.storage.get<string>(`emailidx:${oldEmail}`);
+          if (oldOwner === me.username.toLowerCase()) await this.state.storage.delete(`emailidx:${oldEmail}`);
+        }
+        await this.state.storage.delete(`otp:verify:${email}`);
+        return json({ ok: true, email });
+      }
+      if (url.pathname === '/email/remove' && request.method === 'POST') {
+        const b = (reauth?.body ?? await request.json().catch(() => ({}))) as { password?: unknown };
+        if (!(await verifyPassword(me, b.password))) return json({ error: 'Enter your password to remove your email' }, 401);
+        for (const email of [me.email, me.pendingEmail]) {
+          if (!email) continue;
+          const owner = await this.state.storage.get<string>(`emailidx:${email}`);
+          if (owner === me.username.toLowerCase()) await this.state.storage.delete(`emailidx:${email}`);
+          await this.state.storage.delete([`otp:login:${email}`, `otp:verify:${email}`]);
+        }
+        me.email = undefined;
+        me.pendingEmail = undefined;
+        await this.state.storage.put(key, me);
+        return json({ ok: true });
       }
     }
     // User search/list: logged-in only, usernames only, never credentials.
@@ -1179,6 +1268,69 @@ export class AuthDurableObject {
       }
       return json({ channel });
     }
+    // Optional email OTP login (public). The request answer never
+    // reveals whether the email belongs to an account; the one plain
+    // exception is the email service itself being unconfigured,
+    // which says nothing about any account.
+    if (url.pathname === '/auth/otp/request' && request.method === 'POST') {
+      const b = (parsedBody ?? await request.json().catch(() => ({}))) as { email?: unknown };
+      const email = normalizeEmail(b.email);
+      if (!email) return json({ error: 'Enter a valid email address' }, 400);
+      if (!this.env?.RESEND_API_KEY?.trim()) {
+        return json({ error: 'Email service is not set up yet, so OTP login is unavailable. Use your username and password.' }, 503);
+      }
+      const owner = await this.state.storage.get<string>(`emailidx:${email}`);
+      if (owner) {
+        const account = await this.state.storage.get<Account>(`user:${owner}`);
+        if (account && account.email === email) await this.issueOtp(email, 'login');
+      }
+      return json({ ok: true, message: 'If an account uses this email, a login code is on its way.' });
+    }
+    if (url.pathname === '/auth/otp/verify' && request.method === 'POST') {
+      const b = (parsedBody ?? await request.json().catch(() => ({}))) as { email?: unknown; otp?: unknown; code?: unknown };
+      const email = normalizeEmail(b.email);
+      const otp = typeof b.otp === 'string' ? b.otp.trim() : '';
+      const invalid = () => json({ error: 'Invalid or expired code' }, 401);
+      if (!email || !/^\d{6}$/.test(otp)) return invalid();
+      if (!(await this.checkOtp(email, 'login', otp))) return invalid();
+      const owner = await this.state.storage.get<string>(`emailidx:${email}`);
+      const account = owner ? await this.state.storage.get<Account>(`user:${owner}`) : undefined;
+      if (!account || account.email !== email) {
+        await this.state.storage.delete(`otp:login:${email}`);
+        return invalid();
+      }
+      const failKey = `loginfail:${account.username.toLowerCase()}`;
+      const fail = await this.state.storage.get<LoginFail>(failKey);
+      if (fail && fail.lockedUntil > Date.now()) {
+        const wait = Math.ceil((fail.lockedUntil - Date.now()) / 1000);
+        return json({ error: `Too many failed attempts. Try again in ${wait}s.` }, 429, { 'Retry-After': String(wait) });
+      }
+      if (account.totpEnabled && account.totpSecret) {
+        // 2FA applies to OTP login exactly like password login. The
+        // email code is consumed only once both factors pass; a
+        // wrong second factor spends one of the code's tries.
+        const code = typeof b.code === 'string' ? b.code.trim() : '';
+        if (!code) return json({ need2fa: true, error: 'Enter 2FA code' }, 401);
+        let factorOk = false;
+        if (/^\d{6}$/.test(code)) {
+          const counter = await totpValid(account.totpSecret, code);
+          if (counter !== null && counter > (account.lastTotpCounter ?? -1)) {
+            account.lastTotpCounter = counter;
+            factorOk = true;
+          }
+        } else {
+          factorOk = await consumeRecoveryCode(account, code);
+        }
+        if (!factorOk) {
+          await this.spendOtpTry(email, 'login');
+          return json({ need2fa: true, error: 'Wrong 2FA or recovery code' }, 401);
+        }
+        await this.state.storage.put(`user:${account.username.toLowerCase()}`, account);
+      }
+      await this.state.storage.delete(`otp:login:${email}`);
+      await this.state.storage.delete(failKey);
+      return this.sessionResponse(account.username, 200);
+    }
     // /login and /signup arrive here (inside the write queue) with the
     // expensive PBKDF2 already done outside it; everything below is
     // the commit phase on fresh re-reads.
@@ -1196,12 +1348,27 @@ export class AuthDurableObject {
     if (url.pathname === '/signup') {
       const existing = await this.state.storage.get<Account>(key);
       if (existing) return json({ error: 'Username already taken' }, 409);
-      const account: Account = { username, salt: pre.signupSalt!, hash: pre.signupHash!, iterations: PBKDF2_ITERATIONS, createdAt: Date.now() };
+      if (pre.email && (await this.state.storage.get<string>(`emailidx:${pre.email}`))) {
+        return json({ error: 'That email is already used by another account' }, 409);
+      }
+      const account: Account = { username, salt: pre.signupSalt!, hash: pre.signupHash!, iterations: PBKDF2_ITERATIONS, createdAt: Date.now(),
+        ...(pre.email ? { pendingEmail: pre.email } : {}) };
       await this.state.storage.put(key, account);
       await this.state.storage.put(`username:${username.toLowerCase()}`, username);
       // Clear any shadow fail counter so a pre-locked future username
       // cannot DoS the brand-new account's first login.
       await this.state.storage.delete(`loginfail:${username.toLowerCase()}`);
+      if (pre.email) {
+        // Optional email starts unverified: send the verification
+        // code if the email service is set up, and say plainly in
+        // the response whether it went. Login by password is
+        // unaffected either way; Settings can resend/confirm later.
+        const issued = await this.issueOtp(pre.email, 'verify', username);
+        return this.sessionResponse(username, 201, {
+          emailPending: pre.email,
+          emailVerificationSent: issued === 'sent',
+        });
+      }
       return this.sessionResponse(username, 201);
     }
     if (url.pathname === '/login') {
@@ -1294,6 +1461,56 @@ export class AuthDurableObject {
       .map((g) => viewGroup(g, username));
   }
 
+  /** Issue + send one OTP. Rate limits are per email across purposes.
+   *  A failed send deletes the code (it can never be used) but keeps
+   *  the rate record, so retry spam stays bounded. */
+  private async issueOtp(email: string, purpose: OtpPurpose, username?: string):
+    Promise<'sent' | 'rate-limited' | 'not-configured' | 'send-failed'> {
+    if (!this.env?.RESEND_API_KEY?.trim()) return 'not-configured';
+    const rateKey = `otprate:${email}`;
+    const rate = await this.state.storage.get<OtpRateRecord>(rateKey);
+    if (!otpSendAllowed(rate)) return 'rate-limited';
+    const code = generateOtpCode();
+    const record: OtpRecord = {
+      hash: await otpCodeHash(purpose, email, code),
+      expiresAt: Date.now() + OTP_TTL_MS,
+      tries: 0,
+      ...(username ? { username } : {}),
+    };
+    await this.state.storage.put(`otp:${purpose}:${email}`, record);
+    await this.state.storage.put(rateKey, nextOtpRate(rate));
+    const sent = await sendOtpEmail(this.env, email, code, purpose);
+    if (!sent.ok) {
+      await this.state.storage.delete(`otp:${purpose}:${email}`);
+      return sent.reason;
+    }
+    return 'sent';
+  }
+
+  /** Check a code without consuming it on success (the caller
+   *  consumes after any second factor passes). Wrong codes spend
+   *  tries; at the cap the code is destroyed. Expired = destroyed. */
+  private async checkOtp(email: string, purpose: OtpPurpose, code: string, username?: string): Promise<boolean> {
+    const key = `otp:${purpose}:${email}`;
+    const record = await this.state.storage.get<OtpRecord>(key);
+    if (!record) return false;
+    if (record.expiresAt <= Date.now()) { await this.state.storage.delete(key); return false; }
+    if (username && record.username !== username) return false;
+    const candidate = await otpCodeHash(purpose, email, code);
+    if (timingSafeEqual(candidate, record.hash)) return true;
+    await this.spendOtpTry(email, purpose);
+    return false;
+  }
+
+  private async spendOtpTry(email: string, purpose: OtpPurpose): Promise<void> {
+    const key = `otp:${purpose}:${email}`;
+    const record = await this.state.storage.get<OtpRecord>(key);
+    if (!record) return;
+    record.tries += 1;
+    if (record.tries >= OTP_MAX_TRIES) await this.state.storage.delete(key);
+    else await this.state.storage.put(key, record);
+  }
+
   private async makeToken(username: string): Promise<string> {
     const token = b64(crypto.getRandomValues(new Uint8Array(24)));
     const now = Date.now();
@@ -1302,9 +1519,9 @@ export class AuthDurableObject {
   }
 
   /** Login/signup response: token in body (Capacitor) + HttpOnly cookie (web). */
-  private async sessionResponse(username: string, status: number): Promise<Response> {
+  private async sessionResponse(username: string, status: number, extra?: Record<string, unknown>): Promise<Response> {
     const token = await this.makeToken(username);
-    return new Response(JSON.stringify({ username, token }), {
+    return new Response(JSON.stringify({ username, token, ...extra }), {
       status,
       headers: {
         'Content-Type': 'application/json',

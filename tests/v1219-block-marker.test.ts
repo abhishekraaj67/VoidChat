@@ -74,7 +74,7 @@ describe('v1.2.22 block gate + poll marker', () => {
       headers: { 'X-Username': 'alice' },
       body: { messageId: 'fwd-msg-0000001', text: '[[FWD:Alice]] forwarded text' },
     }))).status).toBe(400);
-    // v1.2.38: an unverified client claim of the origin is rejected;
+    // v1.2.39: an unverified client claim of the origin is rejected;
     // only the server-verified forward path may set the label.
     expect((await r.fetch(req('/post', {
       headers: { 'X-Username': 'alice' },
@@ -92,10 +92,10 @@ describe('v1.2.22 block gate + poll marker', () => {
     expect(String(h.messages[h.messages.length - 1].plainText)).toMatch(/^\[\[POLL:/);
   });
 
-  it('version is 1.2.38 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.38'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.38"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.38');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.38'");
+  it('version is 1.2.39 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.39'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.39"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.39');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.39'");
   });
 });

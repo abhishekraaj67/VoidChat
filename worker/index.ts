@@ -281,7 +281,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       applySecurityHeaders(headers, effectiveCorsOrigin);
       return new Response(res.body, { status: res.status, headers });
     }
-    if ((url.pathname === '/api/auth/signup' || url.pathname === '/api/auth/login') && request.method === 'POST') {
+    if ((url.pathname === '/api/auth/signup' || url.pathname === '/api/auth/login' || url.pathname === '/api/auth/otp/request' || url.pathname === '/api/auth/otp/verify') && request.method === 'POST') {
       const authAllowed = await rateAllowed(env.AUTH_LIMITER ?? env.RATE_LIMIT, `auth:${clientIp}`, authLimiter);
       if (!authAllowed) {
         const headers = new Headers({ 'Content-Type': 'application/json', 'Retry-After': '60' });
@@ -289,7 +289,9 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         return new Response(JSON.stringify({ error: 'Too many attempts. Please wait and try again.' }), { status: 429, headers });
       }
       const stub = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
-      const action = url.pathname.endsWith('signup') ? '/signup' : '/login';
+      const action = url.pathname.replace('/api/auth', '') === '/signup' ? '/signup'
+        : url.pathname.replace('/api/auth', '') === '/login' ? '/login'
+        : url.pathname.replace('/api', ''); // /auth/otp/request | /auth/otp/verify
       const authBody = await readBodyCapped(request, 16 * 1024);
       if (authBody === null) {
         const headers = new Headers({ 'Content-Type': 'application/json' });
@@ -305,9 +307,9 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     }
 
     // Code-free chats (Abhishek): users, groups, personal open by username.
-    if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname === '/api/sessions/revoke-others' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/auth/change-password' || url.pathname === '/api/stories' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/read-marker' || url.pathname === '/api/personal/remove' || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe') {
+    if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname === '/api/sessions/revoke-others' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/auth/change-password' || url.pathname === '/api/stories' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/read-marker' || url.pathname === '/api/personal/remove' || url.pathname.startsWith('/api/email/') || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe') {
       // 2FA codes and password re-auth are guessable: same per-IP budget as login.
-      if ((url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/auth/change-password' || url.pathname === '/api/sessions/revoke-others') && request.method === 'POST') {
+      if ((url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/auth/change-password' || url.pathname === '/api/sessions/revoke-others' || url.pathname.startsWith('/api/email/')) && request.method === 'POST') {
         const twoFaAllowed = await rateAllowed(env.AUTH_LIMITER ?? env.RATE_LIMIT, `2fa:${clientIp}`, authLimiter);
         if (!twoFaAllowed) {
           const headers = new Headers({ 'Content-Type': 'application/json', 'Retry-After': '60' });
