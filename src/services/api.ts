@@ -520,11 +520,28 @@ export async function markChatRead(key: string, ts: number): Promise<void> {
   await apiJson('/api/read-marker', { method: 'POST', body: JSON.stringify({ key, ts }) });
 }
 /** Stored post: channel post/comment or Saved Messages note (no peer needed). */
-export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: { name: string; size: number; type: string; dataUrl: string }; isVoiceNote?: boolean; voiceDurationSec?: number; forwardedFrom?: string | null }): Promise<void> {
-  const { messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec, forwardedFrom } = body;
+export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: { name: string; size: number; type: string; dataUrl: string }; isVoiceNote?: boolean; voiceDurationSec?: number }): Promise<void> {
+  const { messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec } = body;
   await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/post`, {
     method: 'POST',
-    body: JSON.stringify({ messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec, ...(forwardedFrom !== undefined ? { forwardedFrom } : {}) }),
+    body: JSON.stringify({ messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec }),
+  });
+}
+
+/** Server-verified forward (v1.2.38): the client names the source
+ *  chat + message and the target chat; the server reads the source
+ *  message itself and derives the text and "Forwarded from" origin,
+ *  so neither can be faked. Stored (cloud) source chats only —
+ *  encrypted-room text exists only on devices, so those forwards go
+ *  as plain posts without a label. */
+export async function forwardStoredMessage(sourceRoomCode: string, targetRoomCode: string, sourceMessageId: string, messageId: string): Promise<void> {
+  await apiJson('/api/forward', {
+    method: 'POST',
+    body: JSON.stringify({
+      sourceRoomCode: normalizeRoomCode(sourceRoomCode),
+      targetRoomCode: normalizeRoomCode(targetRoomCode),
+      sourceMessageId, messageId,
+    }),
   });
 }
 
