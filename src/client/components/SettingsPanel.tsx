@@ -5,9 +5,10 @@ import {
 } from 'lucide-react';
 import { getProfile, updateProfile, listSessions, revokeSessions, revokeOtherSessions, setup2fa, enable2fa, disable2fa, regenerateRecoveryCodes, changePassword, requestAddEmail, confirmEmail, removeEmail, logout, Profile } from '../../services/api.ts';
 import { APP_VERSION } from '../../version.ts';
-import { safeGet, safeSet, purgeUserStorage } from '../../utils/storage.ts';
+import { safeSet, purgeUserStorage } from '../../utils/storage.ts';
 import { isProfileDirty, profileDraftOf, ProfileDraft } from '../../utils/settings-dirty.ts';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
+import { applyTheme as applyThemeShared, getTheme, onThemeChange } from '../../utils/theme.ts';
 
 type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password' | 'email';
 
@@ -29,11 +30,13 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [savedCodes, setSavedCodes] = useState(false);
   const [note, setNote] = useState('');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [theme, setTheme] = useState(safeGet('local', 'voidchat-theme') || 'dark');
+  const [theme, setTheme] = useState<string>(() => getTheme());
+  // Drawer Night Mode can change the theme too; stay in sync.
+  useEffect(() => onThemeChange((t) => setTheme(t)), []);
 
   const applyTheme = (t: string, accent?: string) => {
-    setTheme(t); safeSet('local', 'voidchat-theme', t);
-    document.documentElement.dataset.theme = t;
+    setTheme(t);
+    applyThemeShared(t === 'light' ? 'light' : 'dark');
     if (accent) {
       document.documentElement.dataset.accent = accent; // CSS maps key -> tones
       safeSet('local', 'voidchat-accent', accent);

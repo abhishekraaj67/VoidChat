@@ -82,6 +82,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.41',
+    date: '20 December 2026',
+    notes: [
+      'Theme switch fix: choosing Light in Settings now also turns the drawer Night Mode switch off (and the other way round) — the two controls no longer disagree about which theme is on',
+    ],
+  },
+  {
     version: '1.2.40',
     date: '20 December 2026',
     notes: [
