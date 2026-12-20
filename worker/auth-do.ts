@@ -1463,8 +1463,20 @@ export class AuthDurableObject {
 
   /** Issue + send one OTP. Rate limits are per email across purposes.
    *  A failed send deletes the code (it can never be used) but keeps
-   *  the rate record, so retry spam stays bounded. */
-  private async issueOtp(email: string, purpose: OtpPurpose, username?: string):
+   *  the rate record, so retry spam stays bounded.
+   *  v1.2.42: issuance is serialized per email HERE, whatever queue the
+   *  caller ran on (signup queues per new username, /email/request per
+   *  account, only /auth/otp/request per email) — parallel signups
+   *  naming one victim email used to race the otprate read-modify-write
+   *  and send many codes, undercounting the daily cap too. The queue
+   *  key is otp-issue:, NOT otp: — /auth/otp/request already holds
+   *  otp:<email> while calling this, so reusing it would self-deadlock. */
+  private issueOtp(email: string, purpose: OtpPurpose, username?: string):
+    Promise<'sent' | 'rate-limited' | 'not-configured' | 'send-failed'> {
+    return this.enqueue(`otp-issue:${email}`, () => this.issueOtpLocked(email, purpose, username));
+  }
+
+  private async issueOtpLocked(email: string, purpose: OtpPurpose, username?: string):
     Promise<'sent' | 'rate-limited' | 'not-configured' | 'send-failed'> {
     if (!this.env?.RESEND_API_KEY?.trim()) return 'not-configured';
     const rateKey = `otprate:${email}`;
