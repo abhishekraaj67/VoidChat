@@ -495,7 +495,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         onContextMenu={(e) => { e.preventDefault(); rowLongPress.bind(entry.key).onContextMenu(); setRowMenu(entry.key); }} data-contextmenu="chat-row">
         <button type="button" onClick={() => { setSelected(entry.key); entry.open(); }}
           data-selected-row={isSel ? 'true' : undefined}
-          className={`w-full flex items-center gap-2.5 px-2.5 py-[7px] text-left cursor-pointer transition-colors ${isSel ? 'bg-[#2B5278]' : 'hover:bg-[#202B36]'}`}>
+          className={`w-full flex items-center gap-2.5 px-2.5 py-[7px] text-left cursor-pointer transition-[colors,padding] group-hover:pr-11 ${isSel ? 'bg-[#2B5278]' : 'hover:bg-[#202B36]'}`}>
           <span className="tc-avatar w-[46px] h-[46px] rounded-full shrink-0 flex items-center justify-center font-semibold text-[15px] text-white"
             style={{ background: entry.kind === 'saved' ? '#1877C9' : colorFor(entry.name) }}>
             {entry.kind === 'saved' ? <Bookmark className="w-5 h-5" /> : initials(entry.name)}
