@@ -82,6 +82,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.44',
+    date: '21 December 2026',
+    notes: [
+      'Scheduled message safety: cancelling a scheduled message (or clearing the chat) at the exact moment it is due now really stops it — before, it could still post after you cancelled',
+      'Composer honesty: attaching a file or editing a message while a schedule is set now turns the schedule off with a clear note instead of sending immediately and quietly scheduling your next message; a scheduled message also no longer silently drops its reply quote',
+    ],
+  },
+  {
     version: '1.2.43',
     date: '21 December 2026',
     notes: [

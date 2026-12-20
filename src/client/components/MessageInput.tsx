@@ -111,6 +111,22 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const [pollError, setPollError] = useState('');
   const [scheduledNote, setScheduledNote] = useState('');
   const [serverSched, setServerSched] = useState<ServerScheduled[]>([]);
+  // Schedule honesty (v1.2.44): attachments and edits cannot be
+  // scheduled. Staging a file or starting an edit while a schedule
+  // is armed used to send immediately AND leave the schedule armed
+  // for the next plain message. Disarm loudly instead.
+  useEffect(() => {
+    if (stagedFile && scheduleMin > 0) {
+      setScheduleMin(0);
+      setScheduledNote('Attachments cannot be scheduled — schedule off, this will send now.');
+    }
+  }, [stagedFile, scheduleMin]);
+  useEffect(() => {
+    if (editingMessage && scheduleMin > 0) {
+      setScheduleMin(0);
+      setScheduledNote('Edits cannot be scheduled — schedule off.');
+    }
+  }, [editingMessage, scheduleMin]);
   const sendRef = useRef(onSendMessage); sendRef.current = onSendMessage;
   const schedBusyRef = useRef(false);
   const disabledRef = useRef(disabled); disabledRef.current = disabled;
@@ -381,6 +397,20 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const handleSend = () => {
     const trimmed = text.trim();
     if (disabled) return;
+
+    // Belt-and-braces (v1.2.44): an armed schedule must never fall
+    // through to an immediate send or silently drop its reply.
+    if (scheduleMin > 0 && (stagedFile || editingMessage)) {
+      setScheduleMin(0);
+      setScheduledNote(stagedFile
+        ? 'Attachments cannot be scheduled — schedule off. Tap send again to send now.'
+        : 'Edits cannot be scheduled — schedule off. Tap again to save the edit.');
+      return;
+    }
+    if (scheduleMin > 0 && replyingTo) {
+      setScheduledNote('Scheduled messages cannot include a reply yet — send now, or cancel the reply to schedule.');
+      return;
+    }
 
     // Handle Edit saving
     if (editingMessage && onSaveEdit) {
@@ -744,7 +774,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           <div className="mb-1.5 flex items-center gap-3 bg-[#17212B] rounded-2xl px-3 py-2 text-sm text-[#8B9BAB] border border-black/40">
             <label className={`flex items-center gap-1.5 ${scheduleMin > 0 ? 'text-[#3390EC]' : ''}`} title="Schedule send">
               <Clock3 className="w-[18px] h-[18px]" /> Schedule
-              <select value={scheduleMin} disabled={disabled || Boolean(stagedFile) || Boolean(editingMessage)}
+              <select value={scheduleMin} disabled={disabled || Boolean(stagedFile) || Boolean(editingMessage) || Boolean(replyingTo)}
                 onChange={(e) => setScheduleMin(Number(e.target.value))} aria-label="Schedule send"
                 className="bg-[#242F3D] rounded-full px-2 py-1 text-xs text-white outline-none cursor-pointer disabled:opacity-40 [&>option]:bg-[#17212B]">
                 <option value={0}>Now</option>
