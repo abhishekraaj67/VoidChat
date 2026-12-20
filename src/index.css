@@ -142,7 +142,8 @@ html[data-theme="light"] [class~="text-[#FFFFFF]"],
 html[data-theme="light"] [class~="hover:text-white"]:hover,
 html[data-theme="light"] [class~="hover:text-[#FFFFFF]"]:hover { color: #17212B !important; }
 html[data-theme="light"] [class~="text-white/90"],
-html[data-theme="light"] [class~="text-white/85"] { color: rgba(23,33,43,.85) !important; }
+html[data-theme="light"] [class~="text-white/85"],
+html[data-theme="light"] [class~="text-white/80"] { color: rgba(23,33,43,.85) !important; }
 html[data-theme="light"] [class~="text-white/55"] { color: rgba(23,33,43,.55) !important; }
 html[data-theme="light"] [class~="text-[#8B9BAB]"],
 html[data-theme="light"] [class~="text-[#8B9BAB]/70"],
