@@ -192,11 +192,18 @@ export interface PreviewMessage {
 
 export interface PreviewIdentity { id: string; name: string }
 
-/** Own = same participant id, or same account name (stored chats keep
- *  the sender name across devices where the participant id differs). */
+/** Own = same account name. The participant id is per-device and
+ *  survives account switches on the same browser, so matching it made
+ *  the previous account's messages preview as "You:" (same bug ChatArea
+ *  fixed for bubbles). Id is only a fallback when no name is known on
+ *  either side — and empty ids must never match: the server inbox seed
+ *  passes senderId '' with me.id '', and '' === '' labelled every
+ *  server preview "You:" regardless of sender (20 Dec observation). */
 export function isOwnPreview(msg: PreviewMessage, me: PreviewIdentity): boolean {
-  return msg.senderId === me.id
-    || (Boolean(me.name) && msg.senderName.toLowerCase() === me.name.trim().toLowerCase());
+  const myName = me.name.trim().toLowerCase();
+  const senderName = msg.senderName.trim().toLowerCase();
+  if (myName && senderName) return senderName === myName;
+  return Boolean(me.id) && Boolean(msg.senderId) && msg.senderId === me.id;
 }
 
 /** One-line label for a message, or null when it must not preview. */
