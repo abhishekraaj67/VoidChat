@@ -82,6 +82,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.42',
+    date: '20 December 2026',
+    notes: [
+      'Email-code safety: the one-code-per-minute limit for an email now holds even when many sign-ups name the same email at once, so nobody can flood an inbox with VoidChat codes',
+      'Light theme: a scheduled message waiting above the message box now shows its text readably instead of white-on-white',
+    ],
+  },
+  {
     version: '1.2.41',
     date: '20 December 2026',
     notes: [
