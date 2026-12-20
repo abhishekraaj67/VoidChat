@@ -16,7 +16,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
 import { AlertCircle, RefreshCw, Phone, PhoneOff, Mic, MicOff } from 'lucide-react';
 import { formatCallDuration } from '../../utils/format.ts';
-import { clearChatHistory, removePersonalChat, createPoll, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, markChatRead, type HistoryEntry } from '../../services/api.ts';
+import { clearChatHistory, removePersonalChat, createPoll, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, forwardStoredMessage, markChatRead, type HistoryEntry } from '../../services/api.ts';
 import { recordInboxPreview, clearInboxUnread, clearInboxPreview, previewTextFor, isOwnPreview } from '../../utils/inbox-preview.ts';
 import { isEntryMuted } from '../../utils/mute.ts';
 import { buildForward, displayParts, SILENT_PREFIX } from '../../utils/message-text.ts';
@@ -483,14 +483,24 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       }
       const fwd = buildForward(forwardMsg.senderName, forwardMsg.text, forwardMsg.forwardedFrom);
       if (!fwd) { setForwardNote('This message cannot be forwarded as text — it was not sent, so nothing gets cut off.'); return; }
-      await postStoredMessage(code, { messageId: forwardIntentRef.current.messageId, senderId: participantId, senderName: displayName, text: fwd.body, forwardedFrom: fwd.forwardedFrom, timestamp: Date.now() });
+      if (storedChat) {
+        // Server-verified: the server reads the source message from
+        // this chat and derives text + origin; the client claim is
+        // never trusted (v1.2.38).
+        await forwardStoredMessage(roomCode, code, forwardMsg.id, forwardIntentRef.current.messageId);
+      } else {
+        // Encrypted room: the text exists only on devices, so the
+        // server cannot verify an origin — forward as a plain post
+        // with no "Forwarded from" label rather than a claimed one.
+        await postStoredMessage(code, { messageId: forwardIntentRef.current.messageId, senderId: participantId, senderName: displayName, text: fwd.body, timestamp: Date.now() });
+      }
       if (gen !== forwardGen.current) return;
-      showNote(`Forwarded to ${t.label.replace(/^\S+ /, '')} ✓`);
+      showNote(`Forwarded to ${t.label.replace(/^\S+ /, '')} ✓${storedChat ? '' : ' (no label — encrypted chat)'}`);
       forwardTimer.current = window.setTimeout(() => { if (gen === forwardGen.current) setForwardMsg(null); }, 900);
     } catch {
       if (gen === forwardGen.current) setForwardNote('Forward failed — you may not be a member of that chat.');
     } finally { setForwardBusy(false); }
-  }, [forwardMsg, forwardBusy, displayName, participantId, showNote]);
+  }, [forwardMsg, forwardBusy, displayName, participantId, showNote, storedChat, roomCode]);
   // Stable request id per poll intent: retrying the same poll within a
   // minute reuses it, so the server dedupes instead of double-posting.
   const pollIntentRef = useRef<{ key: string; requestId: string; at: number }>({ key: '', requestId: '', at: 0 });
