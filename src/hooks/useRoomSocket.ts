@@ -287,6 +287,8 @@ export function useRoomSocket({
   onErrorRef.current = onError;
   const displayNameRef = useRef(displayName);
   displayNameRef.current = displayName;
+  const storedChatRef = useRef(storedChat);
+  storedChatRef.current = storedChat;
 
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
   const seenOrderRef = useRef<string[]>([]);
@@ -661,6 +663,11 @@ export function useRoomSocket({
    */
   const sendHistoryTo = useCallback(
     async (recipientId: string) => {
+      // Stored (cloud) chats: the server history is the only source of
+      // truth. Peer history_sync there only injects unverified copies
+      // (and resurrects messages outside the loaded server page), so
+      // it runs solely on the encrypted ad-hoc route.
+      if (storedChatRef.current) return;
       const others = participantsRef.current.filter((p) => p.id !== recipientId);
       const oldest = [...others].sort((a, b) => a.joinedAt - b.joinedAt)[0];
       if (!oldest || oldest.id !== participantId) return;
@@ -1201,6 +1208,10 @@ export function useRoomSocket({
           return;
         }
         case 'history_sync': {
+          // Stored chats never accept peer-supplied history: sender
+          // attribution there is unverified, and anything real is
+          // already in the server history (see sendHistoryTo).
+          if (storedChatRef.current) return;
           // Stale-generation sync (peer missed a clear, or old client
           // without epoch after a clear) must never resurrect history.
           const knownEpoch = historyEpochRef.current;
@@ -1240,7 +1251,7 @@ export function useRoomSocket({
             updateTimeline((prev) =>
               [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp)
             );
-            addSystem(`Previous chat loaded (${fresh.length} messages, sender names unverified).`);
+            addSystem(`Previous chat loaded (${fresh.length} message${fresh.length === 1 ? '' : 's'}, sender names unverified).`);
           }
           return;
         }
@@ -1385,8 +1396,12 @@ export function useRoomSocket({
           setParticipants(next);
           updateExpiresAt(frame.expiresAt);
           if (frame.participant.id !== participantId) {
-            addSystem(`${frame.participant.displayName} joined the room.`);
-            pendingHistoryRef.current.add(frame.participant.id);
+            // Stored chats show membership, not socket presence: a
+            // member coming online is not a timeline event there.
+            if (!storedChatRef.current) {
+              addSystem(`${frame.participant.displayName} joined the room.`);
+              pendingHistoryRef.current.add(frame.participant.id);
+            }
             await sendKeyExchange(frame.participant.id);
             if (cryptoRef.current.hasPeerKey(frame.participant.id)) {
               pendingHistoryRef.current.delete(frame.participant.id);
@@ -1405,7 +1420,7 @@ export function useRoomSocket({
             if (senderId === frame.participantId) unreadReceivedRef.current.delete(messageId);
           }
           setPeerLastSeen(Date.now());
-          addSystem(`${frame.displayName} left the room.`);
+          if (!storedChatRef.current) addSystem(`${frame.displayName} left the room.`);
           if (callPeerIdRef.current === frame.participantId && callStateRef.current !== 'idle') {
             cleanupCall('ended');
           }
