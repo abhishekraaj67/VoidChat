@@ -574,6 +574,94 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       return new Response(JSON.stringify({ roomCode, mode: 'group' }), { headers });
     }
 
+    // Server-verified forward (v1.2.38): the client names source chat
+    // + message and target chat only. The server reads the source
+    // message from its own room DO and derives the text and the
+    // "Forwarded from" origin, so neither can be faked (before, the
+    // client claimed both and /post trusted the claim). Membership
+    // and canPost gates match a normal post; the personal block gate
+    // applies to both chats. The target /post accepts the origin
+    // only with X-Forward-Verified, set here and nowhere else.
+    if (url.pathname === '/api/forward' && request.method === 'POST') {
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      applySecurityHeaders(headers, effectiveCorsOrigin);
+      const fwdAllowed = await rateAllowed(env.ROOM_LIMITER ?? env.RATE_LIMIT, `forward:${clientIp}`, joinAttemptLimiter);
+      if (!fwdAllowed) return new Response(JSON.stringify({ error: 'Too many attempts. Please wait a moment.' }), { status: 429, headers });
+      const auth = await verifyAuth(request, env);
+      if (!auth) return unauthorized(headers);
+      const fwdRaw = await readBodyCapped(request, 16 * 1024);
+      if (fwdRaw === null) return tooLarge(headers);
+      let b: { sourceRoomCode?: unknown; targetRoomCode?: unknown; sourceMessageId?: unknown; messageId?: unknown } = {};
+      try { b = JSON.parse(fwdRaw || '{}') as typeof b; } catch { b = {}; }
+      const sourceCode = normalizeRoomCode(typeof b.sourceRoomCode === 'string' ? b.sourceRoomCode : '');
+      const targetCode = normalizeRoomCode(typeof b.targetRoomCode === 'string' ? b.targetRoomCode : '');
+      const sourceMessageId = typeof b.sourceMessageId === 'string' ? b.sourceMessageId : '';
+      const messageId = typeof b.messageId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(b.messageId) ? b.messageId : '';
+      if (!isValidRoomCode(sourceCode) || !isValidRoomCode(targetCode) ||
+          !/^[A-Za-z0-9_-]{1,120}$/.test(sourceMessageId) || !messageId) {
+        return new Response(JSON.stringify({ error: 'Invalid forward request' }), { status: 400, headers });
+      }
+      const [sourceAccess, targetAccess] = await Promise.all([
+        roomAccess(env, sourceCode, auth.username),
+        roomAccess(env, targetCode, auth.username),
+      ]);
+      if ((sourceAccess.known && !sourceAccess.allowed) || (targetAccess.known && !targetAccess.allowed)) {
+        return new Response(JSON.stringify({ error: 'Join this group/channel first' }), { status: 403, headers });
+      }
+      if (targetAccess.known && !targetAccess.canPost) {
+        return new Response(JSON.stringify({ error: 'Only admins/the channel owner can post here' }), { status: 403, headers });
+      }
+      // Personal block gate on both chats (same rule as /post): a
+      // blocked pair neither forwards into nor out of the chat.
+      for (const code of [sourceCode, targetCode]) {
+        if (!/^P[0-9A-F]{11}$/.test(code)) continue;
+        const me = auth.username.toLowerCase();
+        let peer = '';
+        try {
+          const stub = roomsNs(env).get(roomsNs(env).idFromName(code));
+          const auRes = await stub.fetch(new Request('https://do/allowed-users'));
+          const au = (await auRes.json().catch(() => ({}))) as { allowedUsers?: unknown };
+          const list = Array.isArray(au.allowedUsers)
+            ? au.allowedUsers.filter((u): u is string => typeof u === 'string').map((u) => u.toLowerCase())
+            : [];
+          peer = list.find((u) => u !== me) || '';
+          if (peer) {
+            const accounts = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
+            const exRes = await accounts.fetch(new Request(`https://do/exists?u=${encodeURIComponent(peer)}`));
+            const ex = (await exRes.json().catch(() => ({}))) as { blocked?: unknown };
+            const peerBlockedMe = Array.isArray(ex.blocked) &&
+              ex.blocked.some((u) => typeof u === 'string' && u.toLowerCase() === me);
+            if ((auth.blocked || []).some((u) => u.toLowerCase() === peer) || peerBlockedMe) {
+              return new Response(JSON.stringify({ error: 'Chat unavailable' }), { status: 403, headers });
+            }
+          }
+        } catch (err) {
+          console.error(JSON.stringify({ level: 'error', event: 'forward_block_gate_failed', error: String(err) }));
+          return new Response(JSON.stringify({ error: 'Could not forward. Please retry.' }), { status: 503, headers });
+        }
+      }
+      const sourceStub = roomsNs(env).get(roomsNs(env).idFromName(sourceCode));
+      const srcRes = await sourceStub.fetch(new Request('https://do/forward-source', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Username': auth.username },
+        body: JSON.stringify({ messageId: sourceMessageId }),
+      }));
+      const src = (await srcRes.json().catch(() => ({}))) as { text?: unknown; forwardedFrom?: unknown; error?: unknown };
+      if (!srcRes.ok || typeof src.text !== 'string' || typeof src.forwardedFrom !== 'string') {
+        const status = srcRes.status >= 400 && srcRes.status < 500 ? srcRes.status : 503;
+        return new Response(JSON.stringify({ error: typeof src.error === 'string' ? src.error : 'Could not forward. Please retry.' }), { status, headers });
+      }
+      const targetStub = roomsNs(env).get(roomsNs(env).idFromName(targetCode));
+      const postRes = await targetStub.fetch(new Request('https://do/post', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Username': auth.username, 'X-Forward-Verified': '1' },
+        body: JSON.stringify({ messageId, text: src.text, forwardedFrom: src.forwardedFrom }),
+      }));
+      const postHeaders = new Headers(postRes.headers);
+      applySecurityHeaders(postHeaders, effectiveCorsOrigin);
+      return new Response(postRes.body, { status: postRes.status, headers: postHeaders });
+    }
+
     // 1. POST /api/rooms - Create a new ephemeral room
     if (url.pathname === '/api/rooms' && request.method === 'POST') {
       const createAllowed = await rateAllowed(env.ROOM_LIMITER ?? env.RATE_LIMIT, `create:${clientIp}`, roomCreationLimiter);

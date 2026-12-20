@@ -21,7 +21,7 @@ import {
   maxParticipantsForMode,
 } from '../src/types/protocol.ts';
 import { validateClientMessage, validateStoredAttachment } from './validation.ts';
-import { hasTypedForwardMarker, parsePrefixes, sanitizeForwardedFrom } from '../src/utils/message-text.ts';
+import { buildForward, hasTypedForwardMarker, normalizeForwardedFrom, parsePrefixes, sanitizeForwardedFrom } from '../src/utils/message-text.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 import { DurableObjectState } from './types.ts';
 import { ensureDataEpoch } from './data-epoch.ts';
@@ -946,6 +946,36 @@ export class RoomDurableObject {
       return json({ error: 'Method not allowed' }, 405);
     }
 
+    // Server-verified forward source (v1.2.38): the worker asks the
+    // SOURCE room for the message instead of trusting the client's
+    // claimed text/origin. Only a member can read it, deleted/hidden/
+    // cleared/ciphertext-only entries never forward, and the origin is
+    // derived here from the stored entry (re-forward keeps the first
+    // sender). Internal only: reachable solely through the worker's
+    // /api/forward, which sets X-Username from the verified session.
+    if (url.pathname === '/forward-source' && request.method === 'POST') {
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (!this.isInitialized() || this.isExpired()) return json({ error: 'Chat not open' }, 404);
+      const username = (request.headers.get('X-Username') || '').slice(0, 60);
+      if (!username) return json({ error: 'Login required' }, 401);
+      if (!this.userAllowed(username)) return json({ error: 'Not a member of this chat' }, 403);
+      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown };
+      const messageId = typeof b.messageId === 'string' ? b.messageId : '';
+      if (!/^[A-Za-z0-9_-]{1,120}$/.test(messageId)) return json({ error: 'Bad message id' }, 400);
+      const hidden = await this.hiddenForMe(username);
+      if (hidden.has(messageId)) return json({ error: 'Message not found' }, 404);
+      const entry = (await this.readChatlog()).find((e) => String(e.messageId) === messageId);
+      if (!entry || entry.deleted === true || this.epochOf(entry) < this.historyEpoch) {
+        return json({ error: 'Message not found' }, 404);
+      }
+      const plain = typeof entry.plainText === 'string' ? entry.plainText : '';
+      if (!plain.trim()) return json({ error: 'Only text messages can be forwarded right now.' }, 400);
+      const senderName = typeof entry.senderName === 'string' ? entry.senderName : '';
+      const fwd = buildForward(senderName, plain, normalizeForwardedFrom(entry.forwardedFrom));
+      if (!fwd) return json({ error: 'This message cannot be forwarded as text.' }, 400);
+      return json({ text: fwd.body, forwardedFrom: fwd.forwardedFrom });
+    }
+
     if (url.pathname === '/post' && request.method === 'POST') {
       const postEpoch = this.historyEpoch; // capture before chunk writes
       // Stored post for channels / Saved Messages (Phase 2): owner posts and
@@ -977,15 +1007,20 @@ export class RoomDurableObject {
       // Structured forward origin: the only way a new message gets a
       // "Forwarded from" label. A typed [[FWD:name]] prefix is rejected
       // like the poll marker, so plain text cannot spoof attribution.
-      // The claimed origin itself is client-asserted (the source room
-      // is a different DO; forwarding legitimately claims an origin),
-      // but it is sanitized/capped here and the verified sender stays
-      // the message author — the label never replaces it.
+      // Since v1.2.38 the origin itself is server-verified too: a
+      // forwardedFrom claim is accepted only with the worker's
+      // X-Forward-Verified header, which the worker sets solely after
+      // reading the source message from its own room DO (/api/forward).
+      // Client requests never carry that header — the worker builds a
+      // fresh internal request — so a direct API claim is rejected.
       if (hasTypedForwardMarker(text)) {
         return new Response(JSON.stringify({ error: 'Forwarded messages are created with the forward button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
       let forwardedFrom: string | null = null;
       if (b.forwardedFrom !== undefined && b.forwardedFrom !== null) {
+        if (request.headers.get('X-Forward-Verified') !== '1') {
+          return new Response(JSON.stringify({ error: 'Forwarded messages are created with the forward button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+        }
         forwardedFrom = sanitizeForwardedFrom(b.forwardedFrom);
         if (!forwardedFrom) {
           return new Response(JSON.stringify({ error: 'Invalid forwardedFrom' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
