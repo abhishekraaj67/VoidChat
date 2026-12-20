@@ -23,8 +23,10 @@ async function history(r: RoomDurableObject, user = 'bob') {
   const res = await r.fetch(req('/history', { method: 'GET', headers: { 'X-Username': user } }));
   return (await res.json()) as { messages: Array<Record<string, unknown>> };
 }
+// v1.2.38: a forwardedFrom claim is accepted only on the worker's
+// verified path; this helper simulates that internal header.
 const post = (r: RoomDurableObject, body: Record<string, unknown>, user = 'alice') =>
-  r.fetch(req('/post', { headers: { 'X-Username': user }, body }));
+  r.fetch(req('/post', { headers: { 'X-Username': user, 'X-Forward-Verified': '1' }, body }));
 
 describe('fwd structured: message-text', () => {
   it('displayParts: structured label only from field, typed marker literal', () => {
@@ -178,6 +180,6 @@ describe('fwd structured: room DO', () => {
     expect(hook).toContain('forwardedFrom: frame.forwardedFrom');
     expect(hook).toContain('forwardedFrom: m.forwardedFrom');
     const page = readFileSync('src/client/pages/ChatRoomPage.tsx', 'utf8');
-    expect(page).toContain('forwardedFrom: fwd.forwardedFrom');
+    expect(page).toContain('forwardStoredMessage(roomCode, code, forwardMsg.id');
   });
 });
