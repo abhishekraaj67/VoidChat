@@ -82,6 +82,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.38',
+    date: '20 December 2026',
+    notes: [
+      'Forwarded-from labels are now verified by the server: it reads the original message from its chat, so nobody can fake who a forwarded message came from or change its text on the way. Forwards from encrypted rooms carry no label, since the server cannot read those chats',
+    ],
+  },
+  {
     version: '1.2.37',
     date: '20 December 2026',
     notes: [
