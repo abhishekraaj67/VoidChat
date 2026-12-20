@@ -5,7 +5,7 @@ import { getTheme, THEME_CHANGED_EVENT, THEME_KEY } from '../src/utils/theme.ts'
 
 const read = (f: string) => fs.readFileSync(path.resolve(__dirname, '..', f), 'utf-8');
 
-describe('v1.2.43 theme switch sync', () => {
+describe('v1.2.44 theme switch sync', () => {
   it('defaults to dark when nothing is stored', () => {
     expect(getTheme()).toBe('dark');
     expect(THEME_KEY).toBe('voidchat-theme');

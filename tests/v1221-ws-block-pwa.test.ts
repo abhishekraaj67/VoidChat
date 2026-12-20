@@ -105,10 +105,10 @@ describe('v1.2.22 PWA notification + touch targets', () => {
     expect(sw).toContain('openWindow');
   });
 
-  it('version is 1.2.43 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.43'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.43"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.43');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.43'");
+  it('version is 1.2.44 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.44'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.44"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.44');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.44'");
   });
 });

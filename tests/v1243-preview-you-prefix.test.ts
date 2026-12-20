@@ -9,7 +9,7 @@ const msg = (over: Record<string, unknown> = {}) => ({
   text: 'meeting summary', timestamp: 1_700_000_000_000, ...over,
 });
 
-describe('v1.2.43 preview You-prefix', () => {
+describe('v1.2.44 preview You-prefix', () => {
   it('server seed (empty ids both sides) is not own — sender name shows', () => {
     // LandingPage seeds previews with senderId '' and me.id ''.
     // '' === '' used to label every server preview "You:".
@@ -46,9 +46,9 @@ describe('v1.2.43 preview You-prefix', () => {
     expect(landing).toContain('data-row-actions');
   });
 
-  it('version 1.2.43 synced with update log entry', () => {
-    expect(read('src/version.ts')).toContain("'1.2.43'");
-    expect(read('package.json')).toContain('"version": "1.2.43"');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.43'");
+  it('version 1.2.44 synced with update log entry', () => {
+    expect(read('src/version.ts')).toContain("'1.2.44'");
+    expect(read('package.json')).toContain('"version": "1.2.44"');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.44'");
   });
 });
