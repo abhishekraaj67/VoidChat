@@ -19,6 +19,7 @@ import { loadListState, setListFlag, hasListFlag } from '../../utils/list-state.
 import { loadInboxPreviews, INBOX_PREVIEW_EVENT, INBOX_CLEAR_EVENT, InboxPreviewMap, withServerInboxPreviews, previewTextFor, type ServerPreviewSeed } from '../../utils/inbox-preview.ts';
 import { MUTE_CHANGED_EVENT } from '../../utils/mute.ts';
 import { getChatInitials } from '../../utils/format.ts';
+import { applyTheme, getTheme, onThemeChange } from '../../utils/theme.ts';
 import { folderMatches, folderEmptyState, isFolder, searchMatches, type Folder } from '../../utils/chat-folders.ts';
 
 interface LandingPageProps {
@@ -66,7 +67,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   modalOpenRef.current = Boolean(settingsOpen || infoSection);
   const [profileOpen, setProfileOpen] = useState(false);
   const [myProfile, setMyProfile] = useState<Profile | null>(null);
-  const [night, setNight] = useState(() => (safeGet('local', 'voidchat-theme') || 'dark') === 'dark');
+  const [night, setNight] = useState(() => getTheme() === 'dark');
+  // Settings can change the theme while this page stays mounted; keep
+  // the drawer switch honest instead of showing mount-time state.
+  useEffect(() => onThemeChange((t) => setNight(t === 'dark')), []);
   // Emoji status syncs via the profile API (own devices); localStorage
   // is only a per-user cache so another account on this browser never
   // inherits it. Server value wins on load.
@@ -458,13 +462,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       .finally(() => setStoryBusy(false));
   };
   const toggleNight = () => {
-    // Read fresh: SettingsPanel can change the theme while this page
-    // stays mounted, so the mount-time `night` state may be stale.
-    const current = (safeGet('local', 'voidchat-theme') || 'dark') === 'dark';
-    const next = !current; setNight(next);
-    const theme = next ? 'dark' : 'light';
-    safeSet('local', 'voidchat-theme', theme);
-    document.documentElement.dataset.theme = theme;
+    // Read fresh and broadcast: SettingsPanel may have changed the
+    // theme while this page stayed mounted.
+    const next = getTheme() !== 'dark';
+    setNight(next);
+    applyTheme(next ? 'dark' : 'light');
   };
 
   const FOLDERS: Array<{ id: Folder; label: string; icon: React.ReactNode }> = [
