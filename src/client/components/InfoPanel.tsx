@@ -82,6 +82,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.43',
+    date: '21 December 2026',
+    notes: [
+      'Chat list preview fix: a chat whose last message came from someone else no longer shows "You:" in front of it — the preview now checks the sender name, so group previews show the real sender and only your own messages say "You:"',
+      'Chat list: hovering a chat row no longer puts the "..." options button over the time and unread badge',
+    ],
+  },
+  {
     version: '1.2.42',
     date: '20 December 2026',
     notes: [
