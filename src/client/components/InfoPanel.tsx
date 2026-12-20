@@ -82,6 +82,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.40',
+    date: '20 December 2026',
+    notes: [
+      'Cloud chats no longer show "Previous chat loaded (sender names unverified)" or joined/left lines when someone comes online — history there comes only from the server, so nothing unverified from another member\'s device can appear in the chat. Encrypted ad-hoc rooms keep peer history sync as before',
+    ],
+  },
+  {
     version: '1.2.39',
     date: '20 December 2026',
     notes: [
