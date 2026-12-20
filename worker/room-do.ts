@@ -240,24 +240,37 @@ export class RoomDurableObject {
     const now = Date.now();
     for (const item of await this.listScheduled()) {
       if (item.at > now) break;
+      // The gate fetch leaves this DO (accounts round-trip), so a
+      // cancel or clear-history can land while it is in flight.
+      // The claim below therefore re-reads the item inside the
+      // write queue: if it is gone, the cancel/clear won and the
+      // message must not post (v1.2.44 — before, the stale copy
+      // posted anyway and the cancel's ok was a lie).
       const gate = await this.scheduledPostGate(item.senderName);
-      if (gate === 'retry' && item.attempts < 5) {
-        await this.state.storage.put(`sched:${item.id}`, { ...item, attempts: item.attempts + 1, at: now + 60_000 });
-        continue;
-      }
-      // Delete first: a crash after this point loses the message
-      // rather than posting it twice (the chatlog dedupe below is
-      // the second guard, keyed on sender+id like /post retries).
-      await this.state.storage.delete(`sched:${item.id}`);
-      if (gate !== 'ok') continue;
+      const claim = await this.enqueueWrite(async () => {
+        const fresh = (await this.listScheduled()).find((i) => i.id === item.id);
+        if (!fresh || fresh.senderName !== item.senderName) return null;
+        if (gate === 'retry' && fresh.attempts < 5) {
+          await this.state.storage.put(`sched:${fresh.id}`, { ...fresh, attempts: fresh.attempts + 1, at: now + 60_000 });
+          return null;
+        }
+        // Delete first: a crash after this point loses the message
+        // rather than posting it twice (the chatlog dedupe below is
+        // the second guard, keyed on sender+id like /post retries).
+        await this.state.storage.delete(`sched:${fresh.id}`);
+        // Epoch captured inside the claim: a clear after this point
+        // bumps it and appendChatlog's guard drops the post.
+        return gate === 'ok' ? { item: fresh, epoch: this.historyEpoch } : null;
+      });
+      if (!claim) continue;
+      const { item: due, epoch } = claim;
       const timestamp = Date.now();
-      const epoch = this.historyEpoch;
       let stored = false;
       try {
         stored = await this.appendChatlog({
-          messageId: item.id, clientMessageId: item.id,
-          senderId: item.senderName, senderName: item.senderName, recipientId: null,
-          iv: null, ciphertext: null, plainText: item.text, timestamp, storedAt: timestamp,
+          messageId: due.id, clientMessageId: due.id,
+          senderId: due.senderName, senderName: due.senderName, recipientId: null,
+          iv: null, ciphertext: null, plainText: due.text, timestamp, storedAt: timestamp,
           forwardedFrom: null, attachment: null, isVoiceNote: false,
         }, epoch);
       } catch (err) {
@@ -266,7 +279,7 @@ export class RoomDurableObject {
       }
       if (stored) {
         this.lastActiveAt = timestamp;
-        this.broadcast({ type: 'stored-message', messageId: item.id, senderId: item.senderName, senderName: item.senderName, text: item.text, timestamp, forwardedFrom: null, attachment: null, isVoiceNote: false, expiresAt: this.expiresAt(), historyEpoch: epoch });
+        this.broadcast({ type: 'stored-message', messageId: due.id, senderId: due.senderName, senderName: due.senderName, text: due.text, timestamp, forwardedFrom: null, attachment: null, isVoiceNote: false, expiresAt: this.expiresAt(), historyEpoch: epoch });
       }
     }
   }
@@ -904,12 +917,17 @@ export class RoomDurableObject {
       if (url.pathname === '/schedule-cancel' && request.method === 'POST') {
         const b = (await request.json().catch(() => ({}))) as { id?: unknown };
         const id = typeof b.id === 'string' ? b.id : '';
-        const item = (await this.listScheduled()).find((i) => i.id === id);
-        // Only the owner can cancel; someone else's item reads as absent.
-        if (!item || item.senderName.toLowerCase() !== username.toLowerCase()) return json({ error: 'Scheduled message not found' }, 404);
-        await this.state.storage.delete(`sched:${id}`);
-        await this.armAlarm();
-        return json({ ok: true, id });
+        // Same queue as the fire-time claim (v1.2.44): cancel either
+        // lands before the claim (message never posts) or after it
+        // (item already claimed, honest 404) — never in between.
+        return this.enqueueWrite(async () => {
+          const item = (await this.listScheduled()).find((i) => i.id === id);
+          // Only the owner can cancel; someone else's item reads as absent.
+          if (!item || item.senderName.toLowerCase() !== username.toLowerCase()) return json({ error: 'Scheduled message not found' }, 404);
+          await this.state.storage.delete(`sched:${id}`);
+          await this.armAlarm();
+          return json({ ok: true, id });
+        });
       }
       if (url.pathname === '/schedule' && request.method === 'POST') {
         if (!this.persistent) {
@@ -928,20 +946,25 @@ export class RoomDurableObject {
         const now = Date.now();
         if (!Number.isFinite(at) || at < now + 5_000) return json({ error: 'Pick a future time' }, 400);
         if (at > now + 31 * 24 * 60 * 60 * 1000) return json({ error: 'Schedule at most 31 days ahead' }, 400);
-        const existing = await this.listScheduled();
-        const dupe = existing.find((i) => i.id === id);
-        if (dupe) {
-          // Idempotent retry of the same create (same owner only).
-          if (dupe.senderName.toLowerCase() !== username.toLowerCase()) return json({ error: 'Bad scheduled id' }, 400);
-          return json({ ok: true, id, at: dupe.at, duplicate: true });
-        }
-        if (existing.filter((i) => i.senderName.toLowerCase() === username.toLowerCase()).length >= 20) {
-          return json({ error: 'Too many scheduled messages in this chat (20 max)' }, 429);
-        }
-        if (existing.length >= 100) return json({ error: 'Too many scheduled messages in this chat' }, 429);
-        await this.state.storage.put(`sched:${id}`, { id, senderName: username, text, at, createdAt: now, attempts: 0 });
-        await this.armAlarm();
-        return json({ ok: true, id, at });
+        // Check-then-put inside the write queue (v1.2.44): parallel
+        // creates cannot pass the caps together or overwrite another
+        // user's item by racing the same id.
+        return this.enqueueWrite(async () => {
+          const existing = await this.listScheduled();
+          const dupe = existing.find((i) => i.id === id);
+          if (dupe) {
+            // Idempotent retry of the same create (same owner only).
+            if (dupe.senderName.toLowerCase() !== username.toLowerCase()) return json({ error: 'Bad scheduled id' }, 400);
+            return json({ ok: true, id, at: dupe.at, duplicate: true });
+          }
+          if (existing.filter((i) => i.senderName.toLowerCase() === username.toLowerCase()).length >= 20) {
+            return json({ error: 'Too many scheduled messages in this chat (20 max)' }, 429);
+          }
+          if (existing.length >= 100) return json({ error: 'Too many scheduled messages in this chat' }, 429);
+          await this.state.storage.put(`sched:${id}`, { id, senderName: username, text, at, createdAt: now, attempts: 0 });
+          await this.armAlarm();
+          return json({ ok: true, id, at });
+        });
       }
       return json({ error: 'Method not allowed' }, 405);
     }
