@@ -82,6 +82,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.49',
+    date: '22 December 2026',
+    notes: [
+      'Opening a chat now lands on the latest message — busy groups no longer open stranded mid-history with only a scroll-down button',
+      'Composer: tapping Reply after choosing a schedule time now turns the schedule off with a clear note (replies send now) instead of leaving Send stuck',
+    ],
+  },
+  {
     version: '1.2.48',
     date: '21 December 2026',
     notes: [

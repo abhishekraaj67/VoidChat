@@ -198,6 +198,22 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
   const [showScrollDown, setShowScrollDown] = useState(false);
+  // Opening a chat must land on the latest message (v1.2.49).
+  // ChatArea is not remounted on a desktop chat switch, so a
+  // nearBottom=false earned reading history in the previous chat
+  // used to suppress auto-scroll in the next one, landing it
+  // mid-history with only the scroll-down button as a clue; and a
+  // smooth scroll on first load could be interrupted by the next
+  // timeline update (history page, typing, pins). Pin to the
+  // bottom instantly on open/switch until the user scrolls up.
+  const pinToBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  useEffect(() => {
+    pinToBottomRef.current = true;
+    nearBottomRef.current = true;
+    lastScrollTopRef.current = 0;
+    setShowScrollDown(false);
+  }, [roomCode]);
 
 
   // Close action toolbar on outside press. pointerdown (not
@@ -233,14 +249,27 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     if (searchQuery) return;
     const last = timeline[timeline.length - 1];
     const lastIsOwn = last?.kind === 'message' && last.senderId === currentUserId;
-    if (nearBottomRef.current || lastIsOwn) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (lastIsOwn) pinToBottomRef.current = true;
+    if (pinToBottomRef.current || nearBottomRef.current || lastIsOwn) {
+      // Instant while pinned (chat open / own send): a smooth
+      // scroll here is what left chats stranded mid-history when
+      // the next timeline update cancelled it. Re-pin next frame
+      // so late layout (images, voice players, pins) cannot drift
+      // the landing spot either.
+      const behavior = pinToBottomRef.current ? 'auto' : 'smooth';
+      bottomRef.current?.scrollIntoView({ behavior });
+      if (pinToBottomRef.current) {
+        requestAnimationFrame(() => {
+          if (pinToBottomRef.current) bottomRef.current?.scrollIntoView({ behavior: 'auto' });
+        });
+      }
     }
-  }, [timeline, peerTyping, searchQuery, currentUserId]);
+  }, [timeline, peerTyping, searchQuery, currentUserId, roomCode]);
 
   // Scroll to active search match
   useEffect(() => {
     if (activeMatchMessageId) {
+      pinToBottomRef.current = false;
       const el = document.getElementById(`msg-container-${activeMatchMessageId}`);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -266,6 +295,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   };
   const scrollToMessage = async (messageId: string) => {
     if (!messageId || jumpingRef.current) return;
+    pinToBottomRef.current = false;
     const find = () => document.getElementById(`msg-container-${messageId}`);
     let el = find();
     if (!el && onLoadOlderRef.current) {
@@ -331,8 +361,17 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       onScroll={() => {
         const el = scrollContainerRef.current;
         if (el) {
-          nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
-          setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 320);
+          const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+          // User scrolling up away from the bottom releases the
+          // open-chat pin; programmatic pinning only ever moves
+          // scrollTop down, and older-page prepends shift it down
+          // too, so neither can unpin by accident.
+          if (el.scrollTop < lastScrollTopRef.current - 4 && distance > 160) {
+            pinToBottomRef.current = false;
+          }
+          lastScrollTopRef.current = el.scrollTop;
+          nearBottomRef.current = distance < 160;
+          setShowScrollDown(distance > 320);
           if (el.scrollTop < 120 && hasMoreHistory && !loadingOlderHistory) {
             loadOlderPreservingScroll();
           }
@@ -905,7 +944,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       {showScrollDown && (
         <div className="sticky bottom-3 z-20 flex justify-end max-w-3xl mx-auto w-full pointer-events-none">
           <button type="button" aria-label="Scroll to latest messages"
-            onClick={() => { nearBottomRef.current = true; setShowScrollDown(false); bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }}
+            onClick={() => { pinToBottomRef.current = true; nearBottomRef.current = true; setShowScrollDown(false); bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }}
             className="pointer-events-auto w-11 h-11 rounded-full bg-[#17212B] border border-black/50 shadow-xl flex items-center justify-center text-white hover:bg-[#202B36] cursor-pointer tc-fade-up">
             <ChevronDown className="w-5 h-5" />
           </button>

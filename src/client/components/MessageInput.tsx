@@ -131,6 +131,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       setScheduledNote('Edits cannot be scheduled — schedule off.');
     }
   }, [editingMessage, scheduleMin]);
+  // Same dead end via reply (v1.2.49): arming a schedule first and
+  // then tapping Reply left scheduleMin armed while the select was
+  // disabled, so Send only showed the guard note and there was no
+  // way to un-arm except cancelling the reply. Disarm loudly, like
+  // attach/edit; the reply quote is kept and sends now.
+  useEffect(() => {
+    if (replyingTo && scheduleMin > 0) {
+      setScheduleMin(0);
+      setScheduledNote('Replies cannot be scheduled yet — schedule off, this reply will send now.');
+    }
+  }, [replyingTo, scheduleMin]);
   const sendRef = useRef(onSendMessage); sendRef.current = onSendMessage;
   const schedBusyRef = useRef(false);
   const disabledRef = useRef(disabled); disabledRef.current = disabled;
