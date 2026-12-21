@@ -37,6 +37,8 @@ export interface InboxPreview {
   lastId: string;
   /** Messages that arrived while the tab was hidden, unseen so far. */
   unread: number;
+  /** Server page was full and older unread may exist: badge shows N+. */
+  unreadCapped?: boolean;
 }
 
 export type InboxPreviewMap = Record<string, InboxPreview>;
@@ -308,7 +310,7 @@ export function clearInboxUnread(username: string, entryKey: string): boolean {
   return saveOnePreview(username, entryKey, { ...prev, unread: 0 });
 }
 
-export interface ServerPreviewSeed { text: string; time: number; lastId: string; unread?: number }
+export interface ServerPreviewSeed { text: string; time: number; lastId: string; unread?: number; unreadCapped?: boolean }
 
 /**
  * Merge server inbox seeds into the device-local map for display:
@@ -339,7 +341,8 @@ export function withServerInboxPreviews(
     out[key] = { text: seed.text, time: seed.time, lastId: seed.lastId,
       unread: typeof seed.unread === 'number'
         ? (sameLatest ? Math.min(seed.unread, local.unread) : seed.unread)
-        : (local?.unread ?? 0) };
+        : (local?.unread ?? 0),
+      unreadCapped: seed.unreadCapped === true && typeof seed.unread === 'number' && seed.unread > 0 };
   }
   return out;
 }
