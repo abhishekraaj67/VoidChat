@@ -250,6 +250,7 @@ export default function App() {
           username={displayName}
           embedded
           activeRoomCode={roomCode}
+          activeKey={previewKey}
           openingKey={openingKey}
           onOpenPersonal={(other) => tryOpen(other, `personal:${other.toLowerCase()}`, async (isCurrent) => { const code = await openPersonal(displayName, other); if (isCurrent()) handleEnterRoom(code, displayName, 'chat', other, '', true, `personal:${other.toLowerCase()}`); })}
           onOpenGroup={(group: ChatGroup) => tryOpen(group.name, `group:${group.id}`, async (isCurrent) => { const code = await openGroup(group, displayName); if (isCurrent()) handleEnterRoom(code, displayName, 'chat', group.name, `${group.memberCount ?? group.members.length} member${(group.memberCount ?? group.members.length) === 1 ? '' : 's'}`, true, `group:${group.id}`); })}
