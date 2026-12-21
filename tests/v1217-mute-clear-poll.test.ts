@@ -36,10 +36,10 @@ describe('v1.2.17 message-text', () => {
     expect(read('src/utils/inbox-preview.ts')).toContain('clearInboxPreview');
     expect(read('worker/room-do.ts')).toContain('Message too long (2000 characters max)');
   });
-  it('version is 1.2.46 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.46'");
-    expect(read('package.json')).toContain('"version": "1.2.46"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.46');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.46'");
+  it('version is 1.2.47 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.47'");
+    expect(read('package.json')).toContain('"version": "1.2.47"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.47');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.47'");
   });
 });

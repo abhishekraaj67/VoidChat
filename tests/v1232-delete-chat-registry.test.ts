@@ -18,7 +18,7 @@ async function signup(auth: AuthDurableObject, username: string) {
   return ((await res.json()) as { token: string }).token;
 }
 
-describe('v1.2.46 delete-chat registry sync', () => {
+describe('v1.2.47 delete-chat registry sync', () => {
   it('remove drops only my registry row + read marker; peer keeps theirs; idempotent', async () => {
     const { state, map } = fakeState();
     const auth = new AuthDurableObject(state as never);

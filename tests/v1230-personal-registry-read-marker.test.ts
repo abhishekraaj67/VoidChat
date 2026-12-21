@@ -25,7 +25,7 @@ async function signup(auth: AuthDurableObject, username: string) {
   return ((await res.json()) as { token: string }).token;
 }
 
-describe('v1.2.46 server personal registry + read markers', () => {
+describe('v1.2.47 server personal registry + read markers', () => {
   it('personal open registers both directions; registry is auth-gated and per-user', async () => {
     const { state } = fakeState();
     const auth = new AuthDurableObject(state as never);
@@ -139,12 +139,12 @@ describe('v1.2.46 server personal registry + read markers', () => {
     expect(chat.indexOf('markChatRead(previewKey')).toBeLessThan(chat.indexOf("unread: 'preserve'"));
   });
 
-  it('version is 1.2.46 everywhere with its own Update Log entry', () => {
-    expect(read('src/version.ts')).toContain("'1.2.46'");
-    expect(read('package.json')).toContain('"version": "1.2.46"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.46');
+  it('version is 1.2.47 everywhere with its own Update Log entry', () => {
+    expect(read('src/version.ts')).toContain("'1.2.47'");
+    expect(read('package.json')).toContain('"version": "1.2.47"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.47');
     const info = read('src/client/components/InfoPanel.tsx');
-    expect(info).toContain("version: '1.2.46'");
-    expect(info.indexOf("version: '1.2.46'")).toBeLessThan(info.indexOf("version: '1.2.29'"));
+    expect(info).toContain("version: '1.2.47'");
+    expect(info.indexOf("version: '1.2.47'")).toBeLessThan(info.indexOf("version: '1.2.29'"));
   });
 });
