@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fakeState, req } from './do-fake.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 
-// Server-verified forward (v1.2.48): the "Forwarded from" origin and
+// Server-verified forward (v1.2.49): the "Forwarded from" origin and
 // the forwarded text are read by the server from the source chat.
 // A client claim on /post is rejected; only the worker's verified
 // path (X-Forward-Verified, set after /forward-source) may label.
@@ -102,10 +102,10 @@ describe('server-verified forward: room DO', () => {
     expect(page).not.toContain('forwardedFrom: fwd.forwardedFrom');
   });
 
-  it('version is 1.2.48 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.48'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.48"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.48');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.48'");
+  it('version is 1.2.49 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.49'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.49"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.49');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.49'");
   });
 });
