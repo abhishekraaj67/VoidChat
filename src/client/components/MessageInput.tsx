@@ -283,6 +283,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         if (text) sessionStorage.setItem(`voidchat-draft:key:${entryKey}`, text);
         else sessionStorage.removeItem(`voidchat-draft:key:${entryKey}`);
       }
+      // Same-tab sessionStorage writes fire no 'storage' event, so the
+      // desktop sidebar would keep showing the last message instead of
+      // the live Draft preview until an unrelated re-render.
+      window.dispatchEvent(new Event('voidchat-draft-change'));
     } catch { /* private mode */ }
   }, [text, roomCode, entryKey, editingMessage]);
 

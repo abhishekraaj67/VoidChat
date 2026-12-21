@@ -82,6 +82,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.46',
+    date: '21 December 2026',
+    notes: [
+      'Chat list: leaving a chat (Back or in-app back) no longer leaves its row highlighted as if it were still open',
+      'Draft preview now updates live in the desktop sidebar while you type, and clears as soon as the draft is sent or erased',
+    ],
+  },
+  {
     version: '1.2.45',
     date: '21 December 2026',
     notes: [
