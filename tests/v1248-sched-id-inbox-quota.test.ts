@@ -4,10 +4,10 @@ import { fakeState, req } from './do-fake.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 import { capInboxTargets } from '../worker/index.ts';
 
-// v1.2.49: scheduled id colliding with history must 409 up front (was
+// v1.2.50: scheduled id colliding with history must 409 up front (was
 // silent never-post); inbox 80-cap shared fairly across kinds (was
 // personal previews starved by 79+ groups).
-describe('v1.2.49 scheduled-id 409 + inbox quota', () => {
+describe('v1.2.50 scheduled-id 409 + inbox quota', () => {
   it('schedule with an id already in history (same sender) is refused 409, nothing queued', async () => {
     const fake = fakeState();
     const room = new RoomDurableObject(fake.state as never, {});
@@ -40,9 +40,9 @@ describe('v1.2.49 scheduled-id 409 + inbox quota', () => {
     expect(capInboxTargets(targets.slice(0, 5), 80)).toEqual(targets.slice(0, 5));
   });
 
-  it('version 1.2.49 synced with update log entry', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.49'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.49"');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.49'");
+  it('version 1.2.50 synced with update log entry', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.50'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.50"');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.50'");
   });
 });

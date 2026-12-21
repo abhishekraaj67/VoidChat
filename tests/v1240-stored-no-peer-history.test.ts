@@ -3,13 +3,13 @@ import { readFileSync } from 'fs';
 
 const read = (p: string) => readFileSync(p, 'utf8');
 
-// v1.2.49: live real-user check (20 Dec 2026) found a stored group
+// v1.2.50: live real-user check (20 Dec 2026) found a stored group
 // showing "Previous chat loaded (1 messages, sender names
 // unverified)" on open, growing on reopen. Peer history_sync is an
 // encrypted-route mechanism; in stored chats the server history is
 // the only source of truth, and a member coming online is not a
 // timeline event.
-describe('v1.2.49 stored chats: no peer history, no presence noise', () => {
+describe('v1.2.50 stored chats: no peer history, no presence noise', () => {
   const hook = read('src/hooks/useRoomSocket.ts');
 
   it('sendHistoryTo is gated to the encrypted route', () => {
@@ -48,11 +48,11 @@ describe('v1.2.49 stored chats: no peer history, no presence noise', () => {
     expect(hook).not.toContain('${fresh.length} messages, sender names unverified');
   });
 
-  it('version is 1.2.49 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.49'");
-    expect(read('package.json')).toContain('"version": "1.2.49"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.49');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.49'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.49"');
+  it('version is 1.2.50 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.50'");
+    expect(read('package.json')).toContain('"version": "1.2.50"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.50');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.50'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.50"');
   });
 });

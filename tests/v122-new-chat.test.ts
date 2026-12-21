@@ -27,10 +27,10 @@ describe('v1.2.16 new chat / add person / member picker', () => {
     expect(src).toContain('could not add:');
   });
 
-  it('version is 1.2.49 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.49'");
-    expect(read('package.json')).toContain('"version": "1.2.49"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.49');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.49'");
+  it('version is 1.2.50 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.50'");
+    expect(read('package.json')).toContain('"version": "1.2.50"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.50');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.50'");
   });
 });

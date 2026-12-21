@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-// v1.2.49: queue ke aakhri do non-decision item.
+// v1.2.50: queue ke aakhri do non-decision item.
 // 1. Group open mid-history land hota tha (live reproduce 22 Dec
 //    00:45 IST: Channel Contest 18:00 par khula, latest 21:39).
 //    ChatArea desktop switch par remount nahi hota, purani chat ka
@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 //    guard note deta tha. Ab attach/edit ki tarah loud disarm.
 const read = (p: string) => readFileSync(p, 'utf8');
 
-describe('v1.2.49 open-at-latest + reply disarms schedule', () => {
+describe('v1.2.50 open-at-latest + reply disarms schedule', () => {
   it('chat open/switch pins to latest, scroll-up releases', () => {
     const src = read('src/client/components/ChatArea.tsx');
     expect(src).toContain('pinToBottomRef');
@@ -39,11 +39,11 @@ describe('v1.2.49 open-at-latest + reply disarms schedule', () => {
     expect(src).toContain('Scheduled messages cannot include a reply yet');
   });
 
-  it('version 1.2.49 synced with update log entry', () => {
-    expect(read('src/version.ts')).toContain("'1.2.49'");
-    expect(read('package.json')).toContain('"version": "1.2.49"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.49');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.49'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.49"');
+  it('version 1.2.50 synced with update log entry', () => {
+    expect(read('src/version.ts')).toContain("'1.2.50'");
+    expect(read('package.json')).toContain('"version": "1.2.50"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.50');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.50'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.50"');
   });
 });
