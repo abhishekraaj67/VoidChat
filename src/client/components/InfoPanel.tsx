@@ -82,6 +82,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.48',
+    date: '21 December 2026',
+    notes: [
+      'Scheduled messages: if a scheduled id somehow matches a message already in the chat, it is now refused up front instead of silently never sending',
+      'Chat list previews: people with many groups no longer lose personal-chat previews — the preview budget is now shared fairly across groups, channels, and personal chats',
+    ],
+  },
+  {
     version: '1.2.47',
     date: '21 December 2026',
     notes: [
