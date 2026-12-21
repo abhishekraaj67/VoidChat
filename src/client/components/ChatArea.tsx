@@ -208,10 +208,16 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   // bottom instantly on open/switch until the user scrolls up.
   const pinToBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
+  // Last timeline message id seen by the auto-scroll effect: only a
+  // NEW own message may re-pin. Without this, peer typing toggling
+  // (or a reaction/edit/prepend) re-ran the effect with the last
+  // message still ours and yanked history readers to the bottom.
+  const prevLastIdRef = useRef<string | null>(null);
   useEffect(() => {
     pinToBottomRef.current = true;
     nearBottomRef.current = true;
     lastScrollTopRef.current = 0;
+    prevLastIdRef.current = null;
     setShowScrollDown(false);
   }, [roomCode]);
 
@@ -246,11 +252,16 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   // Auto-scroll only when already near the bottom (or the new message is
   // our own); never yank the view away while reading history.
   useEffect(() => {
-    if (searchQuery) return;
     const last = timeline[timeline.length - 1];
-    const lastIsOwn = last?.kind === 'message' && last.senderId === currentUserId;
-    if (lastIsOwn) pinToBottomRef.current = true;
-    if (pinToBottomRef.current || nearBottomRef.current || lastIsOwn) {
+    const lastId = last?.kind === 'message' ? last.id : null;
+    const lastIsOwn = last?.kind === 'message' && (currentUserName
+      ? last.senderName.toLowerCase() === currentUserName.toLowerCase()
+      : last.senderId === currentUserId);
+    const isNewOwn = Boolean(lastIsOwn && lastId !== prevLastIdRef.current);
+    prevLastIdRef.current = lastId;
+    if (searchQuery) return;
+    if (isNewOwn) pinToBottomRef.current = true;
+    if (pinToBottomRef.current || nearBottomRef.current || isNewOwn) {
       // Instant while pinned (chat open / own send): a smooth
       // scroll here is what left chats stranded mid-history when
       // the next timeline update cancelled it. Re-pin next frame
@@ -264,7 +275,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         });
       }
     }
-  }, [timeline, peerTyping, searchQuery, currentUserId, roomCode]);
+  }, [timeline, peerTyping, searchQuery, currentUserId, currentUserName, roomCode]);
 
   // Scroll to active search match
   useEffect(() => {

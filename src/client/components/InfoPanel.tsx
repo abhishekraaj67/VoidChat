@@ -82,6 +82,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.50',
+    date: '22 December 2026',
+    notes: [
+      'Reading old messages no longer jumps to the bottom when the other person starts or stops typing',
+      'Security: a typed poll marker hidden behind the silent prefix can no longer fake a live poll card',
+    ],
+  },
+  {
     version: '1.2.49',
     date: '22 December 2026',
     notes: [
