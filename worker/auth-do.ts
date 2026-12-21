@@ -870,13 +870,20 @@ export class AuthDurableObject {
         const email = me.pendingEmail || '';
         if (!email) return json({ error: 'No email is waiting for verification' }, 400);
         const code = typeof b.code === 'string' ? b.code.trim() : '';
-        if (!(await this.checkOtp(email, 'verify', code, me.username))) {
+        const checkedHash = await this.checkOtp(email, 'verify', code, me.username);
+        if (!checkedHash) {
           return json({ error: 'Invalid or expired code' }, 401);
         }
         const owner = await this.state.storage.get<string>(`emailidx:${email}`);
         if (owner && owner !== me.username.toLowerCase()) {
-          await this.state.storage.delete(`otp:verify:${email}`);
+          await this.consumeOtp(email, 'verify', checkedHash);
           return json({ error: 'That email is already used by another account' }, 409);
+        }
+        // Claim the exact code that was checked before mutating the
+        // account: a re-issued code (different hash) must survive, and
+        // a parallel confirm of the same code must lose here.
+        if (!(await this.consumeOtp(email, 'verify', checkedHash))) {
+          return json({ error: 'Invalid or expired code' }, 401);
         }
         const oldEmail = me.email;
         me.email = email;
@@ -887,7 +894,6 @@ export class AuthDurableObject {
           const oldOwner = await this.state.storage.get<string>(`emailidx:${oldEmail}`);
           if (oldOwner === me.username.toLowerCase()) await this.state.storage.delete(`emailidx:${oldEmail}`);
         }
-        await this.state.storage.delete(`otp:verify:${email}`);
         return json({ ok: true, email });
       }
       if (url.pathname === '/email/remove' && request.method === 'POST') {
@@ -1292,11 +1298,12 @@ export class AuthDurableObject {
       const otp = typeof b.otp === 'string' ? b.otp.trim() : '';
       const invalid = () => json({ error: 'Invalid or expired code' }, 401);
       if (!email || !/^\d{6}$/.test(otp)) return invalid();
-      if (!(await this.checkOtp(email, 'login', otp))) return invalid();
+      const checkedHash = await this.checkOtp(email, 'login', otp);
+      if (!checkedHash) return invalid();
       const owner = await this.state.storage.get<string>(`emailidx:${email}`);
       const account = owner ? await this.state.storage.get<Account>(`user:${owner}`) : undefined;
       if (!account || account.email !== email) {
-        await this.state.storage.delete(`otp:login:${email}`);
+        await this.consumeOtp(email, 'login', checkedHash);
         return invalid();
       }
       const failKey = `loginfail:${account.username.toLowerCase()}`;
@@ -1322,12 +1329,16 @@ export class AuthDurableObject {
           factorOk = await consumeRecoveryCode(account, code);
         }
         if (!factorOk) {
-          await this.spendOtpTry(email, 'login');
+          await this.spendOtpTry(email, 'login', checkedHash);
           return json({ need2fa: true, error: 'Wrong 2FA or recovery code' }, 401);
         }
         await this.state.storage.put(`user:${account.username.toLowerCase()}`, account);
       }
-      await this.state.storage.delete(`otp:login:${email}`);
+      // Single-use claim on the exact checked code: if a newer code
+      // was issued meanwhile (different hash) it stays alive and this
+      // stale login is refused; a parallel verify of the same code
+      // loses here instead of minting a second session.
+      if (!(await this.consumeOtp(email, 'login', checkedHash))) return invalid();
       await this.state.storage.delete(failKey);
       return this.sessionResponse(account.username, 200);
     }
@@ -1489,38 +1500,64 @@ export class AuthDurableObject {
       tries: 0,
       ...(username ? { username } : {}),
     };
-    await this.state.storage.put(`otp:${purpose}:${email}`, record);
+    // Store under the same per-code lock consume/spend use, so a
+    // claim of the previous code can never delete this fresh record
+    // between its re-read and delete.
+    await this.enqueue(`otp-code:${purpose}:${email}`, async () => {
+      await this.state.storage.put(`otp:${purpose}:${email}`, record);
+    });
     await this.state.storage.put(rateKey, nextOtpRate(rate));
     const sent = await sendOtpEmail(this.env, email, code, purpose);
     if (!sent.ok) {
-      await this.state.storage.delete(`otp:${purpose}:${email}`);
+      await this.consumeOtp(email, purpose, record.hash);
       return sent.reason;
     }
     return 'sent';
   }
 
   /** Check a code without consuming it on success (the caller
-   *  consumes after any second factor passes). Wrong codes spend
-   *  tries; at the cap the code is destroyed. Expired = destroyed. */
-  private async checkOtp(email: string, purpose: OtpPurpose, code: string, username?: string): Promise<boolean> {
+   *  consumes after any second factor passes). Returns the checked
+   *  record's hash so the caller can claim/spend THAT code only:
+   *  issuance runs on a different queue than verify/confirm, so a
+   *  re-issued code can land between check and consume — an
+   *  unconditional delete/spend would kill or burn tries on the
+   *  fresh code the user just received. Wrong codes spend tries;
+   *  at the cap the code is destroyed. Expired = destroyed. */
+  private async checkOtp(email: string, purpose: OtpPurpose, code: string, username?: string): Promise<string | null> {
     const key = `otp:${purpose}:${email}`;
     const record = await this.state.storage.get<OtpRecord>(key);
-    if (!record) return false;
-    if (record.expiresAt <= Date.now()) { await this.state.storage.delete(key); return false; }
-    if (username && record.username !== username) return false;
+    if (!record) return null;
+    if (record.expiresAt <= Date.now()) { await this.consumeOtp(email, purpose, record.hash); return null; }
+    if (username && record.username !== username) return null;
     const candidate = await otpCodeHash(purpose, email, code);
-    if (timingSafeEqual(candidate, record.hash)) return true;
-    await this.spendOtpTry(email, purpose);
-    return false;
+    if (timingSafeEqual(candidate, record.hash)) return record.hash;
+    await this.spendOtpTry(email, purpose, record.hash);
+    return null;
   }
 
-  private async spendOtpTry(email: string, purpose: OtpPurpose): Promise<void> {
-    const key = `otp:${purpose}:${email}`;
-    const record = await this.state.storage.get<OtpRecord>(key);
-    if (!record) return;
-    record.tries += 1;
-    if (record.tries >= OTP_MAX_TRIES) await this.state.storage.delete(key);
-    else await this.state.storage.put(key, record);
+  /** Delete the stored code only if it is still the checked one.
+   *  Serialized per code (issuance stores under the same lock), so
+   *  the re-read + delete is atomic against re-issue and against a
+   *  parallel claim of the same code. */
+  private consumeOtp(email: string, purpose: OtpPurpose, expectedHash: string): Promise<boolean> {
+    return this.enqueue(`otp-code:${purpose}:${email}`, async () => {
+      const key = `otp:${purpose}:${email}`;
+      const record = await this.state.storage.get<OtpRecord>(key);
+      if (!record || !timingSafeEqual(record.hash, expectedHash)) return false;
+      await this.state.storage.delete(key);
+      return true;
+    });
+  }
+
+  private spendOtpTry(email: string, purpose: OtpPurpose, expectedHash: string): Promise<void> {
+    return this.enqueue(`otp-code:${purpose}:${email}`, async () => {
+      const key = `otp:${purpose}:${email}`;
+      const record = await this.state.storage.get<OtpRecord>(key);
+      if (!record || !timingSafeEqual(record.hash, expectedHash)) return;
+      record.tries += 1;
+      if (record.tries >= OTP_MAX_TRIES) await this.state.storage.delete(key);
+      else await this.state.storage.put(key, record);
+    });
   }
 
   private async makeToken(username: string): Promise<string> {
