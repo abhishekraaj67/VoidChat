@@ -4,7 +4,7 @@ import { folderMatches, folderEmptyState, isFolder, searchMatches } from '../src
 
 const read = (p: string) => readFileSync(p, 'utf8');
 
-describe('v1.2.44 folders + search correctness', () => {
+describe('v1.2.45 folders + search correctness', () => {
   it('folder matching per kind/unread', () => {
     expect(folderMatches('all', 'group', 0)).toBe(true);
     expect(folderMatches('unread', 'group', 0)).toBe(false);
@@ -42,10 +42,10 @@ describe('v1.2.44 folders + search correctness', () => {
     expect(landing).toContain('archivedUnread');
     expect(read('src/utils/storage.ts')).toContain("'voidchat-folder-'");
   });
-  it('version is 1.2.44 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.44'");
-    expect(read('package.json')).toContain('"version": "1.2.44"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.44');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.44'");
+  it('version is 1.2.45 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.45'");
+    expect(read('package.json')).toContain('"version": "1.2.45"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.45');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.45'");
   });
 });
