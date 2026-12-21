@@ -116,6 +116,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   };
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [selected, setSelected] = useState('');
+  const [, setDraftTick] = useState(0);
+  useEffect(() => {
+    const onDraft = () => setDraftTick((n) => n + 1);
+    window.addEventListener('voidchat-draft-change', onDraft);
+    return () => window.removeEventListener('voidchat-draft-change', onDraft);
+  }, []);
   const [users, setUsers] = useState<string[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
   const [storyView, setStoryView] = useState<Story | null>(null);
