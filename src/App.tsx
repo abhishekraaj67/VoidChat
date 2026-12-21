@@ -74,7 +74,7 @@ export default function App() {
       setOpenError(`Could not open ${label}. Please try again.${detail}`);
       setSwitchingTitle('');
       setOpeningKey('');
-      if (clearedExisting) setViewBoth('landing');
+      if (clearedExisting) { setPreviewKey(''); setViewBoth('landing'); }
     } finally {
       if (isCurrent()) {
         setSwitchingTitle('');
@@ -119,6 +119,7 @@ export default function App() {
         setSwitchingTitle('');
         setOpeningKey('');
         setRoomCode('');
+        setPreviewKey('');
         setViewBoth('landing');
         if (window.location.search || window.location.hash) {
           window.history.replaceState(null, '', window.location.pathname);
@@ -204,6 +205,7 @@ export default function App() {
     setOpeningKey('');
     setViewBoth('landing');
     setRoomCode('');
+    setPreviewKey('');
     // Clear room from URL hash/query
     if (window.location.search || window.location.hash) {
       window.history.replaceState(null, '', window.location.pathname);
