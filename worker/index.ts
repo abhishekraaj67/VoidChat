@@ -168,6 +168,33 @@ export interface InboxPreviewPayload {
 /** Latest previewable message of a stored room, or null. Deleted,
  *  empty and ciphertext-only (plainText null) entries never preview —
  *  the server must not invent text it cannot read. */
+/** Cap inbox fan-out fairly across chat kinds (v1.2.48): targets are
+ *  built saved -> groups -> channels -> personal, so a plain slice(0,80)
+ *  starved personal previews entirely once a user joined 79+ groups.
+ *  Round-robin by kind keeps every kind represented within the cap;
+ *  order inside each kind is preserved. */
+export function capInboxTargets<T extends { key: string }>(targets: T[], cap = 80): T[] {
+  if (targets.length <= cap) return targets;
+  const queues = new Map<string, T[]>();
+  for (const t of targets) {
+    const kind = t.key.split(':')[0];
+    const q = queues.get(kind);
+    if (q) q.push(t); else queues.set(kind, [t]);
+  }
+  const kinds = [...queues.keys()];
+  const out: T[] = [];
+  let progressed = true;
+  while (out.length < cap && progressed) {
+    progressed = false;
+    for (const kind of kinds) {
+      const q = queues.get(kind)!;
+      const next = q.shift();
+      if (next) { out.push(next); progressed = true; if (out.length >= cap) break; }
+    }
+  }
+  return out;
+}
+
 export function previewFromMessages(msgs: Array<Record<string, unknown>>): InboxPreviewPayload | null {
   for (let i = msgs.length - 1; i >= 0; i -= 1) {
     const m = msgs[i];
@@ -514,8 +541,9 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         targets.push({ key: `personal:${peer}`, roomCode: await hashRoomCode('P', `personal:${pair}`) });
       }
       // Hard cap: one history read per chat must never fan out without
-      // bound. Joined chats come first in the registry order.
-      const capped = targets.slice(0, 80);
+      // bound, shared fairly across kinds so personal previews are not
+      // starved by a long group list (v1.2.48).
+      const capped = capInboxTargets(targets, 80);
       const previews: Record<string, InboxPreviewPayload> = {};
       await Promise.all(capped.map(async (t) => {
         try {

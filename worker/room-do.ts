@@ -277,6 +277,11 @@ export class RoomDurableObject {
         console.error(JSON.stringify({ level: 'error', event: 'scheduled_store_failed', error: String(err) }));
         continue;
       }
+      if (!stored) {
+        // A live post with the same id landed after scheduling, so the
+        // chatlog dedupe dropped this copy. Never silent in logs.
+        console.error(JSON.stringify({ level: 'error', event: 'scheduled_duplicate_dropped', roomCode: this.roomCode }));
+      }
       if (stored) {
         this.lastActiveAt = timestamp;
         this.broadcast({ type: 'stored-message', messageId: due.id, senderId: due.senderName, senderName: due.senderName, text: due.text, timestamp, forwardedFrom: null, attachment: null, isVoiceNote: false, expiresAt: this.expiresAt(), historyEpoch: epoch });
@@ -956,6 +961,18 @@ export class RoomDurableObject {
             // Idempotent retry of the same create (same owner only).
             if (dupe.senderName.toLowerCase() !== username.toLowerCase()) return json({ error: 'Bad scheduled id' }, 400);
             return json({ ok: true, id, at: dupe.at, duplicate: true });
+          }
+          // An id already in this chat's history (same sender) would
+          // dedupe-drop at fire time: the item would vanish silently
+          // and the message never post. Refuse up front with 409 so
+          // the client can mint a fresh id instead of losing the text.
+          const index = await this.ensureMsgIndex();
+          const meLower = username.toLowerCase();
+          for (const dedupe of index.keys()) {
+            const parts = dedupe.split(':');
+            if (parts.length >= 3 && parts[0].toLowerCase() === meLower && parts.slice(2).join(':') === id) {
+              return json({ error: 'That message id is already used in this chat', code: 'id-used' }, 409);
+            }
           }
           if (existing.filter((i) => i.senderName.toLowerCase() === username.toLowerCase()).length >= 20) {
             return json({ error: 'Too many scheduled messages in this chat (20 max)' }, 429);
