@@ -39,13 +39,13 @@ async function verifiedUser(ctx: ReturnType<typeof makeAuth>, username: string, 
   ctx.clearCooldown(email);
 }
 
-describe('v1.2.47 OTP check/consume hash guard', () => {
-  it('version is 1.2.47 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.47'");
-    expect(read('package.json')).toContain('"version": "1.2.47"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.47');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.47'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.47"');
+describe('v1.2.48 OTP check/consume hash guard', () => {
+  it('version is 1.2.48 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.48'");
+    expect(read('package.json')).toContain('"version": "1.2.48"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.48');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.48'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.48"');
   });
 
   it('a code re-issued between check and consume survives; the stale login is refused', async () => {

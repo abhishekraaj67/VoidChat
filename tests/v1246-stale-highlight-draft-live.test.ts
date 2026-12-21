@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 const read = (p: string) => readFileSync(p, 'utf8');
 
-describe('v1.2.47 stale row highlight + live draft preview', () => {
+describe('v1.2.48 stale row highlight + live draft preview', () => {
   it('every chat exit path clears previewKey so no row stays highlighted', () => {
     const app = read('src/App.tsx');
     // handleLeaveRoom, popstate back, and tryOpen failure after clearing
@@ -20,12 +20,12 @@ describe('v1.2.47 stale row highlight + live draft preview', () => {
     expect(landing).toContain("window.removeEventListener('voidchat-draft-change', onDraft)");
   });
 
-  it('version 1.2.47 synced everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.47'");
-    expect(read('package.json')).toContain('"version": "1.2.47"');
-    expect(read('package-lock.json')).toContain('"version": "1.2.47"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.47');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.47'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.47"');
+  it('version 1.2.48 synced everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.48'");
+    expect(read('package.json')).toContain('"version": "1.2.48"');
+    expect(read('package-lock.json')).toContain('"version": "1.2.48"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.48');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.48'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.48"');
   });
 });

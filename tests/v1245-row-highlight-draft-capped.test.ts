@@ -5,7 +5,7 @@ import { withServerInboxPreviews } from '../src/utils/inbox-preview.ts';
 
 const read = (p: string) => readFileSync(p, 'utf8');
 
-describe('v1.2.47 row highlight, draft preview, capped unread', () => {
+describe('v1.2.48 row highlight, draft preview, capped unread', () => {
   it('personal/Saved rows highlight via activeKey, draft reads entry key', () => {
     const landing = read('src/client/pages/LandingPage.tsx');
     expect(landing).toContain('activeKey === entry.key');
@@ -35,11 +35,11 @@ describe('v1.2.47 row highlight, draft preview, capped unread', () => {
     expect(read('src/client/pages/LandingPage.tsx')).toContain('`${entry.unread}+`');
   });
 
-  it('version 1.2.47 synced everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.47'");
-    expect(read('package.json')).toContain('"version": "1.2.47"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.47');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.47'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.47"');
+  it('version 1.2.48 synced everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.48'");
+    expect(read('package.json')).toContain('"version": "1.2.48"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.48');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.48'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.48"');
   });
 });

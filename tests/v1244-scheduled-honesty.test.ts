@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fakeState, req } from './do-fake.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 
-// v1.2.47 scheduled honesty/safety:
+// v1.2.48 scheduled honesty/safety:
 // 1. Cancel/clear landing while the fire-time gate fetch is in
 //    flight must stop the post (claim re-reads inside write queue).
 // 2. Parallel creates cannot pass the 20/user cap together.
@@ -35,7 +35,7 @@ function gatedGroupRoom() {
   };
 }
 
-describe('v1.2.47 scheduled honesty', () => {
+describe('v1.2.48 scheduled honesty', () => {
   it('cancel during fire-time gate check stops the post', async () => {
     const { map, room, gateCalled, releaseGate } = gatedGroupRoom();
     await room.fetch(req('/init', { body: { roomCode: 'SCHEDRACE1', mode: 'group', persistent: true } }));
@@ -85,11 +85,11 @@ describe('v1.2.47 scheduled honesty', () => {
     expect(room).toContain('the cancel/clear won');
   });
 
-  it('version 1.2.47 synced with update log entry', () => {
-    expect(read('src/version.ts')).toContain("'1.2.47'");
-    expect(read('package.json')).toContain('"version": "1.2.47"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.47');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.47'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.47"');
+  it('version 1.2.48 synced with update log entry', () => {
+    expect(read('src/version.ts')).toContain("'1.2.48'");
+    expect(read('package.json')).toContain('"version": "1.2.48"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.48');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.48'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.48"');
   });
 });
