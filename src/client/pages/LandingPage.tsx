@@ -26,6 +26,10 @@ interface LandingPageProps {
   username: string;
   embedded?: boolean;
   activeRoomCode?: string;
+  /** Entry key of the open chat (personal:<user>/saved/...): personal
+   *  and Saved rows have no roomCode, so roomCode alone never
+   *  highlighted them (v1.2.45). */
+  activeKey?: string;
   openingKey?: string;
   onOpenPersonal: (other: string) => void;
   onOpenGroup: (group: ChatGroup) => void;
@@ -34,7 +38,7 @@ interface LandingPageProps {
 }
 
 type Kind = 'saved' | 'personal' | 'group' | 'channel';
-interface Entry { key: string; kind: Kind; name: string; preview: string; roomCode?: string; time?: number; unread: number; joined?: boolean; open: () => void }
+interface Entry { key: string; kind: Kind; name: string; preview: string; roomCode?: string; time?: number; unread: number; unreadCapped?: boolean; joined?: boolean; open: () => void }
 
 // Avatar fills: white initials on every color pass WCAG AA (>=4.5:1).
 const COLORS = ['#1877C9', '#A65E08', '#3E7C1F', '#7B61C9', '#C93A44', '#2574A8', '#C93D7C', '#1F7A7E'];
@@ -49,7 +53,7 @@ const fmtTime = (ts?: number) => {
 };
 
 export const LandingPage: React.FC<LandingPageProps> = ({
-  username, embedded = false, activeRoomCode, openingKey = '', onOpenPersonal, onOpenGroup, onOpenChannel, onOpenSaved,
+  username, embedded = false, activeRoomCode, activeKey = '', openingKey = '', onOpenPersonal, onOpenGroup, onOpenChannel, onOpenSaved,
 }) => {
   const [query, setQuery] = useState('');
   const folderKey = `voidchat-folder-${username.toLowerCase()}`;
@@ -136,8 +140,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [createBusy, setCreateBusy] = useState(false);
   // Clear transient row selection whenever returning to landing without an open/opening chat.
   useEffect(() => {
-    if (!activeRoomCode && !openingKey) setSelected('');
-  }, [activeRoomCode, openingKey]);
+    if (!activeRoomCode && !activeKey && !openingKey) setSelected('');
+  }, [activeRoomCode, activeKey, openingKey]);
   // Back closes the top overlay instead of leaving the app.
   useBackClose(drawerOpen, () => setDrawerOpen(false));
   const drawerTrapRef = useFocusTrap<HTMLDivElement>(drawerOpen);
@@ -197,7 +201,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           const text = previewTextFor(
             { id: pv.messageId, senderId: '', senderName: pv.senderName, text: pv.text, timestamp: pv.timestamp, isVoiceNote: pv.isVoiceNote, voiceDurationSec: pv.voiceDurationSec, attachment: pv.attachment ?? null, forwardedFrom: pv.forwardedFrom ?? null },
             { id: '', name: username }, showSender);
-          if (text) seeds[key] = { text, time: pv.timestamp, lastId: pv.messageId, unread: pv.unread };
+          if (text || pv.unread) seeds[key] = { text: text || 'New message', time: pv.timestamp, lastId: pv.messageId, unread: pv.unread, unreadCapped: pv.unreadCapped };
         }
         setServerSeeds(seeds);
       }).catch(() => { /* local previews stay; list must not break */ });
@@ -403,7 +407,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       if (e.kind === 'personal' && blocked.has(e.name.toLowerCase())) {
         return { ...e, time: pv.time, unread: 0 };
       }
-      return { ...e, preview: pv.text, time: pv.time, unread: pv.unread };
+      return { ...e, preview: pv.text, time: pv.time, unread: pv.unread, unreadCapped: pv.unreadCapped };
     });
     return withPreview.filter((e) => !searching || searchMatches(e.name, e.preview, q));
   }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q, username, blockedUsers, openedPersonal, serverPersonal, inboxPreviews, serverSeeds]);
@@ -484,11 +488,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     const isArchived = listState.archived.includes(entry.key);
     const isSel = openingKey
       ? openingKey === entry.key
+      : activeKey
+      ? activeKey === entry.key
       : activeRoomCode
       ? entry.roomCode === activeRoomCode
       : selected === entry.key;
     let draft = '';
-    try { draft = entry.roomCode ? sessionStorage.getItem(`voidchat-draft:${entry.roomCode}`) || '' : ''; } catch { draft = ''; }
+    try { draft = sessionStorage.getItem(`voidchat-draft:key:${entry.key}`) || (entry.roomCode ? sessionStorage.getItem(`voidchat-draft:${entry.roomCode}`) || '' : ''); } catch { draft = ''; }
     return (
       <div key={entry.key} className="relative group tc-longpress"
         {...rowLongPress.bind(entry.key, '[data-row-menu],[data-row-actions]')}
@@ -516,7 +522,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 {draft ? <><span className={isSel ? 'text-rose-200' : 'text-rose-400'}>Draft: </span>{draft}</> : entry.preview}
               </span>
               {entry.unread > 0 && (
-                <span data-unread-badge="true" aria-label={`${entry.unread} unread message${entry.unread === 1 ? '' : 's'}`} className={`shrink-0 min-w-[22px] h-[22px] px-1.5 rounded-full text-xs font-semibold flex items-center justify-center ${muted ? 'bg-[#3E546A] text-white' : 'bg-[#3390EC] text-white'}`}>{entry.unread > 99 ? '99+' : entry.unread}</span>
+                <span data-unread-badge="true" aria-label={`${entry.unread} unread message${entry.unread === 1 ? '' : 's'}`} className={`shrink-0 min-w-[22px] h-[22px] px-1.5 rounded-full text-xs font-semibold flex items-center justify-center ${muted ? 'bg-[#3E546A] text-white' : 'bg-[#3390EC] text-white'}`}>{entry.unread > 99 ? '99+' : entry.unreadCapped ? `${entry.unread}+` : entry.unread}</span>
               )}
               {pinned && entry.unread === 0 && <Pin className={`w-4 h-4 shrink-0 rotate-45 ${isSel ? 'text-white/85' : 'text-[#8B9BAB]'}`} aria-label="Pinned" />}
             </span>

@@ -865,6 +865,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             onSaveEdit={handleSaveEdit}
             onCreatePoll={handleCreatePoll}
             roomCode={roomCode}
+            entryKey={previewKey || ''}
             chatKind={chatKind}
             allowViewOnce={!storedChat}
             serverScheduled={storedChat}
