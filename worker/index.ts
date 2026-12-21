@@ -215,7 +215,14 @@ export function unreadFromMessages(
     if (!text && !m.attachment && m.isVoiceNote !== true) continue;
     count += 1;
   }
-  return { count, capped: msgs.length >= 50 && count >= 50 };
+  const oldestTs = msgs.reduce((min, m) => {
+    const ts = m && typeof m.timestamp === 'number' && Number.isFinite(m.timestamp) ? m.timestamp : 0;
+    return ts && (!min || ts < min) ? ts : min;
+  }, 0);
+  // Capped = the 50-message page may hide older unread: marker sits
+  // before the oldest fetched message. (Was count>=50 only, so 30
+  // unread in-page + older unread beyond it understated silently.)
+  return { count, capped: count > 0 && msgs.length >= 50 && oldestTs > markerTs };
 }
 
 export default {

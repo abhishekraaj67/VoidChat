@@ -244,7 +244,7 @@ export class RoomDurableObject {
       // cancel or clear-history can land while it is in flight.
       // The claim below therefore re-reads the item inside the
       // write queue: if it is gone, the cancel/clear won and the
-      // message must not post (v1.2.44 — before, the stale copy
+      // message must not post (v1.2.45 — before, the stale copy
       // posted anyway and the cancel's ok was a lie).
       const gate = await this.scheduledPostGate(item.senderName);
       const claim = await this.enqueueWrite(async () => {
@@ -917,7 +917,7 @@ export class RoomDurableObject {
       if (url.pathname === '/schedule-cancel' && request.method === 'POST') {
         const b = (await request.json().catch(() => ({}))) as { id?: unknown };
         const id = typeof b.id === 'string' ? b.id : '';
-        // Same queue as the fire-time claim (v1.2.44): cancel either
+        // Same queue as the fire-time claim (v1.2.45): cancel either
         // lands before the claim (message never posts) or after it
         // (item already claimed, honest 404) — never in between.
         return this.enqueueWrite(async () => {
@@ -946,7 +946,7 @@ export class RoomDurableObject {
         const now = Date.now();
         if (!Number.isFinite(at) || at < now + 5_000) return json({ error: 'Pick a future time' }, 400);
         if (at > now + 31 * 24 * 60 * 60 * 1000) return json({ error: 'Schedule at most 31 days ahead' }, 400);
-        // Check-then-put inside the write queue (v1.2.44): parallel
+        // Check-then-put inside the write queue (v1.2.45): parallel
         // creates cannot pass the caps together or overwrite another
         // user's item by racing the same id.
         return this.enqueueWrite(async () => {
