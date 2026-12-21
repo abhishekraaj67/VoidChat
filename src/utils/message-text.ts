@@ -68,6 +68,18 @@ export function hasTypedForwardMarker(text: string): boolean {
   const rest = raw.startsWith(SILENT_PREFIX) ? raw.slice(SILENT_PREFIX.length) : raw;
   return /^\[\[FWD:/.test(rest);
 }
+/**
+ * True when plain text would render as a poll card: a typed [[POLL:
+ * marker at the start, optionally behind one [[SILENT]] prefix (the
+ * renderer strips silent first, so [[SILENT]][[POLL:id]] used to
+ * bypass every server guard and spoof a live poll — v1.2.50).
+ * Mid-text discussion of the marker stays allowed.
+ */
+export function hasTypedPollMarker(text: string): boolean {
+  const raw = text || '';
+  const rest = raw.startsWith(SILENT_PREFIX) ? raw.slice(SILENT_PREFIX.length) : raw;
+  return /^\[\[POLL:/.test(rest);
+}
 export interface ForwardPayload { forwardedFrom: string; body: string }
 /**
  * Build a structured forward, or null when the body would overflow
