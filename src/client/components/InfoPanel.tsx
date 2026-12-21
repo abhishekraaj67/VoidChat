@@ -82,6 +82,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.45',
+    date: '21 December 2026',
+    notes: [
+      'Chat list: the open personal chat and Saved Messages now highlight like groups do, and an unsent draft in them shows as a Draft preview in the list',
+      'Unread badge honesty: when a chat has more unread messages than one page can count, the badge now shows a plus (like 30+) instead of understating the number',
+    ],
+  },
+  {
     version: '1.2.44',
     date: '21 December 2026',
     notes: [

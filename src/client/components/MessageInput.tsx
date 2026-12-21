@@ -69,6 +69,9 @@ interface MessageInputProps {
   onSaveEdit?: (messageId: string, newText: string) => void;
   onCreatePoll?: (question: string, options: string[]) => Promise<boolean> | void;
   roomCode?: string;
+  /** Chat-list entry key: draft mirrors here so personal/Saved rows
+   *  (no roomCode in the list) can show their Draft preview. */
+  entryKey?: string;
   chatKind?: 'chat' | 'channel' | 'saved';
   /** View-once only exists in encrypted ad-hoc rooms. Stored (cloud)
    * chats keep media in history, so the toggle must not be offered
@@ -92,6 +95,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   onSaveEdit,
   onCreatePoll,
   roomCode = '',
+  entryKey = '',
   chatKind = 'chat',
   allowViewOnce = false,
   serverScheduled = false,
@@ -111,7 +115,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const [pollError, setPollError] = useState('');
   const [scheduledNote, setScheduledNote] = useState('');
   const [serverSched, setServerSched] = useState<ServerScheduled[]>([]);
-  // Schedule honesty (v1.2.44): attachments and edits cannot be
+  // Schedule honesty (v1.2.45): attachments and edits cannot be
   // scheduled. Staging a file or starting an edit while a schedule
   // is armed used to send immediately AND leave the schedule armed
   // for the next plain message. Disarm loudly instead.
@@ -275,8 +279,12 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     try {
       if (text) sessionStorage.setItem(`voidchat-draft:${roomCode}`, text);
       else sessionStorage.removeItem(`voidchat-draft:${roomCode}`);
+      if (entryKey) {
+        if (text) sessionStorage.setItem(`voidchat-draft:key:${entryKey}`, text);
+        else sessionStorage.removeItem(`voidchat-draft:key:${entryKey}`);
+      }
     } catch { /* private mode */ }
-  }, [text, roomCode, editingMessage]);
+  }, [text, roomCode, entryKey, editingMessage]);
 
   // Sync editing message to text state
   useEffect(() => {
@@ -398,7 +406,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     const trimmed = text.trim();
     if (disabled) return;
 
-    // Belt-and-braces (v1.2.44): an armed schedule must never fall
+    // Belt-and-braces (v1.2.45): an armed schedule must never fall
     // through to an immediate send or silently drop its reply.
     if (scheduleMin > 0 && (stagedFile || editingMessage)) {
       setScheduleMin(0);
