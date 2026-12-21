@@ -21,7 +21,7 @@ import {
   maxParticipantsForMode,
 } from '../src/types/protocol.ts';
 import { validateClientMessage, validateStoredAttachment } from './validation.ts';
-import { buildForward, hasTypedForwardMarker, normalizeForwardedFrom, parsePrefixes, sanitizeForwardedFrom } from '../src/utils/message-text.ts';
+import { buildForward, hasTypedForwardMarker, hasTypedPollMarker, normalizeForwardedFrom, parsePrefixes, sanitizeForwardedFrom } from '../src/utils/message-text.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 import { DurableObjectState } from './types.ts';
 import { ensureDataEpoch } from './data-epoch.ts';
@@ -443,7 +443,7 @@ export class RoomDurableObject {
           return action === 'delete' ? { status: 200 } : { status: 410, error: 'Message was deleted' };
         }
         if (action === 'edit') {
-          if (typeof e.plainText === 'string' && e.plainText.startsWith('[[POLL:')) {
+          if (typeof e.plainText === 'string' && hasTypedPollMarker(e.plainText)) {
             return { status: 400, error: 'Polls cannot be edited' };
           }
           // Legacy entry (no structured field): migrate its origin on
@@ -944,7 +944,7 @@ export class RoomDurableObject {
         const text = typeof b.text === 'string' ? b.text.trim() : '';
         if (!text) return json({ error: 'Text required' }, 400);
         if (text.length > 2000) return json({ error: 'Message too long (2000 characters max)' }, 413);
-        if (/^\[\[POLL:/.test(text) || hasTypedForwardMarker(text)) {
+        if (hasTypedPollMarker(text) || hasTypedForwardMarker(text)) {
           return json({ error: 'That marker cannot be scheduled' }, 400);
         }
         const at = typeof b.at === 'number' && Number.isFinite(b.at) ? Math.floor(b.at) : NaN;
@@ -1041,7 +1041,7 @@ export class RoomDurableObject {
       // (/poll below); a user-typed one would render as a fake poll
       // card. Anchored + case-sensitive to match the renderer exactly,
       // so discussing the marker mid-text stays allowed.
-      if (/^\[\[POLL:/.test(text)) {
+      if (hasTypedPollMarker(text)) {
         return new Response(JSON.stringify({ error: 'Polls are created with the poll button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
       // Structured forward origin: the only way a new message gets a
@@ -1158,7 +1158,7 @@ export class RoomDurableObject {
       const action = url.pathname === '/delete-message' ? 'delete' as const : 'edit' as const;
       const newText = typeof b.text === 'string' ? b.text.trim() : '';
       if (action === 'edit' && newText.length > 2000) return new Response(JSON.stringify({ error: 'Message too long (2000 characters max)' }), { status: 413, headers: { 'Content-Type': 'application/json' } });
-      if (action === 'edit' && /^\[\[POLL:/.test(newText)) {
+      if (action === 'edit' && hasTypedPollMarker(newText)) {
         return new Response(JSON.stringify({ error: 'Polls are created with the poll button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
       if (action === 'edit' && hasTypedForwardMarker(newText)) {
@@ -2103,7 +2103,7 @@ export class RoomDurableObject {
             ciphertext: msg.ciphertext,
             // Never let a typed [[POLL: marker resurrect as a fake
             // poll card from stored history (live relay is E2E).
-            plainText: this.mode === 'group' && typeof msg.plainText === 'string' && !/^\[\[POLL:/.test(msg.plainText) ? msg.plainText : null,
+            plainText: this.mode === 'group' && typeof msg.plainText === 'string' && !hasTypedPollMarker(msg.plainText) ? msg.plainText : null,
             forwardedFrom: null,
             timestamp: msg.timestamp,
             storedAt: Date.now(),
