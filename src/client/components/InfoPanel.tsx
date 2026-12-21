@@ -82,6 +82,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.47',
+    date: '21 December 2026',
+    notes: [
+      'Email code safety: asking for a new login/verification code while an old one is being checked can no longer delete or burn tries on the fresh code — the code you just received stays valid',
+    ],
+  },
+  {
     version: '1.2.46',
     date: '21 December 2026',
     notes: [
