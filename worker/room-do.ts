@@ -1103,8 +1103,14 @@ export class RoomDurableObject {
         const ref = `att-${timestamp}-${crypto.randomUUID().slice(0, 8)}`;
         const CHUNK = 400_000;
         const chunks = Math.ceil(attData.length / CHUNK);
-        for (let i = 0; i < chunks; i += 1) {
-          await this.state.storage.put(`att:${ref}:${i}`, attData.slice(i * CHUNK, (i + 1) * CHUNK));
+        try {
+          for (let i = 0; i < chunks; i += 1) {
+            await this.state.storage.put(`att:${ref}:${i}`, attData.slice(i * CHUNK, (i + 1) * CHUNK));
+          }
+        } catch (err) {
+          for (let i = 0; i < chunks; i += 1) await this.state.storage.delete(`att:${ref}:${i}`).catch(() => {});
+          console.error(JSON.stringify({ level: 'error', event: 'attachment_store_failed', error: String(err) }));
+          return new Response(JSON.stringify({ error: 'Could not store attachment. Retry.' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
         }
         attachmentMeta = {
           name: attChecked?.name || 'file',
@@ -1128,6 +1134,7 @@ export class RoomDurableObject {
         }, postEpoch);
       } catch (err) {
         console.error(JSON.stringify({ level: 'error', event: 'chatlog_store_failed', error: String(err) }));
+        if (attachmentMeta) for (let i = 0; i < attachmentMeta.chunks; i += 1) await this.state.storage.delete(`att:${attachmentMeta.ref}:${i}`).catch(() => {});
         return new Response(JSON.stringify({ error: 'Could not store message. Retry.' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
       }
       if (!stored) {

@@ -1021,6 +1021,7 @@ export class AuthDurableObject {
         }
       }
       if (username && !group.members.some((m) => m.toLowerCase() === username.toLowerCase())) {
+        if (group.members.length >= 1000) return json({ error: 'This group is full (1000 members).' }, 400);
         group.members.push(username);
         await this.state.storage.put(`group:${id}`, group);
       }
@@ -1107,13 +1108,17 @@ export class AuthDurableObject {
           const account = await this.state.storage.get<Account>(`user:${tgt.toLowerCase()}`);
           if (!account) return json({ error: 'User not found' }, 404);
           const memberName = account.username;
-          if (!group.members.some((m) => m.toLowerCase() === memberName.toLowerCase())) group.members.push(memberName);
+          if (!group.members.some((m) => m.toLowerCase() === memberName.toLowerCase())) {
+            if (group.members.length >= 1000) return json({ error: 'This group is full (1000 members).' }, 400);
+            group.members.push(memberName);
+          }
         }
         else if (action === 'promote' && tgt) {
           if (isBanned(group, tgt)) return json({ error: 'This user is banned from the group — unban first' }, 403);
           const account = await this.state.storage.get<Account>(`user:${tgt.toLowerCase()}`);
           if (!account && !canonical) return json({ error: 'User not found' }, 404);
           const memberName = account?.username || tgt;
+          if (!group.members.some((m) => m.toLowerCase() === memberName.toLowerCase()) && group.members.length >= 1000) return json({ error: 'This group is full (1000 members).' }, 400);
           if (!group.admins.some((a) => a.toLowerCase() === memberName.toLowerCase())) group.admins.push(memberName);
           if (!group.members.some((m) => m.toLowerCase() === memberName.toLowerCase())) group.members.push(memberName);
         }
@@ -1216,10 +1221,15 @@ export class AuthDurableObject {
       if (!this.creationLimiter.check(`story:${me.username.toLowerCase()}`).allowed) {
         return json({ error: 'Too many stories. Try later.' }, 429);
       }
-      const allStories = await this.state.storage.list<{ id: string; createdAt: number }>({ prefix: 'story:' });
+      const allStories = await this.state.storage.list<{ id: string; username?: string; createdAt: number }>({ prefix: 'story:' });
+      let myLiveStories = 0;
       for (const [k, st] of allStories.entries()) {
         if (Date.now() - st.createdAt >= 24 * 3600_000) await this.state.storage.delete([k, `storyphoto:${st.id}`]);
+        else if (st.username?.toLowerCase() === me.username.toLowerCase()) myLiveStories += 1;
       }
+      // Live-count cap: rate limit alone allowed ~720 photo stories
+      // (30/hr x 24h, ~400KB each) in the shared Auth DO per account.
+      if (myLiveStories >= 20) return json({ error: 'Story limit reached (20 live) — wait for older stories to expire.' }, 429);
       const story = { id: `story-${randomCode('', 12).toLowerCase()}`, username: me.username, text, hasPhoto: Boolean(photo), createdAt: Date.now() };
       await this.state.storage.put(`story:${story.id}`, story);
       if (photo) await this.state.storage.put(`storyphoto:${story.id}`, photo);
@@ -1286,6 +1296,7 @@ export class AuthDurableObject {
       const channel = await this.state.storage.get<{ id: string; name: string; owner: string; subscribers: string[]; roomCode: string }>(`channel:${id}`);
       if (!channel) return json({ error: 'Channel not found' }, 404);
       if (username && !channel.subscribers.includes(username)) {
+        if (channel.subscribers.length >= 5000) return json({ error: 'This channel is full (5000 subscribers).' }, 400);
         channel.subscribers.push(username);
         await this.state.storage.put(`channel:${id}`, channel);
       }
