@@ -8,7 +8,7 @@ import { Env } from './types.ts';
 import { RoomDurableObject } from './room-do.ts';
 import { AuthDurableObject } from './auth-do.ts';
 import { generateRoomCode, normalizeRoomCode, isValidRoomCode } from '../src/utils/room-code.ts';
-import { roomCreationLimiter, joinAttemptLimiter, roomInfoLimiter, authLimiter, inboxLimiter } from './rate-limit.ts';
+import { roomCreationLimiter, joinAttemptLimiter, roomInfoLimiter, authLimiter, inboxLimiter, discoveryLimiter, personalLimiter } from './rate-limit.ts';
 import { isRoomMode, maxParticipantsForMode, RoomMode } from '../src/types/protocol.ts';
 
 export { RoomDurableObject, AuthDurableObject };
@@ -351,6 +351,25 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
           return new Response(JSON.stringify({ error: 'Too many attempts. Please wait and try again.' }), { status: 429, headers });
         }
       }
+      // Discovery/session list reads scan a whole storage prefix in
+      // the shared Auth DO; cap them per session (hashed cookie, so
+      // shared NATs keep separate budgets; rotating fake cookies
+      // gains nothing — the DO rejects them before any scan).
+      const isDiscoveryRead = request.method === 'GET' && ['/api/users', '/api/groups', '/api/channels', '/api/stories', '/api/sessions'].includes(url.pathname);
+      if (isDiscoveryRead || (url.pathname === '/api/sessions/revoke' && request.method === 'POST')) {
+        const cookieToken = /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '';
+        let discoveryKey = `discovery:ip:${clientIp}`;
+        if (cookieToken) {
+          const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(cookieToken));
+          discoveryKey = `discovery:${[...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 32)}`;
+        }
+        const discoveryAllowed = await rateAllowed(env.DISCOVERY_LIMITER ?? env.RATE_LIMIT, discoveryKey, discoveryLimiter);
+        if (!discoveryAllowed) {
+          const headers = new Headers({ 'Content-Type': 'application/json', 'Retry-After': '60' });
+          applySecurityHeaders(headers, effectiveCorsOrigin);
+          return new Response(JSON.stringify({ error: 'Too many requests. Please wait a moment.' }), { status: 429, headers });
+        }
+      }
       const stub = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
       const path = url.pathname.replace('/api', '') + url.search;
       const accountBody = request.method === 'POST' ? await readBodyCapped(request, 600 * 1024) : undefined;
@@ -390,6 +409,15 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       let b: { other?: unknown } = {};
       try { b = JSON.parse(personalRaw || '{}') as { other?: unknown }; } catch { b = {}; }
       const me = auth.username.toLowerCase();
+      // Per-account budget: each open creates a persistent room and
+      // writes the other user's registry too, so an uncapped loop
+      // could spam every chat list. Re-opening existing chats counts
+      // too — 60/min is still far above tap-to-open use.
+      const personalAllowed = await rateAllowed(env.PERSONAL_LIMITER ?? env.RATE_LIMIT, `personal:${me}`, personalLimiter);
+      if (!personalAllowed) {
+        headers.set('Retry-After', '60');
+        return new Response(JSON.stringify({ error: 'Too many chats opened. Please wait a moment.' }), { status: 429, headers });
+      }
       const other = typeof b.other === 'string' ? b.other.trim().toLowerCase() : '';
       if (!other || me === other) {
         return new Response(JSON.stringify({ error: 'Pick another user' }), { status: 400, headers });

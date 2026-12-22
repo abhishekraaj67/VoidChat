@@ -45,6 +45,8 @@ export interface Env {
   AUTH_LIMITER?: RateLimitBinding;
   ROOM_LIMITER?: RateLimitBinding;
   INBOX_LIMITER?: RateLimitBinding;
+  DISCOVERY_LIMITER?: RateLimitBinding;
+  PERSONAL_LIMITER?: RateLimitBinding;
   ROOMS?: DurableObjectNamespace;
   ACCOUNTS?: DurableObjectNamespace;
   // Legacy dashboard binding names (pre-wrangler config). The live

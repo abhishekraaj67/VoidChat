@@ -140,6 +140,24 @@ export const inboxLimiter = new SlidingWindowRateLimiter({
   maxRequests: 30,
 });
 
+// Discovery/session reads each load a whole storage prefix in the
+// shared Auth DO (users/groups/channels/stories/sessions lists), so
+// an authenticated loop could make one account slow the whole app.
+// On-demand UI calls only (debounced search, drawer, settings), so
+// 90/min per session is generous for real use.
+export const discoveryLimiter = new SlidingWindowRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 90,
+});
+
+// Opening a personal chat creates a persistent room and writes both
+// registries; uncapped, one account could spam every user's chat
+// list. 60/min per account is far above tap-to-open use.
+export const personalLimiter = new SlidingWindowRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 60,
+});
+
 export const authLimiter = new SlidingWindowRateLimiter({
   windowMs: 5 * 60 * 1000,
   maxRequests: 20, // login/signup attempts per 5 min per IP (fallback; native binding preferred)
