@@ -82,6 +82,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.55',
+    date: '23 December 2026',
+    notes: [
+      'Composer: stickers and GIFs now carry your reply quote, and creating a poll clears an armed reply with a note — your next message no longer becomes a reply by surprise',
+      'Unread badges: returning to a chat tab now also marks it read on the server, so the badge clears on your other devices too',
+      'Security: live stories are capped at 20 per account, groups at 1000 members and channels at 5000 subscribers, so storage cannot grow without bound',
+    ],
+  },
+  {
     version: '1.2.54',
     date: '22 December 2026',
     notes: [

@@ -908,13 +908,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             {panel === 'sticker' && <div className="grid grid-cols-6 gap-2 text-5xl">
               {['😀','😂','❤️','🔥','🎉','👍','😎','🙏','💯','🚀','⭐','👏'].map((e) => (
                 <button key={e} type="button" disabled={disabled} className="cursor-pointer hover:scale-110 transition-transform disabled:opacity-40 disabled:cursor-not-allowed" title="Send sticker"
-                  onClick={() => { if (!disabled) { disarmScheduleFor('Stickers'); onSendMessage(`${consumeSilentPrefix()}[[STICKER]]${e}`); setPanel(null); } }}>{e}</button>))}
+                  onClick={() => { if (!disabled) { disarmScheduleFor('Stickers'); onSendMessage(`${consumeSilentPrefix()}[[STICKER]]${e}`, undefined, replyingTo || undefined); if (onCancelReply) onCancelReply(); setPanel(null); } }}>{e}</button>))}
             </div>}
             {panel === 'gif' && <div>
               <div className="grid grid-cols-6 gap-2 text-5xl">
               {['🎉','🔥','👏','😂','🚀','❤️','⭐','🎵','⚽','🌈','💃','🕺'].map((e) => (
                 <button key={e} type="button" disabled={disabled} className="cursor-pointer animate-bounce disabled:opacity-40 disabled:cursor-not-allowed" title="Send GIF"
-                  onClick={() => { if (!disabled) { disarmScheduleFor('GIFs'); onSendMessage(`${consumeSilentPrefix()}[[GIF]]${e}`); setPanel(null); } }}>{e}</button>))}
+                  onClick={() => { if (!disabled) { disarmScheduleFor('GIFs'); onSendMessage(`${consumeSilentPrefix()}[[GIF]]${e}`, undefined, replyingTo || undefined); if (onCancelReply) onCancelReply(); setPanel(null); } }}>{e}</button>))}
               </div>
               <div className="text-[11px] text-[#8B9BAB] mt-1">Built-in animated GIF set (free, no external pack)</div>
             </div>}
@@ -923,7 +923,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               <textarea value={pollOpts} onChange={(e) => { setPollOpts(e.target.value); setPollError(''); }} placeholder={'Options, one per line (2-10)'} aria-label="Poll options, one per line" rows={3} className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
               {pollError && <p role="alert" className="text-xs text-rose-300">{pollError}</p>}
               <button type="button" disabled={disabled} className="bg-[#3390EC] rounded-full px-4 py-1.5 text-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                onClick={() => { const opts = pollOpts.split('\n').map((o) => o.trim()).filter(Boolean); if (disabled) return; if (!pollQ.trim()) { setPollError('Add a question first.'); return; } if (opts.length < 2) { setPollError('Add at least 2 options, one per line.'); return; } if (opts.length > 10) { setPollError('A poll can have at most 10 options.'); return; } if (opts.some((o) => o.length > 80)) { setPollError('Each poll option can be at most 80 characters.'); return; } if (!onCreatePoll) { setPollError('Polls are not available in this chat.'); return; } void Promise.resolve(onCreatePoll(pollQ.trim(), opts)).then((ok) => { if (ok === false) { setPollError('Poll could not be created — your question and options are still here, try again.'); } else { disarmSilentFor('Polls', disarmScheduleFor('Polls')); setPollQ(''); setPollOpts(''); setPollError(''); setPanel(null); } }); }}>Create poll</button>
+                onClick={() => { const opts = pollOpts.split('\n').map((o) => o.trim()).filter(Boolean); if (disabled) return; if (!pollQ.trim()) { setPollError('Add a question first.'); return; } if (opts.length < 2) { setPollError('Add at least 2 options, one per line.'); return; } if (opts.length > 10) { setPollError('A poll can have at most 10 options.'); return; } if (opts.some((o) => o.length > 80)) { setPollError('Each poll option can be at most 80 characters.'); return; } if (!onCreatePoll) { setPollError('Polls are not available in this chat.'); return; } void Promise.resolve(onCreatePoll(pollQ.trim(), opts)).then((ok) => { if (ok === false) { setPollError('Poll could not be created — your question and options are still here, try again.'); } else { disarmSilentFor('Polls', disarmScheduleFor('Polls')); if (replyingTo && onCancelReply) { onCancelReply(); setScheduledNote('Polls cannot include a reply — reply cleared.'); } setPollQ(''); setPollOpts(''); setPollError(''); setPanel(null); } }); }}>Create poll</button>
             </div>}
           </div>
         )}
