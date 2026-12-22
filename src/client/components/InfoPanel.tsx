@@ -82,6 +82,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.53',
+    date: '22 December 2026',
+    notes: [
+      'Security: the chat-list preview summary is now rate-limited per account, so it cannot be looped to overload the server — normal use is unaffected',
+    ],
+  },
+  {
     version: '1.2.52',
     date: '22 December 2026',
     notes: [
