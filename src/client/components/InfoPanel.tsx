@@ -82,6 +82,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.56',
+    date: '23 December 2026',
+    notes: [
+      'Replies: the quoted message now reaches the other person and survives reload in cloud chats — before, only you saw the quote. Photo, file and voice replies show the quote too, and silent/forwarded captions no longer show raw markers',
+      'Stories: a slow photo failure from a story you already closed no longer shows an error on the next story',
+      'Security: key-exchange floods, chat-open loops and pin spam are capped (100 pins per chat, with a clear message instead of a silently disappearing pin)',
+    ],
+  },
+  {
     version: '1.2.55',
     date: '23 December 2026',
     notes: [

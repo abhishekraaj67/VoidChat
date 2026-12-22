@@ -557,6 +557,30 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 IMPORTANT: No min-w-0 here — that would starve the bubble of natural content width inside a flex column,
                 causing short words like 'hi' or 'hello' to wrap character-by-character. */}
             <div className={`relative w-fit ${isChannel ? 'max-w-[92%] sm:max-w-[85%] min-w-[min(240px,92%)]' : 'max-w-[85%] sm:max-w-[75%]'}`}>
+                {/* Quoted Reply Preview (if message is a reply) */}
+                {msg.replyTo && (
+                  <div
+                    role="button" tabIndex={0} aria-label="Jump to replied message"
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); scrollToMessage(msg.replyTo!.messageId || msg.replyTo!.id); } }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      scrollToMessage(msg.replyTo!.messageId || msg.replyTo!.id);
+                    }}
+                    className={`mb-1.5 p-2 rounded-lg text-xs border-l-2 border-l-[#3390EC] border border-[#242F3D] cursor-pointer hover:bg-[#202B36] transition-colors max-w-full ${
+                      isOwn ? 'bg-[#182533]' : 'bg-[#0E1621]'
+                    }`}
+                    title="Click to jump to replied message"
+                  >
+                    <div className="flex items-center gap-1 text-[11px] text-[#3390EC] font-semibold mb-0.5">
+                      <CornerDownRight className="w-3 h-3" />
+                      <span>{msg.replyTo.senderName}</span>
+                    </div>
+                    <div className="text-[#8B9BAB] truncate text-[11px]">
+                      {msg.replyTo.snippet || (msg.replyTo.fileName ? `[File] ${msg.replyTo.fileName}` : '[Media]')}
+                    </div>
+                  </div>
+                )}
+
               {/* VOICE NOTE PLAYER */}
               {msg.isVoiceNote && attachment?.dataUrl ? (
                 <div id={`chat-voicenote-${msg.id}`} className="space-y-1">
@@ -574,7 +598,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   />
                   {msg.text && (
                     <div className="mt-1.5 text-xs text-[#FFFFFF] [overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap">
-                      {renderFormattedMessageText(msg.text, searchQuery)}
+                      {renderSpecialText(msg, roomCode, currentUserName, searchQuery)}
                     </div>
                   )}
                   <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-[#8B9BAB] select-none pr-1">
@@ -638,7 +662,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
                   {msg.text && (
                     <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs text-[#FFFFFF] font-sans [overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap">
-                      {renderFormattedMessageText(msg.text, searchQuery)}
+                      {renderSpecialText(msg, roomCode, currentUserName, searchQuery)}
                     </div>
                   )}
 
@@ -676,7 +700,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   ) : (
                     <div className="mt-2 text-xs text-[#8B9BAB]" aria-live="polite">Loading attachment…</div>
                   )}
-                  {msg.text && <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs sm:text-sm whitespace-pre-wrap">{renderFormattedMessageText(msg.text, searchQuery)}</div>}
+                  {msg.text && <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs sm:text-sm whitespace-pre-wrap">{renderSpecialText(msg, roomCode, currentUserName, searchQuery)}</div>}
                 </div>
               ) : isFile && attachment ? (
                 /* Encrypted File Attachment Card */
@@ -737,7 +761,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   {/* Caption */}
                   {msg.text && (
                     <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs sm:text-sm text-[#FFFFFF] [overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap selection:bg-[#3390EC]/30">
-                      {renderFormattedMessageText(msg.text, searchQuery)}
+                      {renderSpecialText(msg, roomCode, currentUserName, searchQuery)}
                     </div>
                   )}
 
@@ -772,30 +796,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         }`
                   }`}
                 >
-                  {/* Quoted Reply Preview (if message is a reply) */}
-                  {msg.replyTo && (
-                    <div
-                      role="button" tabIndex={0} aria-label="Jump to replied message"
-                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); scrollToMessage(msg.replyTo!.messageId || msg.replyTo!.id); } }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        scrollToMessage(msg.replyTo!.messageId || msg.replyTo!.id);
-                      }}
-                      className={`mb-2 p-2 rounded-lg text-xs border-l-2 border-l-[#3390EC] border border-[#242F3D] cursor-pointer hover:bg-[#202B36] transition-colors max-w-full ${
-                        isOwn ? 'bg-[#182533]' : 'bg-[#0E1621]'
-                      }`}
-                      title="Click to jump to replied message"
-                    >
-                      <div className="flex items-center gap-1 text-[11px] text-[#3390EC] font-semibold mb-0.5">
-                        <CornerDownRight className="w-3 h-3" />
-                        <span>{msg.replyTo.senderName}</span>
-                      </div>
-                      <div className="text-[#8B9BAB] truncate text-[11px]">
-                        {msg.replyTo.snippet || (msg.replyTo.fileName ? `[File] ${msg.replyTo.fileName}` : '[Media]')}
-                      </div>
-                    </div>
-                  )}
-
                   {!isConsecutive && !emojiOnly && (isChannel || !isOwn) && (
                     <div className="tc-sender-name text-[13px] font-medium leading-4 mb-0.5 truncate max-w-full" title={msg.senderName} style={{ '--sender': isChannel ? '#6AB3F3' : senderColor(msg.senderName) } as React.CSSProperties}>{isChannel ? (chatTitle || msg.senderName) : msg.senderName}</div>
                   )}
