@@ -23,6 +23,13 @@ interface Account { username: string; salt: string; hash: string; createdAt: num
 // platform maximum; compensated by 10-char minimum + auth rate limit.
 export const PBKDF2_ITERATIONS = 100_000;
 export const SESSION_TTL_MS = 30 * 24 * 3600_000;
+/** Live sessions kept per account (v1.2.52). Minting was uncapped:
+ *  the 20/min/IP auth limit alone allowed ~28,800 new 30-day session
+ *  keys a day for one account in the shared Auth DO, and every
+ *  sessions/revoke endpoint scans the whole session: prefix, so one
+ *  account's growth slowed those endpoints for everyone. 20 devices
+ *  is generous; the oldest session is evicted beyond it. */
+export const MAX_SESSIONS_PER_USER = 20;
 
 const enc = new TextEncoder();
 function b64(bytes: Uint8Array): string {
@@ -1573,7 +1580,36 @@ export class AuthDurableObject {
   private async makeToken(username: string): Promise<string> {
     const token = b64(crypto.getRandomValues(new Uint8Array(24)));
     const now = Date.now();
-    await this.state.storage.put(await sessionStorageKey(token), { username, createdAt: now, expiresAt: now + SESSION_TTL_MS });
+    const key = await sessionStorageKey(token);
+    await this.state.storage.put(key, { username, createdAt: now, expiresAt: now + SESSION_TTL_MS });
+    // Per-account cap via a small index of session keys (oldest
+    // first). Serialized per account so parallel logins cannot each
+    // read a stale index and overshoot. Index entries whose session
+    // is gone/expired (logout, revoke, password change) are dropped
+    // here, so dead sessions never evict live ones early. Sessions
+    // minted before the index existed are not listed and simply
+    // expire on their TTL; every new mint is bounded from now on.
+    const indexKey = `session-index:${username.toLowerCase()}`;
+    await this.enqueue(indexKey, async () => {
+      const raw = await this.state.storage.get<unknown>(indexKey);
+      const listed = Array.isArray(raw)
+        ? [...new Set(raw.filter((k): k is string => typeof k === 'string' && k.startsWith('session:') && k !== key))].slice(-64)
+        : [];
+      const live: string[] = [];
+      for (const k of listed) {
+        const sess = await this.state.storage.get<{ expiresAt?: number; createdAt?: number }>(k);
+        if (!sess) continue;
+        const expiresAt = sess.expiresAt ?? ((sess.createdAt || 0) + SESSION_TTL_MS);
+        if (Date.now() > expiresAt) { await this.state.storage.delete(k); continue; }
+        live.push(k);
+      }
+      live.push(key);
+      while (live.length > MAX_SESSIONS_PER_USER) {
+        const oldest = live.shift() as string;
+        await this.state.storage.delete(oldest);
+      }
+      await this.state.storage.put(indexKey, live);
+    });
     return token;
   }
 
