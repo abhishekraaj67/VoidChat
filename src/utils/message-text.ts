@@ -102,6 +102,17 @@ export function buildForward(
   if (!body.trim() || body.length > MAX_MESSAGE_UNITS) return null;
   return { forwardedFrom: from, body };
 }
+/** Quote snippet for a reply: visible body only — silent/forward
+ *  markers stripped, poll keeps its question, sticker/GIF keep the
+ *  emoji, so a quote never shows raw [[...]] markers. */
+export function replySnippet(text: string, forwardedFrom?: ForwardedFrom): string {
+  let body = displayParts(text || '', forwardedFrom).body.trim();
+  const poll = body.match(/^\[\[POLL:[A-Za-z0-9_-]{1,64}\]\]\s?([\s\S]*)$/);
+  if (poll) body = poll[1].trim() || 'Poll';
+  const sticker = body.match(/^\[\[(?:STICKER|GIF)\]\]([\s\S]+)$/);
+  if (sticker) body = sticker[1].trim();
+  return truncateToBoundary(body, 160);
+}
 export function buildSilent(text: string): string | null {
   const out = SILENT_PREFIX + text;
   return out.length <= MAX_MESSAGE_UNITS ? out : null;
