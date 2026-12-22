@@ -24,7 +24,7 @@ describe('v1.2.50 open-at-latest + reply disarms schedule', () => {
     expect(src).toContain("const behavior = pinToBottomRef.current ? 'auto' : 'smooth';");
     expect(src).toContain('requestAnimationFrame');
     // user scroll-up releases; programmatic moves only go down
-    expect(src).toContain('el.scrollTop < lastScrollTopRef.current - 4 && distance > 160');
+    expect(src).toContain('maxScrollTopRef.current - el.scrollTop > 4 && distance > 160');
     // search-match and quote jumps release the pin too
     expect(src.match(/pinToBottomRef\.current = false;/g)?.length).toBeGreaterThanOrEqual(3);
     // scroll-to-latest button re-pins
@@ -40,10 +40,10 @@ describe('v1.2.50 open-at-latest + reply disarms schedule', () => {
   });
 
   it('version 1.2.50 synced with update log entry', () => {
-    expect(read('src/version.ts')).toContain("'1.2.51'");
-    expect(read('package.json')).toContain('"version": "1.2.51"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.51');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.51'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.51"');
+    expect(read('src/version.ts')).toContain("'1.2.52'");
+    expect(read('package.json')).toContain('"version": "1.2.52"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.52');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.52'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.52"');
   });
 });
