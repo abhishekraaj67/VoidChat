@@ -286,7 +286,17 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   }, [filteredTimeline, previewKey, displayName, participantId]);
   useEffect(() => {
     if (!previewKey || !displayName) return;
-    const onVisible = () => { if (!document.hidden) clearInboxUnread(displayName, previewKey); };
+    const onVisible = () => {
+      if (document.hidden) return;
+      clearInboxUnread(displayName, previewKey);
+      // Messages read after returning to the tab must also clear the
+      // server marker, else other devices keep the unread badge.
+      const ts = previewLastTimeRef.current;
+      if (ts > readMarkerSentRef.current) {
+        readMarkerSentRef.current = ts;
+        markChatRead(previewKey, ts).catch(() => { readMarkerSentRef.current = 0; });
+      }
+    };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [previewKey, displayName]);
