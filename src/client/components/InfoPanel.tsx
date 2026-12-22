@@ -82,6 +82,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.52',
+    date: '22 December 2026',
+    notes: [
+      'Reading old messages: slowly scrolling up no longer leaves the chat pinned to the bottom, so typing or a reaction cannot yank you back down',
+      'Composer: Silent now applies to stickers and GIFs too, and turns off with a clear note for polls, voice notes and edits — your next typed message no longer goes silent by surprise',
+      'Security: live sessions are capped at 20 per account (oldest signs out) so session storage cannot grow without bound',
+    ],
+  },
+  {
     version: '1.2.51',
     date: '22 December 2026',
     notes: [

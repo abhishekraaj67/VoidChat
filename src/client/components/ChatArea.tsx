@@ -207,7 +207,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   // timeline update (history page, typing, pins). Pin to the
   // bottom instantly on open/switch until the user scrolls up.
   const pinToBottomRef = useRef(true);
-  const lastScrollTopRef = useRef(0);
+  // Highest scrollTop seen since the pin armed. Unpin must measure
+  // CUMULATIVE upward travel from here: comparing consecutive scroll
+  // events missed slow drags/trackpad tails (<=4px per event), so the
+  // pin stayed armed deep in history and the next typing/reaction
+  // yanked the reader to the bottom (v1.2.52).
+  const maxScrollTopRef = useRef(0);
   // Last timeline message id seen by the auto-scroll effect: only a
   // NEW own message may re-pin. Without this, peer typing toggling
   // (or a reaction/edit/prepend) re-ran the effect with the last
@@ -216,7 +221,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   useEffect(() => {
     pinToBottomRef.current = true;
     nearBottomRef.current = true;
-    lastScrollTopRef.current = 0;
+    maxScrollTopRef.current = 0;
     prevLastIdRef.current = null;
     setShowScrollDown(false);
   }, [roomCode]);
@@ -377,10 +382,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           // open-chat pin; programmatic pinning only ever moves
           // scrollTop down, and older-page prepends shift it down
           // too, so neither can unpin by accident.
-          if (el.scrollTop < lastScrollTopRef.current - 4 && distance > 160) {
+          if (el.scrollTop > maxScrollTopRef.current) maxScrollTopRef.current = el.scrollTop;
+          if (maxScrollTopRef.current - el.scrollTop > 4 && distance > 160) {
             pinToBottomRef.current = false;
           }
-          lastScrollTopRef.current = el.scrollTop;
           nearBottomRef.current = distance < 160;
           setShowScrollDown(distance > 320);
           if (el.scrollTop < 120 && hasMoreHistory && !loadingOlderHistory) {
