@@ -142,6 +142,18 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       setScheduledNote('Replies cannot be scheduled yet — schedule off, this reply will send now.');
     }
   }, [replyingTo, scheduleMin]);
+  // Same trap via instant sends (v1.2.51): sticker/GIF/poll/voice send
+  // immediately and cannot be scheduled, so an armed schedule must be
+  // disarmed loudly or it silently captures the NEXT typed message.
+  // Ref-backed: the voice onstop closure may predate the latest render.
+  const scheduleMinRef = useRef(0); scheduleMinRef.current = scheduleMin;
+  const disarmScheduleFor = (kind: string) => {
+    if (scheduleMinRef.current > 0) {
+      scheduleMinRef.current = 0;
+      setScheduleMin(0);
+      setScheduledNote(`${kind} cannot be scheduled — schedule off, this will send now.`);
+    }
+  };
   const sendRef = useRef(onSendMessage); sendRef.current = onSendMessage;
   const schedBusyRef = useRef(false);
   const disabledRef = useRef(disabled); disabledRef.current = disabled;
@@ -602,6 +614,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         const reader = new FileReader();
         reader.onloadend = () => {
           if (typeof reader.result !== 'string') return;
+          disarmScheduleFor('Voice notes');
           onSendMessage(
             '',
             {
@@ -854,13 +867,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             {panel === 'sticker' && <div className="grid grid-cols-6 gap-2 text-5xl">
               {['😀','😂','❤️','🔥','🎉','👍','😎','🙏','💯','🚀','⭐','👏'].map((e) => (
                 <button key={e} type="button" disabled={disabled} className="cursor-pointer hover:scale-110 transition-transform disabled:opacity-40 disabled:cursor-not-allowed" title="Send sticker"
-                  onClick={() => { if (!disabled) { onSendMessage(`[[STICKER]]${e}`); setPanel(null); } }}>{e}</button>))}
+                  onClick={() => { if (!disabled) { disarmScheduleFor('Stickers'); onSendMessage(`[[STICKER]]${e}`); setPanel(null); } }}>{e}</button>))}
             </div>}
             {panel === 'gif' && <div>
               <div className="grid grid-cols-6 gap-2 text-5xl">
               {['🎉','🔥','👏','😂','🚀','❤️','⭐','🎵','⚽','🌈','💃','🕺'].map((e) => (
                 <button key={e} type="button" disabled={disabled} className="cursor-pointer animate-bounce disabled:opacity-40 disabled:cursor-not-allowed" title="Send GIF"
-                  onClick={() => { if (!disabled) { onSendMessage(`[[GIF]]${e}`); setPanel(null); } }}>{e}</button>))}
+                  onClick={() => { if (!disabled) { disarmScheduleFor('GIFs'); onSendMessage(`[[GIF]]${e}`); setPanel(null); } }}>{e}</button>))}
               </div>
               <div className="text-[11px] text-[#8B9BAB] mt-1">Built-in animated GIF set (free, no external pack)</div>
             </div>}
@@ -869,7 +882,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               <textarea value={pollOpts} onChange={(e) => { setPollOpts(e.target.value); setPollError(''); }} placeholder={'Options, one per line (2-10)'} aria-label="Poll options, one per line" rows={3} className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
               {pollError && <p role="alert" className="text-xs text-rose-300">{pollError}</p>}
               <button type="button" disabled={disabled} className="bg-[#3390EC] rounded-full px-4 py-1.5 text-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                onClick={() => { const opts = pollOpts.split('\n').map((o) => o.trim()).filter(Boolean); if (disabled) return; if (!pollQ.trim()) { setPollError('Add a question first.'); return; } if (opts.length < 2) { setPollError('Add at least 2 options, one per line.'); return; } if (opts.length > 10) { setPollError('A poll can have at most 10 options.'); return; } if (opts.some((o) => o.length > 80)) { setPollError('Each poll option can be at most 80 characters.'); return; } if (!onCreatePoll) { setPollError('Polls are not available in this chat.'); return; } void Promise.resolve(onCreatePoll(pollQ.trim(), opts)).then((ok) => { if (ok === false) { setPollError('Poll could not be created — your question and options are still here, try again.'); } else { setPollQ(''); setPollOpts(''); setPollError(''); setPanel(null); } }); }}>Create poll</button>
+                onClick={() => { const opts = pollOpts.split('\n').map((o) => o.trim()).filter(Boolean); if (disabled) return; if (!pollQ.trim()) { setPollError('Add a question first.'); return; } if (opts.length < 2) { setPollError('Add at least 2 options, one per line.'); return; } if (opts.length > 10) { setPollError('A poll can have at most 10 options.'); return; } if (opts.some((o) => o.length > 80)) { setPollError('Each poll option can be at most 80 characters.'); return; } if (!onCreatePoll) { setPollError('Polls are not available in this chat.'); return; } void Promise.resolve(onCreatePoll(pollQ.trim(), opts)).then((ok) => { if (ok === false) { setPollError('Poll could not be created — your question and options are still here, try again.'); } else { disarmScheduleFor('Polls'); setPollQ(''); setPollOpts(''); setPollError(''); setPanel(null); } }); }}>Create poll</button>
             </div>}
           </div>
         )}
