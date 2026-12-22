@@ -321,7 +321,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode]);
   useEffect(() => {
-    if (!roomCode || editingMessage) return;
+    // Parent-side edit cancel flips editingMessage to null while the
+    // composer still holds the edit text; the restore effect below
+    // puts the draft back, so never persist the edit text as draft.
+    if (!roomCode || editingMessage || draftBeforeEditRef.current !== null) return;
     try {
       if (text) sessionStorage.setItem(`voidchat-draft:${roomCode}`, text);
       else sessionStorage.removeItem(`voidchat-draft:${roomCode}`);
@@ -349,6 +352,20 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     setText(draftBeforeEditRef.current ?? '');
     draftBeforeEditRef.current = null;
   };
+
+  // Edit exit is single-owner here: the parent also cancels editing
+  // directly (Reply tap, page Escape, history clear/delete) without
+  // restoring, which destroyed the pre-edit draft and left the edit
+  // text in the composer to be sent as a new message. Any transition
+  // to no-edit restores the draft; save/banner/Esc already restored
+  // (ref null), so this is a no-op for them.
+  const prevEditingRef = useRef(editingMessage);
+  useEffect(() => {
+    const was = prevEditingRef.current;
+    prevEditingRef.current = editingMessage;
+    if (was && !editingMessage && draftBeforeEditRef.current !== null) restoreDraft();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingMessage]);
 
   // Focus textarea when replying
   useEffect(() => {

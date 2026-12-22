@@ -82,6 +82,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.54',
+    date: '22 December 2026',
+    notes: [
+      'Composer: cancelling an edit by tapping Reply or pressing Escape now brings your typed draft back instead of leaving the old message text in the box',
+      'Settings: typing while a profile save is in flight is no longer silently discarded — you are told to save again',
+      'Security: user/group/channel/story/session lists and opening personal chats are now rate-limited, so one account cannot loop them to slow the app or spam chat lists',
+    ],
+  },
+  {
     version: '1.2.53',
     date: '22 December 2026',
     notes: [

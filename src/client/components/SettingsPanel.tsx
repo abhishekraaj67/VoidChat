@@ -17,6 +17,8 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const trapRef = useFocusTrap<HTMLDivElement>();
   const [section, setSection] = useState<SettingsSection>('menu');
   const [profile, setProfile] = useState<Profile | null>(null);
+  const profileRef = useRef<Profile | null>(null);
+  profileRef.current = profile;
   const [sessions, setSessions] = useState<Array<{ id: string; createdAt: number; current?: boolean }>>([]);
   const [secret, setSecret] = useState('');
   const [code, setCode] = useState('');
@@ -99,8 +101,13 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     try {
       await updateProfile({ displayName: profile.displayName, bio: profile.bio, photo: profile.photo, privacy: profile.privacy });
       baselineRef.current = profileDraftOf(profile);
-      dirtyRef.current = false;
-      setNote('Saved ✓');
+      // Inputs stay enabled during the save: typing done while the
+      // request was in flight was not sent, so recompute dirtiness
+      // against the current profile instead of forcing clean (which
+      // silently discarded those edits on close).
+      const stillDirty = profileRef.current ? isProfileDirty(baselineRef.current, profileRef.current) : false;
+      dirtyRef.current = stillDirty;
+      setNote(stillDirty ? 'Saved — newer changes are not saved yet, press Save again.' : 'Saved ✓');
     } catch (err) {
       setNote(err instanceof Error ? `Not saved: ${err.message}` : 'Not saved — check your connection and try again.');
     } finally { setSaving(false); }
