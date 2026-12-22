@@ -131,6 +131,15 @@ export const roomInfoLimiter = new SlidingWindowRateLimiter({
   maxRequests: 90,
 });
 
+// GET /api/inbox fans out to ~85 Durable Object fetches per request
+// (account registry + up to 80 room history reads), so it gets its own
+// per-account budget: the client refreshes at most once per 3s per tab,
+// 30/min leaves room for several tabs/devices while bounding abuse.
+export const inboxLimiter = new SlidingWindowRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 30,
+});
+
 export const authLimiter = new SlidingWindowRateLimiter({
   windowMs: 5 * 60 * 1000,
   maxRequests: 20, // login/signup attempts per 5 min per IP (fallback; native binding preferred)

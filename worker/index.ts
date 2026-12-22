@@ -8,7 +8,7 @@ import { Env } from './types.ts';
 import { RoomDurableObject } from './room-do.ts';
 import { AuthDurableObject } from './auth-do.ts';
 import { generateRoomCode, normalizeRoomCode, isValidRoomCode } from '../src/utils/room-code.ts';
-import { roomCreationLimiter, joinAttemptLimiter, roomInfoLimiter, authLimiter } from './rate-limit.ts';
+import { roomCreationLimiter, joinAttemptLimiter, roomInfoLimiter, authLimiter, inboxLimiter } from './rate-limit.ts';
 import { isRoomMode, maxParticipantsForMode, RoomMode } from '../src/types/protocol.ts';
 
 export { RoomDurableObject, AuthDurableObject };
@@ -482,6 +482,16 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const auth = await verifyAuth(request, env);
       if (!auth) return unauthorized(headers);
       const me = auth.username.toLowerCase();
+      // Per-account budget (v1.2.53): one summary read fans out to the
+      // account registry plus up to 80 room history reads, so an
+      // authenticated loop could amplify ~85 DO fetches per request
+      // without bound. Keyed by account, not IP, so shared NATs are
+      // unaffected; the client treats 429 as "keep local previews".
+      const inboxAllowed = await rateAllowed(env.INBOX_LIMITER ?? env.RATE_LIMIT, `inbox:${me}`, inboxLimiter);
+      if (!inboxAllowed) {
+        headers.set('Retry-After', '60');
+        return new Response(JSON.stringify({ error: 'Too many requests. Please wait a moment.' }), { status: 429, headers });
+      }
       const blocked = new Set((auth.blocked || []).map((u) => u.toLowerCase()));
       const accounts = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
       const authHeaders = { Authorization: request.headers.get('Authorization') || '', Cookie: request.headers.get('Cookie') || '' };
