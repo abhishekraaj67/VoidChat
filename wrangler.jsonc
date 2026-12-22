@@ -55,7 +55,9 @@
   "ratelimits": [
     { "name": "AUTH_LIMITER", "namespace_id": "21001", "simple": { "limit": 20, "period": 60 } },
     { "name": "ROOM_LIMITER", "namespace_id": "21002", "simple": { "limit": 60, "period": 60 } },
-    { "name": "INBOX_LIMITER", "namespace_id": "21003", "simple": { "limit": 30, "period": 60 } }
+    { "name": "INBOX_LIMITER", "namespace_id": "21003", "simple": { "limit": 30, "period": 60 } },
+    { "name": "DISCOVERY_LIMITER", "namespace_id": "21004", "simple": { "limit": 90, "period": 60 } },
+    { "name": "PERSONAL_LIMITER", "namespace_id": "21005", "simple": { "limit": 60, "period": 60 } }
   ],
   "observability": {
     "enabled": true
