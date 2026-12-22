@@ -21,7 +21,7 @@ import {
   maxParticipantsForMode,
 } from '../src/types/protocol.ts';
 import { validateClientMessage, validateStoredAttachment } from './validation.ts';
-import { buildForward, hasTypedForwardMarker, hasTypedPollMarker, normalizeForwardedFrom, parsePrefixes, sanitizeForwardedFrom } from '../src/utils/message-text.ts';
+import { buildForward, hasTypedForwardMarker, hasTypedPollMarker, normalizeForwardedFrom, parsePrefixes, replySnippet, sanitizeForwardedFrom } from '../src/utils/message-text.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 import { DurableObjectState } from './types.ts';
 import { ensureDataEpoch } from './data-epoch.ts';
@@ -63,6 +63,7 @@ interface ParticipantSession {
   ws: CFWebSocket | WebSocket;
   rateLimiter: SlidingWindowRateLimiter;
   lastTypingBroadcast: number;
+  keyExchangeAt: number[];
   lastTypingStopBroadcast: number;
   lastSeenAt: number;
 }
@@ -468,6 +469,7 @@ export class RoomDurableObject {
           e.deletedAt = Date.now();
           e.plainText = null;
           e.forwardedFrom = null;
+          e.replyTo = null;
           e.attachment = null;
           e.iv = null;
           e.ciphertext = null;
@@ -532,8 +534,26 @@ export class RoomDurableObject {
     username: string,
     messageId: string,
     apply: (e: Record<string, unknown>) => boolean,
+    pinCap = false,
   ): Promise<{ status: number; error?: string; changed: boolean; isPinned: boolean; reactions: Record<string, string[]> }> {
     return this.enqueueWrite(async () => {
+      if (pinCap) {
+        // /pinned returns the last 100; pinning past that silently
+        // hid the oldest pin while isPinned stayed true. Cap inside
+        // the write queue so concurrent pins cannot both pass.
+        const seen = new Set<string>(); let pinnedCount = 0; let targetPinned = false;
+        for (const e of await this.readChatlog()) {
+          const id = String(e.messageId ?? '');
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          if (e.deleted === true || e.isPinned !== true) continue;
+          pinnedCount += 1;
+          if (id === messageId) targetPinned = true;
+        }
+        if (!targetPinned && pinnedCount >= 100) {
+          return { status: 429, error: 'Pin limit reached (100) — unpin something first', changed: false, isPinned: false, reactions: {} };
+        }
+      }
       let found = false;
       let deleted = false;
       let changed = false;
@@ -1027,7 +1047,7 @@ export class RoomDurableObject {
       const senderName = (request.headers.get('X-Username') || '').slice(0, 60);
       if (!senderName) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
       if (!this.userAllowed(senderName)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
-      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown; attachment?: unknown; isVoiceNote?: unknown; voiceDurationSec?: unknown; forwardedFrom?: unknown; isViewOnce?: unknown };
+      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown; attachment?: unknown; isVoiceNote?: unknown; voiceDurationSec?: unknown; forwardedFrom?: unknown; isViewOnce?: unknown; replyToId?: unknown };
       // Stored chats keep media in history, so view-once cannot be
       // honoured here. Reject loudly: silently storing a permanent
       // copy of a photo the sender marked view-once is a privacy lie.
@@ -1076,6 +1096,30 @@ export class RoomDurableObject {
         const v = validateStoredAttachment(att);
         if (!v.ok) return new Response(JSON.stringify({ error: v.error }), { status: v.status, headers: { 'Content-Type': 'application/json' } });
         attChecked = v;
+      }
+      // Reply quote (v1.2.56): client names only the source message
+      // in THIS room; sender/snippet are derived server-side from
+      // the stored entry (forward anti-spoof pattern), so a quote
+      // cannot be faked. Before, stored posts dropped replyTo
+      // entirely — only the sender's optimistic bubble showed it.
+      // Unknown/deleted source = post without a quote, never a
+      // failed send for a message deleted a second ago.
+      let replyTo: { id: string; messageId: string; senderName: string; snippet: string; isFile: boolean; fileName?: string } | null = null;
+      if (b.replyToId !== undefined && b.replyToId !== null && b.replyToId !== '') {
+        if (typeof b.replyToId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(b.replyToId)) {
+          return new Response(JSON.stringify({ error: 'Invalid reply target' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+        }
+        const src = (await this.readChatlog()).find((e) => String(e.messageId) === b.replyToId && e.deleted !== true && this.epochOf(e) >= this.historyEpoch);
+        if (src) {
+          const srcAtt = (src.attachment && typeof src.attachment === 'object') ? src.attachment as { name?: unknown } : null;
+          const fileName = srcAtt && typeof srcAtt.name === 'string' ? srcAtt.name.slice(0, 180) : undefined;
+          replyTo = {
+            id: b.replyToId, messageId: b.replyToId,
+            senderName: (typeof src.senderName === 'string' && src.senderName ? src.senderName : 'Unknown').slice(0, 60),
+            snippet: replySnippet(typeof src.plainText === 'string' ? src.plainText : '', normalizeForwardedFrom(src.forwardedFrom)) || (fileName ? `[File] ${fileName}` : '[Media]'),
+            isFile: Boolean(srcAtt), fileName,
+          };
+        }
       }
       const attData = att && attChecked && typeof att.dataUrl === 'string' ? att.dataUrl : null;
       if (!text && !attData) {
@@ -1128,6 +1172,7 @@ export class RoomDurableObject {
           // Always stamped (string|null) on new entries: absence of the
           // key is exactly how clients recognize legacy prefix entries.
           forwardedFrom,
+          replyTo,
           attachment: attachmentMeta,
           isVoiceNote: b.isVoiceNote === true,
           voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined,
@@ -1142,8 +1187,8 @@ export class RoomDurableObject {
         if (attachmentMeta) for (let i = 0; i < attachmentMeta.chunks; i += 1) await this.state.storage.delete(`att:${attachmentMeta.ref}:${i}`);
         return new Response(JSON.stringify({ ok: true, messageId, duplicate: true }), { headers: { 'Content-Type': 'application/json' } });
       }
-      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, forwardedFrom, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined, expiresAt: this.expiresAt(), historyEpoch: postEpoch });
-      return new Response(JSON.stringify({ ok: true, messageId, timestamp, attachment: attachmentMeta, historyEpoch: postEpoch, forwardedFrom }), { headers: { 'Content-Type': 'application/json' } });
+      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, forwardedFrom, replyTo, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined, expiresAt: this.expiresAt(), historyEpoch: postEpoch });
+      return new Response(JSON.stringify({ ok: true, messageId, timestamp, attachment: attachmentMeta, historyEpoch: postEpoch, forwardedFrom, replyTo }), { headers: { 'Content-Type': 'application/json' } });
     }
 
 
@@ -1256,7 +1301,7 @@ export class RoomDurableObject {
           return true;
         };
       }
-      const result = await this.mutateStoredMeta(username, messageId, apply);
+      const result = await this.mutateStoredMeta(username, messageId, apply, url.pathname === '/pin' && b.isPinned === true);
       if (result.status !== 200) {
         return new Response(JSON.stringify({ error: result.error || 'Could not update message' }), { status: result.status, headers: { 'Content-Type': 'application/json' } });
       }
@@ -1568,6 +1613,7 @@ export class RoomDurableObject {
           maxRequests: 30 * (maxParticipantsForMode(this.mode) - 1),
         }),
         lastTypingBroadcast: 0,
+        keyExchangeAt: [],
         lastTypingStopBroadcast: 0,
         lastSeenAt: Math.max(att.lastSeenAt, autoTs),
       });
@@ -1894,6 +1940,7 @@ export class RoomDurableObject {
             maxRequests: 30 * (maxParticipantsForMode(this.mode) - 1),
           }),
           lastTypingBroadcast: 0,
+          keyExchangeAt: [],
           lastTypingStopBroadcast: 0,
           lastSeenAt: Date.now(),
         };
@@ -1944,6 +1991,19 @@ export class RoomDurableObject {
           return false;
         }
         if (session.verifiedUsername && await this.personalBlockState(session.verifiedUsername) !== 'clear') return false;
+        // Key exchange was the one WS frame with no budget: a joined
+        // member could loop it to flood every peer and, via
+        // touchActivity, keep an ephemeral room alive forever (ping
+        // deliberately does not reset expiry). Cap 30/10s per socket
+        // (a full group join exchanges far fewer) and do not count
+        // key exchange as room activity.
+        const kxNow = Date.now();
+        session.keyExchangeAt = session.keyExchangeAt.filter((t) => kxNow - t < 10_000);
+        if (session.keyExchangeAt.length >= 30) {
+          this.sendTo(ws, { type: 'error', code: 'RATE_LIMITED', message: 'Key exchange rate limit exceeded. Please wait a moment.' });
+          return false;
+        }
+        session.keyExchangeAt.push(kxNow);
 
         const keyFrame: ServerMessage = {
           type: 'key-exchange',
@@ -1967,7 +2027,6 @@ export class RoomDurableObject {
         } else {
           this.broadcastExcept(ws, keyFrame);
         }
-        await this.touchActivity();
         return true;
       }
 

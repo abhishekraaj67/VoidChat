@@ -355,7 +355,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       // the shared Auth DO; cap them per session (hashed cookie, so
       // shared NATs keep separate budgets; rotating fake cookies
       // gains nothing — the DO rejects them before any scan).
-      const isDiscoveryRead = request.method === 'GET' && ['/api/users', '/api/groups', '/api/channels', '/api/stories', '/api/sessions'].includes(url.pathname);
+      const isDiscoveryRead = request.method === 'GET' && ['/api/users', '/api/groups', '/api/channels', '/api/stories', '/api/sessions', '/api/groups/invite'].includes(url.pathname);
       if (isDiscoveryRead || (url.pathname === '/api/sessions/revoke' && request.method === 'POST')) {
         const cookieToken = /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '';
         let discoveryKey = `discovery:ip:${clientIp}`;
@@ -464,6 +464,14 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       applySecurityHeaders(headers, effectiveCorsOrigin);
       const auth = await verifyAuth(request, env);
       if (!auth) return unauthorized(headers);
+      // Per-account budget (v1.2.56): group/channel open fans out to
+      // room-access + info (+init) DO fetches and was the last
+      // uncapped open path (personal/inbox/discovery already are).
+      const openAllowed = await rateAllowed(env.PERSONAL_LIMITER ?? env.RATE_LIMIT, `open:${auth.username.toLowerCase()}`, personalLimiter);
+      if (!openAllowed) {
+        headers.set('Retry-After', '60');
+        return new Response(JSON.stringify({ error: 'Too many chats opened. Please wait a moment.' }), { status: 429, headers });
+      }
       const openRaw = await readBodyCapped(request, 16 * 1024);
       if (openRaw === null) return tooLarge(headers);
       let b: { roomCode?: unknown } = {};
@@ -613,6 +621,11 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const auth = await verifyAuth(request, env);
       if (!auth) return unauthorized(headers);
       const me = auth.username.toLowerCase();
+      const previewAllowed = await rateAllowed(env.PERSONAL_LIMITER ?? env.RATE_LIMIT, `saved-preview:${me}`, personalLimiter);
+      if (!previewAllowed) {
+        headers.set('Retry-After', '60');
+        return new Response(JSON.stringify({ error: 'Too many requests. Please wait a moment.' }), { status: 429, headers });
+      }
       const roomCode = await hashRoomCode('S', `saved:${me}`);
       const stub = roomsNs(env).get(roomsNs(env).idFromName(roomCode));
       const hist = await stub.fetch(new Request('https://do/history?limit=20', {
@@ -630,6 +643,12 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const auth = await verifyAuth(request, env);
       if (!auth) return unauthorized(headers);
       const me = auth.username.toLowerCase();
+      // Saved open touches the room init write path on every call.
+      const savedAllowed = await rateAllowed(env.PERSONAL_LIMITER ?? env.RATE_LIMIT, `saved:${me}`, personalLimiter);
+      if (!savedAllowed) {
+        headers.set('Retry-After', '60');
+        return new Response(JSON.stringify({ error: 'Too many chats opened. Please wait a moment.' }), { status: 429, headers });
+      }
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`saved:${me}`));
       const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
       const roomCode = `S${hex.slice(0, 11)}`;
