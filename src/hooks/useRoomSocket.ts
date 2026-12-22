@@ -43,6 +43,7 @@ import {
   formatTtlLabel,
   randomId,
   sanitizeAttachment,
+  sanitizeReply,
   sanitizeInnerPayload,
 } from './payload-sanitize.ts';
 
@@ -190,6 +191,7 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
         voiceDurationSec: isNum(raw.voiceDurationSec) ? raw.voiceDurationSec : undefined,
         historyEpoch: epochField(raw.historyEpoch),
         forwardedFrom: normalizeForwardedFrom(raw.forwardedFrom),
+        replyTo: sanitizeReply(raw.replyTo) ?? null,
       };
     case 'stored-message-update':
       if (!isStr(raw.messageId, 128) || !isStr(raw.senderName, 64)) return null;
@@ -1472,6 +1474,7 @@ export function useRoomSocket({
             pendingAttachment: frame.attachment || undefined,
             historyEpoch: frame.historyEpoch ?? historyEpochRef.current ?? undefined,
             forwardedFrom: frame.forwardedFrom,
+            replyTo: frame.replyTo ?? undefined,
           };
           updateTimeline((prev) => [...prev, baseItem].sort((a, b) => a.timestamp - b.timestamp));
           if (frame.attachment) loadStoredAttachment(frame.messageId, frame.attachment, roomCode);
@@ -1834,6 +1837,7 @@ export function useRoomSocket({
         isPinned: m.deleted ? false : m.isPinned === true,
         historyEpoch: m.historyEpoch ?? pageEpoch,
         forwardedFrom: m.deleted ? null : m.forwardedFrom,
+        replyTo: m.deleted ? undefined : sanitizeReply(m.replyTo),
       }));
     if (fresh.length > 0) {
       updateTimeline((prev) => [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp));
@@ -1990,7 +1994,7 @@ export function useRoomSocket({
           replyTo, reactions: {}, recipientIds: [], deliveredBy: [], readBy: [], failedRecipientIds: [],
         }]);
         try {
-          await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: displayName, text: trimmed, timestamp, attachment: file, isVoiceNote: Boolean(isVoiceNote), voiceDurationSec });
+          await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: displayName, text: trimmed, timestamp, attachment: file, isVoiceNote: Boolean(isVoiceNote), voiceDurationSec, replyToId: replyTo?.messageId || replyTo?.id });
           updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? { ...i, status: 'sent' as const } : i));
           return true;
         } catch {
@@ -2095,7 +2099,7 @@ export function useRoomSocket({
         // the same messageId (/post dedupes server-side).
         updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? { ...i, status: 'sending' as const } : i));
         try {
-          await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: message.senderName, text: message.text || '', timestamp: message.timestamp, attachment: message.attachment, isVoiceNote: message.isVoiceNote, voiceDurationSec: message.voiceDurationSec });
+          await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: message.senderName, text: message.text || '', timestamp: message.timestamp, attachment: message.attachment, isVoiceNote: message.isVoiceNote, voiceDurationSec: message.voiceDurationSec, replyToId: message.replyTo?.messageId || message.replyTo?.id });
           updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? { ...i, status: 'sent' as const, failedRecipientIds: [] } : i));
           return true;
         } catch {
