@@ -153,6 +153,9 @@ export type ServerMessage =
       /** Structured forward origin: string = forwarded from that name,
           null = new-era non-forward, absent = legacy (prefix in text). */
       forwardedFrom?: string | null;
+      /** Server-derived reply quote (v1.2.56): sender/snippet read
+          from the source message in this room, never client-claimed. */
+      replyTo?: ReplyReference | null;
     }
   | {
       /** Stored delete/edit applied server-side, broadcast live. */
