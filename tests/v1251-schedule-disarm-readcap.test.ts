@@ -25,8 +25,8 @@ describe('v1.2.51 schedule disarm + read-marker cap', () => {
   it('every instant-send path disarms an armed schedule loudly', () => {
     const src = read('src/client/components/MessageInput.tsx');
     expect(src).toContain('const disarmScheduleFor = (kind: string)');
-    expect(src).toContain("disarmScheduleFor('Stickers'); onSendMessage(`${consumeSilentPrefix()}[[STICKER]]${e}`)");
-    expect(src).toContain("disarmScheduleFor('GIFs'); onSendMessage(`${consumeSilentPrefix()}[[GIF]]${e}`)");
+    expect(src).toContain("disarmScheduleFor('Stickers'); onSendMessage(`${consumeSilentPrefix()}[[STICKER]]${e}`, undefined, replyingTo || undefined)");
+    expect(src).toContain("disarmScheduleFor('GIFs'); onSendMessage(`${consumeSilentPrefix()}[[GIF]]${e}`, undefined, replyingTo || undefined)");
     expect(src).toContain("disarmScheduleFor('Voice notes')");
     // Poll disarms only on success: a failed poll must not eat the schedule.
     expect(src).toContain("disarmScheduleFor('Polls')");
@@ -57,11 +57,11 @@ describe('v1.2.51 schedule disarm + read-marker cap', () => {
     expect((map.get(`read:alice:${encodeURIComponent('saved')}`) as { ts: number }).ts).toBe(3000);
   });
 
-  it('version is 1.2.54 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.54'");
-    expect(read('package.json')).toContain('"version": "1.2.54"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.54');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.54'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.54"');
+  it('version is 1.2.55 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.55'");
+    expect(read('package.json')).toContain('"version": "1.2.55"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.55');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.55'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.55"');
   });
 });

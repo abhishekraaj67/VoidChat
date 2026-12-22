@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { discoveryLimiter, personalLimiter } from '../worker/rate-limit.ts';
 
-// v1.2.54 fresh-sweep batch:
+// v1.2.55 fresh-sweep batch:
 // 1. Parent-side edit cancel (Reply tap / page Escape / history clear)
 //    bypassed draft restore — pre-edit draft destroyed, edit text left
 //    in the composer to be sent as a new message.
@@ -13,7 +13,7 @@ import { discoveryLimiter, personalLimiter } from '../worker/rate-limit.ts';
 //    registry write) had no rate limit.
 const read = (p: string) => readFileSync(p, 'utf8');
 
-describe('v1.2.54 edit-cancel draft restore', () => {
+describe('v1.2.55 edit-cancel draft restore', () => {
   it('any edit exit restores the pre-edit draft exactly once', () => {
     const src = read('src/client/components/MessageInput.tsx');
     expect(src).toContain('const prevEditingRef = useRef(editingMessage);');
@@ -31,7 +31,7 @@ describe('v1.2.54 edit-cancel draft restore', () => {
   });
 });
 
-describe('v1.2.54 discovery + personal rate limits', () => {
+describe('v1.2.55 discovery + personal rate limits', () => {
   it('fallback limiters cap at 90/min and 60/min per key', () => {
     const t0 = 1_700_000_000_000;
     for (let i = 0; i < 90; i++) expect(discoveryLimiter.check('discovery:alice', t0 + i * 100).allowed).toBe(true);
@@ -72,10 +72,10 @@ describe('v1.2.54 discovery + personal rate limits', () => {
     expect(read('worker/types.ts')).toContain('PERSONAL_LIMITER?: RateLimitBinding;');
   });
 
-  it('version is 1.2.54 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.54'");
-    expect(read('package.json')).toContain('"version": "1.2.54"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.54');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.54'");
+  it('version is 1.2.55 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.55'");
+    expect(read('package.json')).toContain('"version": "1.2.55"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.55');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.55'");
   });
 });

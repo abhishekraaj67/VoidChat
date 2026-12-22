@@ -13,10 +13,10 @@ describe('v1.2.16 reply-quote / pinned jump feedback', () => {
     const r = readFileSync('src/client/pages/ChatRoomPage.tsx', 'utf8');
     expect(r).toContain('Pinned message could not be found in the loaded history');
   });
-  it('version is 1.2.54 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.54'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.54"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.54');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.54'");
+  it('version is 1.2.55 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.55'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.55"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.55');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.55'");
   });
 });
