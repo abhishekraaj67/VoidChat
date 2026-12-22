@@ -80,10 +80,10 @@ describe('v1.2.16 per-key group/channel queues', () => {
     expect(src).toContain('GC stays global-only');
   });
 
-  it('version is 1.2.50 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.50'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.50"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.50');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.50'");
+  it('version is 1.2.51 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.51'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.51"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.51');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.51'");
   });
 });

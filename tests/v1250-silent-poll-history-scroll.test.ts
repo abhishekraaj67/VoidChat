@@ -43,11 +43,11 @@ describe('v1.2.50 silent-poll spoof + history scroll yank', () => {
     // prev id updates before the search early-return
     expect(src.indexOf('prevLastIdRef.current = lastId;')).toBeLessThan(src.indexOf('if (searchQuery) return;'));
   });
-  it('version is 1.2.50 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.50'");
-    expect(read('package.json')).toContain('"version": "1.2.50"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.50');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.50'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.50"');
+  it('version is 1.2.51 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.51'");
+    expect(read('package.json')).toContain('"version": "1.2.51"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.51');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.51'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.51"');
   });
 });
