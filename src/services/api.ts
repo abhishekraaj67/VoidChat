@@ -237,7 +237,7 @@ export function sanitizeReactions(raw: unknown): Record<string, string[]> {
   }
   return out;
 }
-export interface HistoryEntry { messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean; isPinned?: boolean; reactions?: Record<string, string[]>; historyEpoch?: number; forwardedFrom?: string | null }
+export interface HistoryEntry { messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean; isPinned?: boolean; reactions?: Record<string, string[]>; historyEpoch?: number; forwardedFrom?: string | null; replyTo?: { id: string; messageId?: string; senderName: string; snippet?: string; isFile?: boolean; fileName?: string } | null }
 export interface HistoryPage { messages: HistoryEntry[]; hasMore: boolean; nextCursor: string | null; historyEpoch?: number }
 
 /** Stored chat history (word-to-word), newest page first via cursor:
@@ -520,11 +520,11 @@ export async function markChatRead(key: string, ts: number): Promise<void> {
   await apiJson('/api/read-marker', { method: 'POST', body: JSON.stringify({ key, ts }) });
 }
 /** Stored post: channel post/comment or Saved Messages note (no peer needed). */
-export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: { name: string; size: number; type: string; dataUrl: string }; isVoiceNote?: boolean; voiceDurationSec?: number }): Promise<void> {
-  const { messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec } = body;
+export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: { name: string; size: number; type: string; dataUrl: string }; isVoiceNote?: boolean; voiceDurationSec?: number; replyToId?: string }): Promise<void> {
+  const { messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec, replyToId } = body;
   await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/post`, {
     method: 'POST',
-    body: JSON.stringify({ messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec }),
+    body: JSON.stringify({ messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec, replyToId }),
   });
 }
 
