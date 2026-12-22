@@ -664,6 +664,16 @@ export class AuthDurableObject {
       const storageKey = `read:${me.username.toLowerCase()}:${encodeURIComponent(key)}`;
       const prev = await this.state.storage.get<{ ts?: unknown }>(storageKey);
       const prevTs = typeof prev?.ts === 'number' ? prev.ts : 0;
+      // Cap distinct markers per user (v1.2.51): keys are only
+      // shape-validated, so without a bound one account could mint
+      // unlimited permanent entries in the shared Auth DO. 500 matches
+      // the /read-markers read limit; existing markers still update.
+      if (!prev) {
+        const existing = await this.state.storage.list({
+          prefix: `read:${me.username.toLowerCase()}:`, limit: 500,
+        });
+        if (existing.size >= 500) return json({ error: 'Too many read markers' }, 429);
+      }
       // Monotonic: a stale device can never move the marker backwards
       // and resurrect unread badges the user already cleared.
       if (ts > prevTs) await this.state.storage.put(storageKey, { key, ts });
