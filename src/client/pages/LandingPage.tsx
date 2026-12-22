@@ -125,6 +125,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [users, setUsers] = useState<string[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
   const [storyView, setStoryView] = useState<Story | null>(null);
+  const storyViewIdRef = useRef<string | null>(null);
+  useEffect(() => { storyViewIdRef.current = storyView?.id ?? null; }, [storyView]);
   const [storyPhotoError, setStoryPhotoError] = useState(false);
   const [storyComposeOpen, setStoryComposeOpen] = useState(false);
   const [storyText, setStoryText] = useState('');
@@ -797,8 +799,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         if (st.hasPhoto && !st.photo) {
                           getStory(st.id).then((full) => {
                             if (full) setStoryView((cur) => (cur && cur.id === full.id ? full : cur));
-                            else setStoryPhotoError(true);
-                          }).catch(() => setStoryPhotoError(true));
+                            else if (storyViewIdRef.current === st.id) setStoryPhotoError(true);
+                          }).catch(() => { if (storyViewIdRef.current === st.id) setStoryPhotoError(true); });
                         }
                       }} className="shrink-0 text-center cursor-pointer" title={st.username}>
                       <span className="tc-avatar w-11 h-11 rounded-full border-2 border-[#3390EC] bg-[#242F3D] text-white flex items-center justify-center text-xs font-bold overflow-hidden">
