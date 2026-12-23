@@ -336,7 +336,12 @@ async function apiJson(path: string, init?: RequestInit): Promise<unknown> {
   const data: unknown = await res.json().catch(() => ({}));
   if (!res.ok) {
     const message = (data as { error?: unknown })?.error;
-    throw new ApiError(typeof message === 'string' ? message : 'Request failed', res.status);
+    // Bot routes use { error: { code, message } }; account routes use
+    // { error: "text" }. Surface either, never "[object Object]".
+    const text = typeof message === 'string' ? message
+      : isRecord(message) && typeof message.message === 'string' ? message.message
+      : 'Request failed';
+    throw new ApiError(text, res.status);
   }
   return data;
 }
@@ -1061,4 +1066,106 @@ export async function getLinkPreviewImage(imageUrl: string): Promise<string | nu
   } catch {
     return null;
   }
+}
+
+/** Bots / API (v1.2.82): owner-session management for scoped bot
+ *  tokens. The plain token + webhook secret come back exactly once
+ *  (create / rotate / first webhook set) — callers show them once
+ *  with a copy button and never persist them. List responses carry
+ *  only the token prefix. */
+export interface BotInfo {
+  id: string; name: string; owner: string; tokenPrefix: string;
+  conversations: string[]; webhookUrl: string | null;
+  webhookConfigured: boolean; events: string[] | null;
+  createdAt: number; rotatedAt?: number; revokedAt: number | null;
+}
+export interface BotAuditEntry {
+  at: number; action: string; conversationId?: string;
+  status: number; detail?: string;
+}
+function asBot(v: unknown): BotInfo | null {
+  if (!isRecord(v) || typeof v.id !== 'string' || typeof v.name !== 'string') return null;
+  return {
+    id: v.id,
+    name: v.name,
+    owner: typeof v.owner === 'string' ? v.owner : '',
+    tokenPrefix: typeof v.tokenPrefix === 'string' ? v.tokenPrefix : '',
+    conversations: stringArray(v.conversations),
+    webhookUrl: typeof v.webhookUrl === 'string' ? v.webhookUrl : null,
+    webhookConfigured: v.webhookConfigured === true,
+    events: Array.isArray(v.events) ? stringArray(v.events) : null,
+    createdAt: isFiniteNumber(v.createdAt) ? v.createdAt : 0,
+    rotatedAt: isFiniteNumber(v.rotatedAt) ? v.rotatedAt : undefined,
+    revokedAt: isFiniteNumber(v.revokedAt) ? v.revokedAt : null,
+  };
+}
+function requireBot(data: unknown): BotInfo {
+  const bot = asBot(isRecord(data) ? data.bot : undefined);
+  if (!bot) throw new ApiError('Server returned an invalid response (no bot).');
+  return bot;
+}
+export async function listBots(): Promise<BotInfo[]> {
+  const data = await apiJson('/api/bots');
+  const bots = isRecord(data) && Array.isArray(data.bots) ? data.bots : [];
+  return bots.map(asBot).filter((b): b is BotInfo => b !== null);
+}
+export async function createBot(body: { name: string; conversations: string[]; webhookUrl?: string; events?: string[] | null; password?: string }): Promise<{ bot: BotInfo; token: string; webhookSecret?: string }> {
+  const data = await apiJson('/api/bots', { method: 'POST', body: JSON.stringify(body) });
+  const bot = requireBot(data);
+  const token = isRecord(data) && typeof data.token === 'string' ? data.token : '';
+  if (!token) throw new ApiError('Bot created but no token was returned — rotate the token to get a new one.');
+  return { bot, token, webhookSecret: isRecord(data) && typeof data.webhookSecret === 'string' ? data.webhookSecret : undefined };
+}
+export async function updateBot(id: string, body: { name?: string; conversations?: string[]; webhookUrl?: string | null; rotateWebhookSecret?: boolean; events?: string[] | null }): Promise<{ bot: BotInfo; webhookSecret?: string }> {
+  const data = await apiJson(`/api/bots/${encodeURIComponent(id)}/update`, { method: 'POST', body: JSON.stringify(body) });
+  return { bot: requireBot(data), webhookSecret: isRecord(data) && typeof data.webhookSecret === 'string' ? data.webhookSecret : undefined };
+}
+export async function rotateBotToken(id: string, password?: string): Promise<{ bot: BotInfo; token: string }> {
+  const data = await apiJson(`/api/bots/${encodeURIComponent(id)}/rotate`, { method: 'POST', body: JSON.stringify(password ? { password } : {}) });
+  const bot = requireBot(data);
+  const token = isRecord(data) && typeof data.token === 'string' ? data.token : '';
+  if (!token) throw new ApiError('Token rotated but no new token was returned — rotate again.');
+  return { bot, token };
+}
+export async function revokeBot(id: string, password?: string): Promise<BotInfo> {
+  return requireBot(await apiJson(`/api/bots/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: JSON.stringify(password ? { password } : {}) }));
+}
+export async function listBotAudit(id: string, limit = 200): Promise<BotAuditEntry[]> {
+  const data = await apiJson(`/api/bots/${encodeURIComponent(id)}/audit?limit=${limit}`);
+  const rows = isRecord(data) && Array.isArray(data.audit) ? data.audit : [];
+  return rows.filter((r): r is BotAuditEntry =>
+    isRecord(r) && isFiniteNumber(r.at) && typeof r.action === 'string' && isFiniteNumber(r.status))
+    .map((r) => ({
+      at: r.at, action: r.action, status: r.status,
+      conversationId: typeof r.conversationId === 'string' ? r.conversationId : undefined,
+      detail: typeof r.detail === 'string' ? r.detail : undefined,
+    }));
+}
+
+/** Chats the owner can approve for a bot: Saved, joined groups,
+ *  subscribed channels and personal chats from the server registry.
+ *  Personal room codes are resolved through the same open call the
+ *  chat list uses, so the code matches what the bot API expects. */
+export interface BotChatOption { roomCode: string; label: string; kind: 'saved' | 'group' | 'channel' | 'personal' }
+export async function listBotChatOptions(): Promise<BotChatOption[]> {
+  const [groups, channels, inbox, savedCode] = await Promise.all([
+    listGroups().catch(() => [] as ChatGroup[]),
+    listChannels().catch(() => [] as ChatChannel[]),
+    getInboxPreviews([]).catch(() => ({ previews: {}, personalPeers: [] as string[] })),
+    openSavedMessages().catch(() => ''),
+  ]);
+  const out: BotChatOption[] = [];
+  const seen = new Set<string>();
+  const add = (roomCode: string, label: string, kind: BotChatOption['kind']) => {
+    if (!roomCode || seen.has(roomCode)) return;
+    seen.add(roomCode);
+    out.push({ roomCode, label, kind });
+  };
+  add(savedCode, 'Saved Messages', 'saved');
+  for (const g of groups) if (g.roomCode) add(g.roomCode, g.name, 'group');
+  for (const c of channels) if (c.roomCode) add(c.roomCode, c.name, 'channel');
+  const peers = inbox.personalPeers.slice(0, 50);
+  const codes = await Promise.all(peers.map((peer) => openPersonal('', peer).catch(() => '')));
+  peers.forEach((peer, i) => add(codes[i], `@${peer}`, 'personal'));
+  return out;
 }

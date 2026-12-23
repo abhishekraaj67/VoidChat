@@ -139,12 +139,12 @@ describe('v1.2.50 server personal registry + read markers', () => {
     expect(chat.indexOf('markChatRead(previewKey')).toBeLessThan(chat.indexOf("unread: 'preserve'"));
   });
 
-  it('version is 1.2.81 everywhere with its own Update Log entry', () => {
-    expect(read('src/version.ts')).toContain("'1.2.81'");
-    expect(read('package.json')).toContain('"version": "1.2.81"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.81');
+  it('version is 1.2.82 everywhere with its own Update Log entry', () => {
+    expect(read('src/version.ts')).toContain("'1.2.82'");
+    expect(read('package.json')).toContain('"version": "1.2.82"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.82');
     const info = read('src/client/components/InfoPanel.tsx');
-    expect(info).toContain("version: '1.2.81'");
+    expect(info).toContain("version: '1.2.82'");
     expect(info.indexOf("version: '1.2.50'")).toBeLessThan(info.indexOf("version: '1.2.29'"));
   });
 });

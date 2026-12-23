@@ -66,11 +66,11 @@ describe('v1.2.74 P1 polish', () => {
     expect(input).toContain('Attach: video up to 50 MB · other files up to 25 MB');
     expect(input).toContain('Attach: files up to 3 MB in encrypted rooms');
   });
-  it('version is 1.2.81 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.81'");
-    expect(read('package.json')).toContain('"version": "1.2.81"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.81');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.81'");
+  it('version is 1.2.82 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.82'");
+    expect(read('package.json')).toContain('"version": "1.2.82"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.82');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.82'");
   });
 });
 

@@ -1,6 +1,6 @@
 # VoidChat Bot / Agent API
 
-Version 1.2.81 · Base URL: `https://voidchat.bholu12.workers.dev`
+Version 1.2.82 · Base URL: `https://voidchat.bholu12.workers.dev`
 
 A bot token lets an agent or script work inside **approved conversations
 only**. The token acts as its owner account, but every call is checked
@@ -40,10 +40,19 @@ have no server-side plaintext, so their messages read as
 
 ## Managing bots (owner session)
 
+In the app: **Settings → Bots / API** — create a bot for the chats you
+pick, copy the token once, edit chats/events/webhook, rotate, revoke
+and read the audit log, no console needed. Help & About links here.
+
 These endpoints use your normal login (session cookie or
 `Authorization: Bearer <session token>`). Conversation ids you approve
 are verified against your own access at create/update time — you cannot
 approve a conversation you are not a member of.
+
+**Re-auth:** creating, rotating or revoking a bot on a session older
+than 24 hours requires your password once — send `"password"` in the
+JSON body. Without it the call returns `401` with
+`Re-auth required: enter your password to continue` and nothing changes.
 
 ### Create a bot
 
@@ -421,6 +430,12 @@ File validation failures are `400`/`413` with the specific reason in
 `message` (unsupported type, type mismatch, signature check, over the limit).
 
 ## Changelog
+
+- **1.2.82** — Bots / API management UI in Settings (create with chat
+  picker + event checkboxes, one-time token modal with save
+  confirmation, edit/rotate/revoke/audit, limits shown), stable
+  Developer / API docs link in Help & About, and password re-auth for
+  create/rotate/revoke on sessions older than 24 hours.
 
 - **1.2.81** — Chunked/resumable big-file uploads for bots:
   `POST …/uploads`, `…/uploads/{id}/chunks/{index}` (binary 1 MiB,

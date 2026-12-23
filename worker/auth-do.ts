@@ -491,7 +491,7 @@ export class AuthDurableObject {
 
   private async handleFetch(request: Request, pre?: AuthPrecompute, reauth?: ReauthPrecompute, inQueue = false, parsedBody?: Record<string, unknown>): Promise<Response> {
     const url = new URL(request.url);
-    const authSession = async (): Promise<{ me: Account; sessionKey: string } | null> => {
+    const authSession = async (): Promise<{ me: Account; sessionKey: string; sessionCreatedAt: number } | null> => {
       const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
       const cookie = /(?:^|;\s*)voidchat_session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1] || '';
       const token = bearer || safeDecode(cookie);
@@ -533,7 +533,7 @@ export class AuthDurableObject {
       const expiresAt = sess.expiresAt ?? ((sess.createdAt || 0) + SESSION_TTL_MS);
       if (Date.now() > expiresAt) { await this.state.storage.delete(hashedKey); return null; }
       const me = (await this.state.storage.get<Account>(`user:${sess.username.toLowerCase()}`)) || null;
-      return me ? { me, sessionKey: hashedKey } : null;
+      return me ? { me, sessionKey: hashedKey, sessionCreatedAt: sess.createdAt || 0 } : null;
     };
     const authUser = async (): Promise<Account | null> => (await authSession())?.me ?? null;
     // Re-auth proof for sensitive actions: a stolen session alone must
@@ -834,7 +834,7 @@ export class AuthDurableObject {
     // Bot/agent API (v1.2.62): management (session) + internal
     // verify/audit/idempotency/event endpoints (worker/room DO only,
     // never routed publicly). See docs/API.md.
-    const botRes = await this.handleBotRoutes(request, url, authUser);
+    const botRes = await this.handleBotRoutes(request, url, authUser, authSession, verifyPassword);
     if (botRes) return botRes;
     // Phase 4: profile / privacy / blocked / sessions / 2FA (token required)
     if (url.pathname === '/profile' || url.pathname === '/sessions' || url.pathname.startsWith('/2fa') || url.pathname === '/sessions/revoke' || url.pathname === '/sessions/revoke-others' || url.pathname === '/auth/change-password' || url.pathname.startsWith('/email/') || url.pathname === '/reports' || url.pathname === '/reports/resolve') {
@@ -1844,6 +1844,8 @@ export class AuthDurableObject {
 
   private async handleBotRoutes(
     request: Request, url: URL, authUser: () => Promise<Account | null>,
+    authSession?: () => Promise<{ me: Account; sessionKey: string; sessionCreatedAt: number } | null>,
+    verifyPassword?: (me: Account, supplied: unknown) => Promise<boolean>,
   ): Promise<Response | null> {
     const storage = this.state.storage;
     const path = url.pathname;
@@ -1954,6 +1956,18 @@ export class AuthDurableObject {
     const me = await authUser();
     if (!me) return json({ error: 'Login required' }, 401);
     const [, botId, action] = manageMatch;
+    // Re-auth (v1.2.82): creating/rotating/revoking a bot token is
+    // sensitive. A fresh session (under 24h) proceeds; an older one
+    // must re-prove the password, so a long-lived stolen session
+    // cannot plant or kill a bot token on its own.
+    const reauthOk = async (password: unknown): Promise<boolean> => {
+      const sess = authSession ? await authSession() : null;
+      const age = sess ? Date.now() - (sess.sessionCreatedAt || 0) : 0;
+      if (sess && sess.sessionCreatedAt && age < 24 * 3600_000) return true;
+      if (!verifyPassword) return true;
+      return verifyPassword(me, password);
+    };
+    const reauthError = () => json({ error: 'Re-auth required: enter your password to continue' }, 401);
 
     if (!botId && request.method === 'GET') {
       const bots = await storage.list<BotRecord>({ prefix: 'bot:' });
@@ -1965,6 +1979,7 @@ export class AuthDurableObject {
     }
     if (!botId && request.method === 'POST') {
       const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!(await reauthOk(b.password))) return reauthError();
       const name = typeof b.name === 'string' ? b.name.trim().slice(0, 60) : '';
       if (!name) return json({ error: 'Bot name required' }, 400);
       const conv = this.parseBotConversations(b.conversations);
@@ -2011,6 +2026,8 @@ export class AuthDurableObject {
       return json({ audit: await listBotAudit(storage, bot.id, limit) });
     }
     if (action === 'rotate' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!(await reauthOk(b.password))) return reauthError();
       if (bot.revokedAt) return json({ error: 'Bot is revoked; create a new bot' }, 409);
       const token = generateBotToken();
       await storage.delete(`botidx:${bot.tokenHash}`); // old token dies now
@@ -2023,6 +2040,8 @@ export class AuthDurableObject {
       return json({ bot: botPublic(bot), token });
     }
     if (action === 'revoke' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!(await reauthOk(b.password))) return reauthError();
       if (!bot.revokedAt) {
         bot.revokedAt = Date.now();
         await storage.put(`bot:${bot.id}`, bot);

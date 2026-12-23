@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { ArrowLeft, Sparkles, CircleHelp, ShieldCheck, History, BookOpen, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Sparkles, CircleHelp, ShieldCheck, History, BookOpen, ChevronRight, Bot } from 'lucide-react';
 import { APP_VERSION } from '../../version.ts';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 
@@ -62,7 +62,7 @@ const FEATURES: { title: string; items: string[] }[] = [
 const FAQ: { q: string; a: string }[] = [
   { q: 'Will messages deliver if the recipient is offline?', a: 'Yes. Personal, group, channel, and Saved Messages store messages, files, photos, and voice notes on the server so they are waiting when the recipient returns.' },
   { q: 'What is the maximum file size?', a: 'In cloud chats (personal, group, channel, Saved) video can be up to 50 MB and other files up to 25 MB, uploaded in resumable chunks with progress. Encrypted code rooms keep a 3 MB limit so files stay end-to-end encrypted. Each account can store 1 GB of files and upload 500 MB per day.' },
-  { q: 'Can a bot or agent use VoidChat?', a: 'Yes — the owner of an account can create a scoped bot token for approved conversations only (REST API + signed webhooks for new/edited/deleted messages, delivery/read receipts and approval decisions). The token is shown once, only its hash is stored, and revoking it stops it immediately. See docs/API.md in the repo.' },
+  { q: 'Can a bot or agent use VoidChat?', a: 'Yes — the owner of an account can create a scoped bot token for approved conversations only (REST API + signed webhooks for new/edited/deleted messages, delivery/read receipts and approval decisions). The token is shown once, only its hash is stored, and revoking it stops it immediately. Create and manage bots in Settings, Bots / API — pick the chats, copy the token once. Full reference: Developer / API docs below.' },
   { q: 'How do I send a long report?', a: 'Messages are up to 2,000 characters. Paste anything longer and tap "Send as .md file" above the message box \u2014 the full text goes as a Markdown file (exact copy, nothing cut) with a short summary caption you can edit first. It previews in chat and downloads as a .md file.' },
   { q: 'What do the ticks mean?', a: 'Clock: still sending, or queued because you are offline — it sends automatically when the connection returns, never twice. Single tick: stored on the server. Double tick: delivered to every other member\'s app. Blue double tick: read by every other member. In groups, Message info (long-press the message) shows who has delivered/read and when. Saved Messages only ever shows a single tick.' },
   { q: 'Can I turn off read receipts?', a: 'Yes — Settings, Privacy and Security, Read receipts. Like WhatsApp it works both ways: with it off, others do not see blue ticks when you read, and you do not see blue ticks on your own messages. Delivered (grey double) ticks still work.' },
@@ -88,6 +88,13 @@ const PRIVACY: string[] = [
   'Ads & tracking: VoidChat runs zero ads and never sells user data.',];
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
+  {
+    version: '1.2.82',
+    date: '23 December 2026',
+    notes: [
+      'Bots / API in Settings: create a bot for the chats you pick, copy its token once (with a save confirmation before the dialog closes), choose webhook events, edit name/chats/events, rotate the token or webhook secret, revoke, and read the audit log — no browser console needed. Help & About now carries a stable Developer / API docs link. Creating, rotating or revoking a bot on a session older than a day asks for your password once',
+    ],
+  },
   {
     version: '1.2.81',
     date: '23 December 2026',
@@ -930,6 +937,15 @@ export const InfoPanel: React.FC<{
               {menuRow(<ShieldCheck className="w-[22px] h-[22px]" />, 'Privacy Policy', 'Where and how data is stored', 'privacy')}
               {menuRow(<History className="w-[22px] h-[22px]" />, 'Update Log', `What is new in Version ${APP_VERSION}`, 'updates')}
               {menuRow(<BookOpen className="w-[22px] h-[22px]" />, 'Guide', 'Step-by-step quick start', 'guide')}
+              <a href="https://github.com/abhishekraaj67/VoidChat/blob/main/docs/API.md" target="_blank" rel="noreferrer"
+                className="w-full min-h-11 flex items-center gap-3.5 px-5 py-3 hover:bg-[#202B36] text-left cursor-pointer transition-colors">
+                <span className="text-[#8B9BAB] shrink-0"><Bot className="w-[22px] h-[22px]" /></span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-[15px] truncate">Developer / API docs</span>
+                  <span className="block text-xs text-[#8B9BAB] truncate">Bot tokens, REST API and webhooks — manage bots in Settings, Bots / API</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-[#8B9BAB] shrink-0" />
+              </a>
             </div>
           )}
 

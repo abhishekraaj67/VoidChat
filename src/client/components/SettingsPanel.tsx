@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, UserCircle2, Lock, MessageSquare, MonitorSmartphone,
-  ShieldCheck, Globe, LogOut, Camera, ChevronRight, Mail,
+  ShieldCheck, Globe, LogOut, Camera, ChevronRight, Mail, Bot,
 } from 'lucide-react';
 import { getProfile, updateProfile, listSessions, revokeSessions, revokeOtherSessions, setup2fa, enable2fa, disable2fa, regenerateRecoveryCodes, changePassword, requestAddEmail, confirmEmail, removeEmail, logout, listReports, resolveReport, Profile, UserReport } from '../../services/api.ts';
 import { APP_VERSION } from '../../version.ts';
@@ -9,8 +9,9 @@ import { safeSet, purgeUserStorage } from '../../utils/storage.ts';
 import { isProfileDirty, profileDraftOf, ProfileDraft } from '../../utils/settings-dirty.ts';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { applyTheme as applyThemeShared, getTheme, onThemeChange } from '../../utils/theme.ts';
+import { BotsSection } from './BotsSection.tsx';
 
-type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password' | 'email' | 'reports';
+type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password' | 'email' | 'reports' | 'bots';
 
 /** Telegram Desktop style Settings modal with categorized sub-screens. */
 export const SettingsPanel: React.FC<{ onClose: () => void; initialSection?: SettingsSection }> = ({ onClose, initialSection }) => {
@@ -156,6 +157,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void; initialSection?: Set
     password: 'Change password',
     email: 'Email OTP login',
     reports: 'Report queue (admin)',
+    bots: 'Bots / API',
   };
 
   const menuRow = (icon: React.ReactNode, label: string, sub: string | undefined, onClick: () => void) => (
@@ -223,6 +225,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void; initialSection?: Set
                 {menuRow(<ShieldCheck className="w-5 h-5" />, 'Two-step verification', profile.totpEnabled ? 'On' : 'Off', () => setSection('2fa'))}
                 {menuRow(<Lock className="w-5 h-5" />, 'Change password', undefined, () => setSection('password'))}
                 {menuRow(<Mail className="w-5 h-5" />, 'Email OTP login', profile.email ? 'On' : 'Optional', () => setSection('email'))}
+                {menuRow(<Bot className="w-5 h-5" />, 'Bots / API', undefined, () => setSection('bots'))}
                 {profile.isAdmin && menuRow(<ShieldCheck className="w-5 h-5" />, 'Report queue', reports ? String(reports.filter((r) => r.status === 'open').length) : undefined, () => {
                   setSection('reports');
                   listReports().then(setReports).catch(() => setNote('Report queue could not load.'));
@@ -244,6 +247,8 @@ export const SettingsPanel: React.FC<{ onClose: () => void; initialSection?: Set
                 <div className="text-center text-xs text-[#8B9BAB]">VoidChat v{APP_VERSION}</div>
               </div>
             </div>
+          ) : section === 'bots' ? (
+            <BotsSection />
           ) : section === 'account' ? (
             <div className="p-5 space-y-4">
               <div className="flex items-center gap-3">

@@ -70,9 +70,9 @@ describe('md table preview + compact file card v1.2.79', () => {
   });
 
   it('version sync', () => {
-    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.81'");
-    expect(read('package.json')).toContain('"version": "1.2.81"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.81');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.81'");
+    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.82'");
+    expect(read('package.json')).toContain('"version": "1.2.82"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.82');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.82'");
   });
 });
