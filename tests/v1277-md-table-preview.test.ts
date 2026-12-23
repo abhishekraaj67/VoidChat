@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { parseMarkdown, inlineText } from '../src/utils/markdown.ts';
 import { shouldCollapse } from '../src/utils/collapse.ts';
 
-// v1.2.77: MD table preview + compact collapsible file card.
+// v1.2.78: MD table preview + compact collapsible file card.
 // Abhishek's screenshot (23 Dec 17:29 IST): a Hindi script table in
 // the preview crushed its columns on mobile and split words letter
 // by letter (कथावाचक -> कथावा/चक), and the preview bubble filled
@@ -12,7 +12,7 @@ import { shouldCollapse } from '../src/utils/collapse.ts';
 // on one side; long previews start collapsed with Show more/less.
 const read = (f: string) => readFileSync(f, 'utf8');
 
-describe('md table preview + compact file card v1.2.77', () => {
+describe('md table preview + compact file card v1.2.78', () => {
   it('parses the Hindi script table intact', () => {
     const blocks = parseMarkdown([
       '| समय | वाचक | संवाद | दृश्य |',
@@ -63,16 +63,16 @@ describe('md table preview + compact file card v1.2.77', () => {
   it('file card is compact and one-sided, name truncates to one line', () => {
     const chat = read('src/client/components/ChatArea.tsx');
     // File bubbles narrower than text bubbles on mobile
-    expect(chat).toContain("isFile && !isStickerImg ? 'max-w-[85%] sm:max-w-[70%]'");
+    expect(chat).toContain("isFile && !isStickerImg ? 'max-w-[85%] sm:max-w-[65%]'");
     // Card itself capped so a wide table cannot stretch it full-screen
     expect(chat).toContain('w-full max-w-[320px] sm:max-w-[400px]');
     expect(chat).toContain('font-semibold text-[#FFFFFF] truncate" title={attachment.name}');
   });
 
   it('version sync', () => {
-    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.77'");
-    expect(read('package.json')).toContain('"version": "1.2.77"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.77');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.77'");
+    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.78'");
+    expect(read('package.json')).toContain('"version": "1.2.78"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.78');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.78'");
   });
 });

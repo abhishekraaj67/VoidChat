@@ -84,7 +84,7 @@ describe('v1.2.16 streaming byte body cap', () => {
 
 describe('v1.2.16 fold overflow + poll/story/sender fixes', () => {
   it('channel bubble and poll card min-widths cannot exceed their container', () => {
-    expect(read('src/client/components/ChatArea.tsx')).toContain('min-w-[min(240px,92%)]');
+    expect(read('src/client/components/ChatArea.tsx')).toContain('min-w-[min(240px,88%)]');
     expect(read('src/client/components/PollCard.tsx')).toContain('min-w-[min(220px,100%)]');
   });
   it('sender name uses the theme-flipping class, not inline color', () => {
@@ -99,10 +99,10 @@ describe('v1.2.16 fold overflow + poll/story/sender fixes', () => {
     expect(landing).toContain('setStoryError');
     expect(landing).toContain('{storyError && <p role="alert"');
   });
-  it('version is 1.2.77 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.77'");
-    expect(read('package.json')).toContain('"version": "1.2.77"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.77');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.77'");
+  it('version is 1.2.78 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.78'");
+    expect(read('package.json')).toContain('"version": "1.2.78"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.78');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.78'");
   });
 });

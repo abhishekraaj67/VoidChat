@@ -603,7 +603,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   <span>{formatTimestamp(msg.timestamp)}</span>
                 </div>
               )}
-              <div className="px-3.5 py-2 rounded-xl bg-[#0E1621]/60 border border-[#242F3D]/50 text-xs italic text-[#8B9BAB] flex items-center gap-2">
+              <div className={`px-3.5 py-2 rounded-xl bg-[#0E1621]/60 border border-[#242F3D]/50 text-xs italic text-[#8B9BAB] flex items-center gap-2 w-fit max-w-[85%] sm:max-w-[65%] ${isOwn ? 'self-end' : 'self-start'}`}>
                 <Ban className="w-3.5 h-3.5 text-[#8B9BAB]/60" />
                 <span>This message was deleted</span>
                 <button
@@ -660,7 +660,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             {/* Message body: w-fit ensures bubble size matches content, max-w ensures it doesn't exceed viewport fraction.
                 IMPORTANT: No min-w-0 here — that would starve the bubble of natural content width inside a flex column,
                 causing short words like 'hi' or 'hello' to wrap character-by-character. */}
-            <div className={`relative w-fit max-w-full ${isChannel ? 'max-w-[92%] sm:max-w-[85%] min-w-[min(240px,92%)]' : isFile && !isStickerImg ? 'max-w-[85%] sm:max-w-[70%]' : 'max-w-[88%] sm:max-w-[75%]'}`}>
+            {/* One max-w only: a second max-w-full here silently won the
+                cascade and every long bubble spanned the full row, so
+                own and incoming both looked left/full-width. self-end/
+                self-start pins the side even if the row alignment
+                changes; flex-col + items-* keeps the bubble on its own
+                side when the reply quote above it is wider. */}
+            <div className={`relative w-fit flex flex-col ${isOwn ? 'self-end items-end' : 'self-start items-start'} ${isChannel ? 'max-w-[88%] sm:max-w-[75%] min-w-[min(240px,88%)]' : isFile && !isStickerImg ? 'max-w-[85%] sm:max-w-[65%]' : 'max-w-[85%] sm:max-w-[65%]'}`}>
                 {/* Quoted Reply Preview (if message is a reply) */}
                 {msg.replyTo && (
                   <div

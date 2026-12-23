@@ -89,6 +89,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.78',
+    date: '23 December 2026',
+    notes: [
+      'Messages sit on their own side again: your messages on the right, the other person\'s on the left, and every bubble is only as wide as its content needs — long messages, file previews, photos, stickers, polls, approval cards and voice notes no longer stretch across the whole screen. A reply quote wider than the reply no longer pushes the bubble to the wrong side',
+    ],
+  },
+  {
     version: '1.2.77',
     date: '23 December 2026',
     notes: [

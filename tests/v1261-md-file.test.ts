@@ -215,7 +215,7 @@ describe('v1.2.69 safe Markdown preview', () => {
     const chat = readFileSync('src/client/components/ChatArea.tsx', 'utf8');
     expect(chat).toContain('<AttachmentPreview attachment={attachment} />');
     // Filename one line, truncated, full name in title (compact
-    // card since v1.2.77); download keeps the exact name.
+    // card since v1.2.78); download keeps the exact name.
     expect(chat).toContain('truncate" title={attachment.name}');
     expect(chat).toContain('download={attachment.name');
     const preview = readFileSync('src/client/components/AttachmentPreview.tsx', 'utf8');

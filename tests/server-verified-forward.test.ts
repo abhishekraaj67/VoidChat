@@ -102,10 +102,10 @@ describe('server-verified forward: room DO', () => {
     expect(page).not.toContain('forwardedFrom: fwd.forwardedFrom');
   });
 
-  it('version is 1.2.77 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.77'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.77"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.77');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.77'");
+  it('version is 1.2.78 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.78'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.78"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.78');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.78'");
   });
 });

@@ -41,8 +41,8 @@ describe('v1.2.50 scheduled-id 409 + inbox quota', () => {
   });
 
   it('version 1.2.50 synced with update log entry', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.77'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.77"');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.77'");
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.78'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.78"');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.78'");
   });
 });
