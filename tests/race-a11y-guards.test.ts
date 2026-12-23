@@ -49,7 +49,7 @@ describe('accessibility guards', () => {
     const s = read('src/utils/textFormatter.tsx');
     expect(s).toContain('role="button"');
     expect(s).toContain('aria-expanded={false}');
-    expect(s).toContain('<span aria-hidden="true">{children}</span>');
+    expect(s).toContain('<span aria-hidden="true">{hidden}</span>');
     expect(s).toContain("e.key === 'Enter'");
   });
 

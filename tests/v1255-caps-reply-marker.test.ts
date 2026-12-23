@@ -4,7 +4,7 @@ import { AuthDurableObject } from '../worker/auth-do.ts';
 import { fakeState, req } from './do-fake.ts';
 import { DATA_EPOCH } from '../worker/data-epoch.ts';
 
-// v1.2.56: story live cap, group/channel membership caps, attachment
+// v1.2.57: story live cap, group/channel membership caps, attachment
 // orphan cleanup, reply carried by sticker/GIF + poll disarm,
 // visibility-return read marker.
 
@@ -14,7 +14,7 @@ async function signup(auth: AuthDurableObject, username: string) {
   return token;
 }
 
-describe('v1.2.56 storage caps', () => {
+describe('v1.2.57 storage caps', () => {
   it('story POST is 429 at 20 live stories for the account', async () => {
     const { state, map } = fakeState();
     map.set('__data_epoch', DATA_EPOCH);
@@ -57,7 +57,7 @@ describe('v1.2.56 storage caps', () => {
   });
 });
 
-describe('v1.2.56 source guards', () => {
+describe('v1.2.57 source guards', () => {
   const read = (p: string) => readFileSync(p, 'utf8');
   it('sticker/GIF carry reply and cancel it; poll disarms loudly', () => {
     const src = read('src/client/components/MessageInput.tsx');
@@ -76,10 +76,10 @@ describe('v1.2.56 source guards', () => {
     expect(src).toContain('chatlog_store_failed');
     expect(src.match(/storage\.delete\(`att:/g)?.length).toBeGreaterThanOrEqual(3);
   });
-  it('version is 1.2.56 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.56'");
-    expect(read('package.json')).toContain('"version": "1.2.56"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.56');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.56'");
+  it('version is 1.2.57 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.57'");
+    expect(read('package.json')).toContain('"version": "1.2.57"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.57');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.57'");
   });
 });

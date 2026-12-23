@@ -4,11 +4,11 @@ import { RoomDurableObject } from '../worker/room-do.ts';
 import { fakeState, req } from './do-fake.ts';
 import { replySnippet } from '../src/utils/message-text.ts';
 
-// v1.2.56: stored reply quote end-to-end (server-derived), media
+// v1.2.57: stored reply quote end-to-end (server-derived), media
 // quote + caption markers, story photo error guard, key-exchange
 // budget, open/saved/invite rate limits, pin cap 100.
 
-describe('v1.2.56 stored reply quote', () => {
+describe('v1.2.57 stored reply quote', () => {
   it('quote is derived from the source message, stored, and in history', async () => {
     const { state } = fakeState();
     const room = new RoomDurableObject(state as never, {});
@@ -44,7 +44,7 @@ describe('v1.2.56 stored reply quote', () => {
   });
 });
 
-describe('v1.2.56 pin cap', () => {
+describe('v1.2.57 pin cap', () => {
   it('101st pin is 429; unpin frees a slot', async () => {
     const { state, map } = fakeState();
     const room = new RoomDurableObject(state as never, {});
@@ -63,7 +63,7 @@ describe('v1.2.56 pin cap', () => {
   });
 });
 
-describe('v1.2.56 source guards', () => {
+describe('v1.2.57 source guards', () => {
   const read = (p: string) => readFileSync(p, 'utf8');
   it('client sends replyToId on send and retry; quote renders above every branch', () => {
     const hook = read('src/hooks/useRoomSocket.ts');
@@ -84,10 +84,10 @@ describe('v1.2.56 source guards', () => {
   it('story photo error is id-guarded', () => {
     expect(read('src/client/pages/LandingPage.tsx')).toContain('storyViewIdRef.current === st.id');
   });
-  it('version is 1.2.56 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.56'");
-    expect(read('package.json')).toContain('"version": "1.2.56"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.56');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.56'");
+  it('version is 1.2.57 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.57'");
+    expect(read('package.json')).toContain('"version": "1.2.57"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.57');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.57'");
   });
 });

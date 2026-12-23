@@ -91,10 +91,10 @@ describe('v1.2.52 cumulative unpin + silent instant sends + session cap', () => 
     expect([...map.keys()].filter((k) => k.startsWith('session:')).length).toBe(21);
   }, 60_000);
 
-  it('version is 1.2.56 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.56'");
-    expect(read('package.json')).toContain('"version": "1.2.56"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.56');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.56'");
+  it('version is 1.2.57 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.57'");
+    expect(read('package.json')).toContain('"version": "1.2.57"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.57');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.57'");
   });
 });

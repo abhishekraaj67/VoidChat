@@ -67,10 +67,10 @@ describe('v1.2.16 keyed queue infra + dead-click fixes', () => {
     expect(l).toContain("aria-label={creating === 'group' ? 'Group name' : 'Channel name'}");
   });
 
-  it('version is 1.2.56 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.56'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.56"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.56');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.56'");
+  it('version is 1.2.57 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.57'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.57"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.57');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.57'");
   });
 });
