@@ -56,9 +56,9 @@ describe('sticker hardening v1.2.79', () => {
     expect(panel).toContain('onPointerCancel');
     expect(panel).toContain('Already in');
     expect(panel).toContain('change not saved');
-    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.82'");
-    expect(read('package.json')).toContain('"version": "1.2.82"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.82');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.82'");
+    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.83'");
+    expect(read('package.json')).toContain('"version": "1.2.83"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.83');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.83'");
   });
 });

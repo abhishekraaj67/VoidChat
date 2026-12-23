@@ -102,10 +102,10 @@ describe('server-scheduled messages', () => {
     expect(map.has('sched:sched-ffff-0001')).toBe(false);
   });
 
-  it('version is 1.2.82 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.82'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.82"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.82');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.82'");
+  it('version is 1.2.83 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.83'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.83"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.83');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.83'");
   });
 });

@@ -1142,6 +1142,57 @@ export async function listBotAudit(id: string, limit = 200): Promise<BotAuditEnt
     }));
 }
 
+/** One-tap API proof from the one-time token dialog (v1.2.83):
+ *  sends a test message through the real bot API with ONLY the bot
+ *  token (no session cookie, no account header), so a green result
+ *  means the token itself works — the browser has no console for
+ *  an agent to check this by hand. The token is used in memory for
+ *  this call only; it is never stored or logged here. Returns the
+ *  message id and its tick state (sent / delivered / read). */
+export async function sendBotTestMessage(
+  token: string, conversationId: string,
+): Promise<{ messageId: string; state: string }> {
+  const base = `${getApiBaseUrl()}/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`;
+  const call = async (url: string, init: RequestInit) => {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout(url, {
+        ...init,
+        credentials: 'omit',
+        headers: {
+          ...(init.headers as Record<string, string> | undefined),
+          'Content-Type': 'application/json', Authorization: `Bearer ${token}`,
+        },
+      });
+    } catch {
+      throw new ApiError('Network error. Check connection.');
+    }
+    const data: unknown = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const message = isRecord(data) ? data.error : undefined;
+      const text = typeof message === 'string' ? message
+        : isRecord(message) && typeof message.message === 'string' ? message.message
+        : 'Request failed';
+      throw new ApiError(text, res.status);
+    }
+    return data;
+  };
+  const sent = await call(base, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': crypto.randomUUID() },
+    body: JSON.stringify({ text: 'VoidChat API test message — bot token kaam kar raha hai ✓' }),
+  });
+  const message = isRecord(sent) && isRecord(sent.message) ? sent.message : null;
+  const messageId = message && typeof message.id === 'string' ? message.id : '';
+  if (!messageId) throw new ApiError('Test message sent but no message id came back.');
+  let state = message && typeof message.state === 'string' ? message.state : 'sent';
+  try {
+    const fresh = await call(`${base}/${encodeURIComponent(messageId)}/state`, { method: 'GET' });
+    if (isRecord(fresh) && typeof fresh.state === 'string') state = fresh.state;
+  } catch { /* send already proved the token; keep its tick state */ }
+  return { messageId, state };
+}
+
 /** Chats the owner can approve for a bot: Saved, joined groups,
  *  subscribed channels and personal chats from the server registry.
  *  Personal room codes are resolved through the same open call the

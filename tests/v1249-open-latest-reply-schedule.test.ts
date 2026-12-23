@@ -40,10 +40,10 @@ describe('v1.2.50 open-at-latest + reply disarms schedule', () => {
   });
 
   it('version 1.2.50 synced with update log entry', () => {
-    expect(read('src/version.ts')).toContain("'1.2.82'");
-    expect(read('package.json')).toContain('"version": "1.2.82"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.82');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.82'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.82"');
+    expect(read('src/version.ts')).toContain("'1.2.83'");
+    expect(read('package.json')).toContain('"version": "1.2.83"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.83');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.83'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.83"');
   });
 });

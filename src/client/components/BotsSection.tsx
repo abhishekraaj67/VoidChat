@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bot, Copy, Check, Plus, RefreshCw, Ban, Webhook, ScrollText, ChevronDown } from 'lucide-react';
+import { Bot, Copy, Check, Plus, RefreshCw, Ban, Webhook, ScrollText, ChevronDown, Send } from 'lucide-react';
 import {
-  listBots, createBot, updateBot, rotateBotToken, revokeBot, listBotAudit,
+  listBots, createBot, updateBot, rotateBotToken, revokeBot, listBotAudit, sendBotTestMessage,
   listBotChatOptions, BotInfo, BotAuditEntry, BotChatOption, ApiError,
 } from '../../services/api.ts';
 
@@ -42,8 +42,14 @@ export const BotsSection: React.FC = () => {
 
   // One-time secrets: shown once after create/rotate/webhook-set,
   // cleared on Done. Never persisted anywhere.
-  const [reveal, setReveal] = useState<{ title: string; token?: string; webhookSecret?: string } | null>(null);
+  const [reveal, setReveal] = useState<{ title: string; token?: string; webhookSecret?: string; conversations?: string[] } | null>(null);
+  // API test from the token dialog (v1.2.83): result of sending one
+  // real bot-API message with the token still on screen.
+  const [testBusy, setTestBusy] = useState(false);
+  const [testResult, setTestResult] = useState<{ messageId: string; state: string } | null>(null);
+  const [testError, setTestError] = useState('');
   const [copied, setCopied] = useState('');
+  useEffect(() => { setTestResult(null); setTestError(''); setTestBusy(false); }, [reveal]);
 
   const [openId, setOpenId] = useState('');
   const [confirmAction, setConfirmAction] = useState('');
@@ -152,6 +158,34 @@ export const BotsSection: React.FC = () => {
           </p>
           {reveal.token && secretRow('Bot token', reveal.token)}
           {reveal.webhookSecret && secretRow('Webhook secret', reveal.webhookSecret)}
+          {reveal.token && reveal.conversations && reveal.conversations.length > 0 && (
+            <div className="space-y-2">
+              <button type="button" disabled={testBusy || !!testResult}
+                className="w-full min-h-11 py-2.5 rounded-xl bg-[#17212B] text-sm font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => {
+                  const token = reveal.token!;
+                  const target = reveal.conversations![0];
+                  setTestBusy(true); setTestError('');
+                  sendBotTestMessage(token, target)
+                    .then(setTestResult)
+                    .catch((err) => setTestError(err instanceof Error && err.message ? err.message : 'Test message could not be sent.'))
+                    .finally(() => setTestBusy(false));
+                }}>
+                <Send className="w-4 h-4" />
+                {testBusy ? 'Bhej raha hai…' : testResult ? 'API test ho gaya ✓' : 'API test message bhejo'}
+              </button>
+              <p className="text-xs text-[#8B9BAB]">
+                Sends one real message through the bot API to {labelOf(reveal.conversations[0])},
+                using only this token — so you can see the API works before closing this dialog.
+              </p>
+              {testResult && (
+                <p role="status" className="text-xs leading-5 text-emerald-400 break-all">
+                  ✓ API chal raha hai — message id {testResult.messageId}, tick: {testResult.state}
+                </p>
+              )}
+              {testError && <p role="alert" className="text-xs leading-5 text-rose-400">{testError}</p>}
+            </div>
+          )}
           <label className="flex items-center gap-3 min-h-11 cursor-pointer text-sm">
             <input type="checkbox" checked={savedConfirm} onChange={(e) => setSavedConfirm(e.target.checked)}
               className="w-5 h-5 accent-[#3390EC] shrink-0 cursor-pointer" />
@@ -254,7 +288,7 @@ export const BotsSection: React.FC = () => {
                           onClick={() => act(`rotate:${bot.id}`, async (password) => {
                             const r = await rotateBotToken(bot.id, password);
                             setConfirmAction('');
-                            setReveal({ title: `New token for ${r.bot.name}`, token: r.token });
+                            setReveal({ title: `New token for ${r.bot.name}`, token: r.token, conversations: r.bot.conversations });
                             load();
                           }, 'Could not rotate the token.')}>
                           {busy === `rotate:${bot.id}` ? 'Rotating…' : 'Rotate now'}
@@ -437,7 +471,7 @@ export const BotsSection: React.FC = () => {
                   ...(password ? { password } : {}),
                 });
                 setShowCreate(false); setName(''); setPicked([]); setWebhook('');
-                setReveal({ title: `Bot "${r.bot.name}" created`, token: r.token, webhookSecret: r.webhookSecret });
+                setReveal({ title: `Bot "${r.bot.name}" created`, token: r.token, webhookSecret: r.webhookSecret, conversations: r.bot.conversations });
                 load();
               }, 'Could not create the bot.')}>
               {busy === 'create' ? 'Creating…' : 'Create bot'}

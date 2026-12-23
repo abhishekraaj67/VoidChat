@@ -89,6 +89,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.83',
+    date: '23 December 2026',
+    notes: [
+      'Bots / API: the one-time token dialog now has an "API test message bhejo" button — while the token is still on screen, one tap sends a real message through the bot API to the first approved chat and shows the message id and tick state, so you can see the API works before closing the dialog. The token is used only for that call and is never stored',
+    ],
+  },
+  {
     version: '1.2.82',
     date: '23 December 2026',
     notes: [

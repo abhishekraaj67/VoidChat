@@ -1,6 +1,6 @@
 # VoidChat Bot / Agent API
 
-Version 1.2.82 · Base URL: `https://voidchat.bholu12.workers.dev`
+Version 1.2.83 · Base URL: `https://voidchat.bholu12.workers.dev`
 
 A bot token lets an agent or script work inside **approved conversations
 only**. The token acts as its owner account, but every call is checked
@@ -430,6 +430,13 @@ File validation failures are `400`/`413` with the specific reason in
 `message` (unsupported type, type mismatch, signature check, over the limit).
 
 ## Changelog
+
+- **1.2.83** — The one-time token dialog in Settings → Bots / API
+  gained an "API test message bhejo" button: while the token is
+  still on screen it sends one real message through
+  `POST /api/v1/conversations/{id}/messages` (bot token only, with
+  an `Idempotency-Key`) to the first approved chat and shows the
+  message id + tick state. No API change.
 
 - **1.2.82** — Bots / API management UI in Settings (create with chat
   picker + event checkboxes, one-time token modal with save

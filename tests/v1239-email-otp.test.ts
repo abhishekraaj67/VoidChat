@@ -64,10 +64,10 @@ async function verifiedUser(ctx: ReturnType<typeof makeAuth>, username: string, 
 }
 
 describe('v1.2.50 optional email OTP login', () => {
-  it('version is 1.2.82 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.82'");
-    expect(read('package.json')).toContain('"version": "1.2.82"');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.82'");
+  it('version is 1.2.83 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.83'");
+    expect(read('package.json')).toContain('"version": "1.2.83"');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.83'");
   });
 
   it('OTP is clearly optional in the UI; password login stays default', () => {
