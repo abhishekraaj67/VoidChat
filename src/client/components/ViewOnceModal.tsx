@@ -48,11 +48,11 @@ export const ViewOnceModal: React.FC<ViewOnceModalProps> = ({
   return (
     <div
       ref={trapRef} tabIndex={-1} id="view-once-modal" role="dialog" aria-modal="true" aria-label={`View once photo from ${senderName}`}
-      className="fixed inset-0 z-50 bg-[#0E1621]/95 backdrop-blur-xl flex flex-col justify-between p-4 sm:p-6 select-none animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 h-[var(--app-height,100dvh)] bg-[#0E1621]/95 backdrop-blur-xl flex flex-col justify-between tc-modal-backdrop select-none animate-in fade-in duration-200"
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Ephemeral Header */}
-      <div className="flex items-center justify-between border-b border-[#242F3D] pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242F3D] pb-3">
         <div className="flex items-center gap-2">
           <span className="flex items-center justify-center w-6 h-6 rounded bg-[#3390EC]/10 text-[#3390EC] border border-[#3390EC]/30 text-xs font-bold">
             1×
@@ -73,7 +73,7 @@ export const ViewOnceModal: React.FC<ViewOnceModalProps> = ({
           id="close-view-once-btn"
           type="button"
           onClick={onClose}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#17212B] hover:bg-rose-950/40 border border-[#242F3D] hover:border-rose-800/50 text-xs text-rose-300 transition-colors cursor-pointer"
+          className="min-h-11 flex items-center gap-1 px-3.5 py-2 rounded-full bg-[#17212B] hover:bg-rose-950/40 border border-[#242F3D] hover:border-rose-800/50 text-xs text-rose-300 transition-colors cursor-pointer"
           title="Close and destroy media"
         >
           <X className="w-3.5 h-3.5" />

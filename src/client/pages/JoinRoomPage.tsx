@@ -33,17 +33,17 @@ export const JoinRoomPage: React.FC<Props> = ({ onBack, onJoinRoom, initialRoomC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code, attempt]);
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-[#0E1621] text-white px-4 py-6">
-      <button type="button" onClick={onBack} className="flex items-center gap-1.5 text-sm text-[#8B9BAB] hover:text-white cursor-pointer self-start">
+    <div className="min-h-[var(--app-height,100dvh)] max-h-[var(--app-height,100dvh)] overflow-y-auto overscroll-contain flex flex-col bg-[#0E1621] text-white px-4 py-6 tc-safe-top tc-safe-bottom">
+      <button type="button" onClick={onBack} className="min-h-11 flex items-center gap-1.5 px-2 text-sm text-[#8B9BAB] hover:text-white cursor-pointer self-start">
         <ArrowLeft className="w-4 h-4" /> Back
       </button>
       <main className="m-auto text-center space-y-3">
         {error ? (
           <>
             <p className="text-[16px] font-medium">{error}</p>
-            <div className="flex items-center justify-center gap-2">
-              <button type="button" onClick={() => { setError(null); setAttempt((a) => a + 1); }} className="bg-[#3390EC] rounded-full px-5 py-2.5 text-sm font-medium cursor-pointer">Retry</button>
-              <button type="button" onClick={onBack} className="rounded-full px-5 py-2.5 text-sm font-medium cursor-pointer text-[#8B9BAB] hover:text-white">Go to chats</button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button type="button" onClick={() => { setError(null); setAttempt((a) => a + 1); }} className="min-h-11 bg-[#3390EC] rounded-full px-5 py-2.5 text-sm font-medium cursor-pointer">Retry</button>
+              <button type="button" onClick={onBack} className="min-h-11 rounded-full px-5 py-2.5 text-sm font-medium cursor-pointer text-[#8B9BAB] hover:text-white">Go to chats</button>
             </div>
           </>
         ) : (

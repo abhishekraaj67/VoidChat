@@ -67,7 +67,7 @@ export const StickerPanel: React.FC<{
   };
 
   const stickerButton = (sticker: Sticker, packId?: string, big = false) => (
-    <span key={`${packId || 'strip'}-${sticker.id}`} className="relative inline-block shrink-0">
+    <span key={`${packId || 'strip'}-${sticker.id}`} className="relative inline-block shrink-0 pt-2 pr-2">
       <button
         type="button" disabled={disabled}
         aria-label={sticker.kind === 'emoji' ? `Send sticker ${sticker.emoji}` : `Send sticker ${sticker.name || ''}`}
@@ -87,10 +87,10 @@ export const StickerPanel: React.FC<{
       </button>
       <button
         type="button" aria-label="Sticker options"
-        className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-[#242F3D] text-[#8B9BAB] hover:text-white flex items-center justify-center cursor-pointer"
+        className="absolute -top-2 -right-2 w-11 h-11 rounded-full text-[#8B9BAB] hover:text-white flex items-center justify-center cursor-pointer"
         onClick={(e) => { e.stopPropagation(); setMenu({ sticker, packId }); }}
       >
-        <MoreVertical className="w-3 h-3" />
+        <span className="w-6 h-6 rounded-full bg-[#242F3D] grid place-items-center"><MoreVertical className="w-3.5 h-3.5" /></span>
       </button>
     </span>
   );
@@ -114,23 +114,23 @@ export const StickerPanel: React.FC<{
       {menu && (
         <div className="my-1.5 rounded-xl bg-[#0E1621] border border-[#242F3D] px-3 py-2 text-[13px]" role="menu" aria-label="Sticker options">
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" role="menuitem" className="text-[#6AB3F3] hover:underline cursor-pointer"
+            <button type="button" role="menuitem" className="min-h-11 px-3 rounded-full text-[#6AB3F3] hover:bg-white/10 cursor-pointer"
               onClick={() => { apply(toggleFavorite(state, menu.sticker), isFav ? 'Removed from favorites.' : 'Added to favorites.'); setMenu(null); }}>
               {isFav ? '★ Remove from favorites' : '☆ Add to favorites'}
             </button>
             {menu.packId && menu.packId !== 'starter' && (
-              <button type="button" role="menuitem" className="text-rose-300 hover:underline cursor-pointer"
+              <button type="button" role="menuitem" className="min-h-11 px-3 rounded-full text-rose-300 hover:bg-rose-950/40 cursor-pointer"
                 onClick={() => { apply(removeStickerFromPack(state, menu.packId!, menu.sticker), 'Removed from pack.'); setMenu(null); }}>
                 Remove from pack
               </button>
             )}
-            <button type="button" className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer" onClick={() => setMenu(null)}>Close</button>
+            <button type="button" className="ml-auto min-h-11 px-3 rounded-full text-[#8B9BAB] hover:text-white hover:bg-white/10 cursor-pointer" onClick={() => setMenu(null)}>Close</button>
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <span className="text-[#8B9BAB]">Add to pack:</span>
             {state.packs.filter((p) => p.id !== 'starter').map((p) => (
               <button key={p.id} type="button" role="menuitem"
-                className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
+                className="min-h-11 px-3 py-2 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
                 onClick={() => { apply(addStickerToPack(state, p.id, menu.sticker), `Added to "${p.name}" pack.`); setMenu(null); }}>
                 {p.name}
               </button>
@@ -142,7 +142,7 @@ export const StickerPanel: React.FC<{
         </div>
       )}
 
-      <div className="max-h-64 overflow-y-auto pr-0.5">
+      <div className="max-h-64 overflow-y-auto overscroll-contain pr-0.5">
         {state.packs.map((pack) => (
           <div key={pack.id} className="mt-2">
             <div className="flex items-center gap-2 text-[12px] font-semibold text-[#8B9BAB]">
@@ -150,7 +150,7 @@ export const StickerPanel: React.FC<{
               <span>{pack.stickers.length}</span>
               {pack.id !== 'starter' && (
                 <>
-                  <button type="button" className="ml-auto inline-flex items-center gap-1 text-[#6AB3F3] hover:underline cursor-pointer"
+                  <button type="button" className="ml-auto min-h-11 px-2 inline-flex items-center gap-1 rounded-full text-[#6AB3F3] hover:bg-white/10 cursor-pointer"
                     onClick={() => fileInputs.current.get(pack.id)?.click()}>
                     <Plus className="w-3.5 h-3.5" /> Add stickers
                   </button>
@@ -189,7 +189,7 @@ export const StickerPanel: React.FC<{
         />
         <button
           type="button"
-          className="shrink-0 bg-[#3390EC] rounded-full px-4 py-2 text-sm font-semibold cursor-pointer"
+          className="min-h-11 shrink-0 bg-[#3390EC] rounded-full px-4 py-2 text-sm font-semibold cursor-pointer"
           onClick={() => {
             const r = createPack(state, newPackName);
             if (r.error) setNote(r.error); else { apply(r.state, 'Pack created — now add stickers.'); setNewPackName(''); }

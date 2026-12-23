@@ -19,8 +19,13 @@
   --tc-bubble-out: #2B5278;
   --tc-text: #FFFFFF;
   --tc-secondary: #8B9BAB;
+  /* Set from visualViewport in App: shrinks with the software
+     keyboard, unlike 100vh and (on iOS) 100dvh. */
+  --app-height: 100dvh;
 }
 html, body, #root { height: 100%; }
+html, body { width: 100%; max-width: 100%; overflow-x: clip; }
+img, video, canvas, svg { max-width: 100%; }
 body {
   background: var(--tc-bg);
   color: var(--tc-text);
@@ -43,9 +48,42 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 @media (pointer: coarse) {
   .tc-longpress { -webkit-touch-callout: none; user-select: none; touch-action: manipulation; }
 }
+/* Mobile-first touch floor: every tappable control is at least
+   44×44 CSS px on a phone/coarse pointer. This is a floor, not a
+   layout size — wider text buttons keep their natural width. */
+@media (pointer: coarse), (max-width: 640px) {
+  button, [role="button"] { min-height: 44px; min-width: 44px; }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select { min-height: 44px; }
+  textarea { min-height: 44px; }
+  a[download], a[href][class*="rounded"] {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  label[title="Change photo"] { width: 44px !important; height: 44px !important; }
+}
+/* Modal/sheet geometry shared by settings, info, confirm and pickers:
+   dynamic viewport height (keyboard-safe) + safe-area margins, so a
+   panel can never run under the notch, home bar or keyboard. */
+.tc-modal-backdrop {
+  padding-top: max(12px, env(safe-area-inset-top, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+}
+.tc-modal-panel {
+  max-width: 100%;
+  max-height: calc(var(--app-height, 100dvh) - 24px);
+  overscroll-behavior: contain;
+}
+.tc-safe-x {
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
+}
+.tc-safe-top { padding-top: env(safe-area-inset-top, 0px); }
+.tc-safe-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
 @media (max-width: 640px) {
   input, textarea, select { font-size: 16px !important; }
-  button { min-height: 40px; }
   .message-bubble-target { font-size: 15px; line-height: 20px; }
 }
 @keyframes tc-shimmer { 0% { opacity: .45; } 50% { opacity: .9; } 100% { opacity: .45; } }

@@ -25,7 +25,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { crashed: boolea
   render() {
     if (!this.state.crashed) return this.props.children;
     return (
-      <div style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, background: '#0E1621', color: '#FFFFFF', fontFamily: 'system-ui, sans-serif', padding: 24, textAlign: 'center' }}>
+      <div style={{ minHeight: 'var(--app-height, 100dvh)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, background: '#0E1621', color: '#FFFFFF', fontFamily: 'system-ui, sans-serif', padding: 24, textAlign: 'center' }}>
         <div style={{ fontSize: 20, fontWeight: 600 }}>VoidChat crashed</div>
         <div style={{ color: '#8B9BAB', fontSize: 14 }}>Your chats are safe. Reload to continue.</div>
         <button

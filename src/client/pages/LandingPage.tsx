@@ -591,33 +591,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </button>
         {rowMenu === entry.key && (
           <div role="menu" aria-label={`Chat options for ${entry.name}`} data-row-menu="true" onClick={(e) => e.stopPropagation()}
-            className="absolute right-3 top-full z-30 w-56 rounded-lg bg-[#17212B] border border-black/60 shadow-2xl p-1.5 text-sm">
-            <button type="button" role="menuitem" onClick={() => toggleIn('pinned', entry.key)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
+            className="fixed inset-x-3 bottom-3 z-[70] max-h-[calc(var(--app-height,100dvh)-24px)] overflow-y-auto overscroll-contain rounded-2xl bg-[#17212B] border border-black/60 shadow-2xl p-2 pb-[max(8px,env(safe-area-inset-bottom,0px))] text-[15px] sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-3 sm:top-full sm:w-64 sm:rounded-lg sm:p-1.5 sm:text-sm">
+            <button type="button" role="menuitem" onClick={() => toggleIn('pinned', entry.key)} className="w-full min-h-12 flex items-center gap-3 text-left px-3 py-3 rounded-xl hover:bg-[#202B36] cursor-pointer">
               {pinned ? <PinOff className="w-4 h-4 text-[#8B9BAB]" /> : <Pin className="w-4 h-4 text-[#8B9BAB]" />} {pinned ? 'Unpin' : 'Pin'}
             </button>
-            <button type="button" role="menuitem" onClick={() => toggleIn('muted', entry.key, entry.roomCode)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
+            <button type="button" role="menuitem" onClick={() => toggleIn('muted', entry.key, entry.roomCode)} className="w-full min-h-12 flex items-center gap-3 text-left px-3 py-3 rounded-xl hover:bg-[#202B36] cursor-pointer">
               {muted ? <Volume2 className="w-4 h-4 text-[#8B9BAB]" /> : <VolumeX className="w-4 h-4 text-[#8B9BAB]" />} {muted ? 'Unmute' : 'Mute'}
             </button>
-            <button type="button" role="menuitem" onClick={() => toggleIn('archived', entry.key)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
+            <button type="button" role="menuitem" onClick={() => toggleIn('archived', entry.key)} className="w-full min-h-12 flex items-center gap-3 text-left px-3 py-3 rounded-xl hover:bg-[#202B36] cursor-pointer">
               <Archive className="w-4 h-4 text-[#8B9BAB]" /> {isArchived ? 'Unarchive' : 'Archive'}
             </button>
             <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={moveMenu === entry.key}
               onClick={() => setMoveMenu((cur) => (cur === entry.key ? null : entry.key))}
-              className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
+              className="w-full min-h-12 flex items-center gap-3 text-left px-3 py-3 rounded-xl hover:bg-[#202B36] cursor-pointer">
               <FolderIcon className="w-4 h-4 text-[#8B9BAB]" /> Move to folder
             </button>
             {moveMenu === entry.key && (
               <div role="menu" aria-label={`Move ${entry.name} to folder`} className="ml-4 border-l border-[#242F3D] pl-1.5 py-0.5">
                 {customFolders.names.map((name) => (
                   <button key={name} type="button" role="menuitem" onClick={() => applyMove(entry.key, name)}
-                    className="w-full flex items-center gap-2 text-left px-2.5 py-1.5 rounded-md hover:bg-[#202B36] cursor-pointer">
+                    className="w-full min-h-11 flex items-center gap-2 text-left px-3 py-2 rounded-lg hover:bg-[#202B36] cursor-pointer">
                     <span className="flex-1 truncate">{name}</span>
                     {customFolders.assign[entry.key] === name && <Check className="w-4 h-4 text-[#6AB3F3]" />}
                   </button>
                 ))}
                 {customFolders.assign[entry.key] && (
                   <button type="button" role="menuitem" onClick={() => applyMove(entry.key, null)}
-                    className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[#202B36] cursor-pointer text-[#8B9BAB]">
+                    className="w-full min-h-11 text-left px-3 py-2 rounded-lg hover:bg-[#202B36] cursor-pointer text-[#8B9BAB]">
                     Remove from folder
                   </button>
                 )}
@@ -636,7 +636,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             )}
             <button type="button" role="menuitem" onClick={() => setDeleteTarget(entry)}
-              className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer text-rose-400">
+              className="mt-2 border-t border-[#242F3D] w-full min-h-12 flex items-center gap-3 text-left px-3 py-3 rounded-xl hover:bg-rose-950/40 cursor-pointer text-rose-400">
               <Trash2 className="w-4 h-4" /> Delete
             </button>
           </div>
@@ -652,7 +652,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   );
 
   return (
-    <div id="landing-page" className={`${embedded ? 'h-full w-full' : 'h-[100dvh]'} flex bg-[#0E1621] text-white select-none`} onClick={() => rowMenu && setRowMenu(null)}>
+    <div id="landing-page" className={`${embedded ? 'h-full w-full' : 'h-[var(--app-height,100dvh)]'} flex max-w-full overflow-hidden bg-[#0E1621] text-white select-none`} onClick={() => rowMenu && setRowMenu(null)}>
       {/* Folder rail */}
       <nav aria-label="Chat folders" className="hidden md:flex w-[72px] shrink-0 flex-col items-stretch bg-[#0E1621] border-r border-black/50 pt-2 overflow-y-auto">
         <button id="landing-menu-btn" type="button" aria-label="Menu" onClick={() => setDrawerOpen(true)}
@@ -696,20 +696,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Chat list */}
       <aside className={`${embedded ? 'flex-1 min-w-0' : 'w-full sm:w-[340px] lg:w-[380px] shrink-0 sm:border-r border-black/50'} flex flex-col bg-[#17212B] relative`}>
-        <header className="flex items-center gap-2 px-3 pt-2.5 pb-2">
+        <header className="flex items-center gap-2 px-3 pb-2 tc-safe-top" style={{ paddingTop: 'max(10px, env(safe-area-inset-top, 0px))', paddingLeft: 'max(12px, env(safe-area-inset-left, 0px))', paddingRight: 'max(12px, env(safe-area-inset-right, 0px))' }}>
           <button type="button" aria-label="Menu" onClick={() => setDrawerOpen(true)}
-            className="md:hidden w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer shrink-0">
+            className="md:hidden w-11 h-11 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer shrink-0">
             <Menu className="w-5 h-5" />
           </button>
-          <label className="flex-1 flex items-center gap-2.5 bg-[#242F3D] rounded-full px-4 h-9 ring-1 ring-transparent focus-within:ring-[#3390EC] transition-shadow">
+          <label className="flex-1 flex items-center gap-2.5 bg-[#242F3D] rounded-full pl-4 pr-1 min-h-11 ring-1 ring-transparent focus-within:ring-[#3390EC] transition-shadow">
             <Search className="w-4 h-4 text-[#8B9BAB] shrink-0" />
             <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search"
               aria-label="Search users, groups and channels"
               className="bg-transparent outline-none text-base sm:text-sm w-full placeholder:text-[#8B9BAB]" />
-            {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="text-[#8B9BAB] hover:text-white cursor-pointer shrink-0"><X className="w-4 h-4" /></button>}
+            {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="w-11 h-11 grid place-items-center rounded-full text-[#8B9BAB] hover:text-white cursor-pointer shrink-0"><X className="w-4 h-4" /></button>}
           </label>
           <button type="button" aria-label="Add story" title="Add story" onClick={addStory}
-            className="w-9 h-9 rounded-full bg-[#242F3D] hover:bg-[#2B5278]/60 flex items-center justify-center text-[#8B9BAB] hover:text-white cursor-pointer shrink-0">
+            className="w-11 h-11 rounded-full bg-[#242F3D] hover:bg-[#2B5278]/60 flex items-center justify-center text-[#8B9BAB] hover:text-white cursor-pointer shrink-0">
             <Plus className="w-4 h-4" />
           </button>
         </header>
@@ -718,12 +718,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           const prompt = recoveryPrompt(recoveryProfile, recoverySnoozedUntil, Date.now(), recoveryDismissed);
           if (!prompt) return null;
           return (
-            <div role="alert" title={prompt.body} className="mx-3 mb-1.5 flex items-center gap-1.5 rounded-lg bg-amber-950/50 border border-amber-800/60 pl-2.5 pr-1 py-1 text-xs text-amber-100">
+            <div role="alert" title={prompt.body} className="mx-3 mb-1.5 flex flex-wrap items-center gap-1.5 rounded-lg bg-amber-950/50 border border-amber-800/60 pl-2.5 pr-1 py-1 text-xs text-amber-100">
               <Mail className="w-3.5 h-3.5 shrink-0 text-amber-300" aria-hidden="true" />
               <span className="flex-1 min-w-0 truncate">{prompt.line}</span>
               <button type="button"
                 onClick={() => { setSettingsSection(prompt.section); setSettingsOpen(true); }}
-                className="shrink-0 rounded-full bg-[#3390EC] px-2.5 py-1 font-medium text-white cursor-pointer">
+                className="min-h-11 shrink-0 rounded-full bg-[#3390EC] px-3 py-2 font-medium text-white cursor-pointer">
                 {prompt.actionLabel}
               </button>
               <button type="button" title="Remind me in a week" aria-label="Remind me in a week"
@@ -732,7 +732,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   safeSet('local', recoverySnoozeKey(username), String(until));
                   setRecoverySnoozedUntil(until);
                 }}
-                className="shrink-0 rounded-full px-2 py-1 text-amber-200 hover:bg-white/10 cursor-pointer">
+                className="min-h-11 shrink-0 rounded-full px-3 py-2 text-amber-200 hover:bg-white/10 cursor-pointer">
                 Later
               </button>
               <button type="button" title="Dismiss permanently" aria-label="Dismiss recovery reminder permanently"
@@ -740,7 +740,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   safeSet('local', recoveryDismissKey(username), '1');
                   setRecoveryDismissed(true);
                 }}
-                className="shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-amber-200 hover:bg-white/10 cursor-pointer">
+                className="shrink-0 w-11 h-11 rounded-full flex items-center justify-center text-amber-200 hover:bg-white/10 cursor-pointer">
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -754,7 +754,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             return (
               <button key={f.id} type="button" role="tab" aria-selected={active}
                 onClick={() => chooseFolder(f.id)}
-                className={`py-2 text-sm font-medium whitespace-nowrap cursor-pointer border-b-2 transition-colors ${active ? 'border-[#3390EC] text-[#6AB3F3]' : 'border-transparent text-[#8B9BAB] hover:text-white'}`}>
+                className={`min-h-11 shrink-0 px-2 py-2 text-sm font-medium whitespace-nowrap cursor-pointer border-b-2 transition-colors ${active ? 'border-[#3390EC] text-[#6AB3F3]' : 'border-transparent text-[#8B9BAB] hover:text-white'}`}>
                 {f.label}
                 {countFor(f.id) > 0 && <span aria-label={`${countFor(f.id)} unread`} className="ml-1.5 inline-flex min-w-[18px] h-[18px] px-1 rounded-full bg-[#3E546A] text-white text-[11px] font-semibold items-center justify-center align-middle">{countFor(f.id) > 99 ? '99+' : countFor(f.id)}</span>}
               </button>
@@ -766,7 +766,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             return (
               <button key={id} type="button" role="tab" aria-selected={active}
                 onClick={() => chooseFolder(id)}
-                className={`py-2 text-sm font-medium whitespace-nowrap cursor-pointer border-b-2 transition-colors ${active ? 'border-[#3390EC] text-[#6AB3F3]' : 'border-transparent text-[#8B9BAB] hover:text-white'}`}>
+                className={`min-h-11 shrink-0 px-2 py-2 text-sm font-medium whitespace-nowrap cursor-pointer border-b-2 transition-colors ${active ? 'border-[#3390EC] text-[#6AB3F3]' : 'border-transparent text-[#8B9BAB] hover:text-white'}`}>
                 {name}
                 {countFor(id) > 0 && <span aria-label={`${countFor(id)} unread`} className="ml-1.5 inline-flex min-w-[18px] h-[18px] px-1 rounded-full bg-[#3E546A] text-white text-[11px] font-semibold items-center justify-center align-middle">{countFor(id) > 99 ? '99+' : countFor(id)}</span>}
               </button>
@@ -774,7 +774,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           })}
         </div>
 
-        <nav className="flex-1 overflow-y-auto" aria-label="Chats">
+        <nav className="flex-1 overflow-y-auto overscroll-contain pb-20" aria-label="Chats">
           {!searching && folder === 'contacts' && (
             <button type="button" onClick={() => setNewChatOpen(true)}
               className="w-full flex items-center gap-2.5 px-2.5 py-[7px] hover:bg-[#202B36] cursor-pointer text-left">
@@ -893,19 +893,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         )}
         {!creating && (
           <button type="button" aria-label="New chat" title="New chat" onClick={() => setNewChatOpen(true)}
-            className="absolute bottom-4 right-4 z-20 w-12 h-12 rounded-full bg-[#3390EC] hover:brightness-95 text-white flex items-center justify-center shadow-lg cursor-pointer">
+            style={{ bottom: 'max(16px, env(safe-area-inset-bottom, 0px))', right: 'max(16px, env(safe-area-inset-right, 0px))' }}
+            className="absolute z-20 w-14 h-14 rounded-full bg-[#3390EC] hover:brightness-95 text-white flex items-center justify-center shadow-lg cursor-pointer">
             <Pencil className="w-5 h-5" />
           </button>
         )}
       </aside>
+      {rowMenu && (
+        <button type="button" aria-label="Close chat options" onClick={() => setRowMenu(null)}
+          className="fixed inset-0 z-[60] bg-black/45 sm:hidden cursor-pointer" />
+      )}
 
       {/* Hamburger drawer */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div ref={drawerTrapRef} tabIndex={-1} data-autofocus role="dialog" aria-modal="true" aria-label="Menu"
             onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDrawerOpen(false); setEmojiPickerOpen(false); } }}
-            className="w-[290px] max-w-[85vw] bg-[#17212B] flex flex-col shadow-2xl overflow-y-auto">
-            <div className="px-5 pt-6 pb-4">
+            className="w-[300px] max-w-[88vw] h-[var(--app-height,100dvh)] bg-[#17212B] flex flex-col shadow-2xl overflow-y-auto overscroll-contain tc-safe-bottom" style={{ paddingLeft: 'env(safe-area-inset-left, 0px)' }}>
+            <div className="px-5 pb-4" style={{ paddingTop: 'max(24px, env(safe-area-inset-top, 0px))' }}>
               <button type="button" onClick={addStory} title="My story" className="cursor-pointer">
                 <span className="tc-avatar w-[54px] h-[54px] rounded-full flex items-center justify-center font-semibold text-lg text-white"
                   style={{ background: colorFor(username) }}>
@@ -924,11 +929,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="mt-2 p-2 rounded-xl bg-[#242F3D] flex flex-wrap gap-1.5 items-center">
                   {['😀', '🔥', '💻', '🎮', '🎧', '✈️', '☕', '💤', '🚀'].map((em) => (
                     <button key={em} type="button" aria-label={`Set emoji status ${em}`} onClick={() => { applyEmojiStatus(em); setEmojiPickerOpen(false); }}
-                      className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer text-base">{em}</button>
+                      className="w-11 h-11 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer text-lg">{em}</button>
                   ))}
                   {emojiStatus && (
                     <button type="button" onClick={() => { applyEmojiStatus(''); setEmojiPickerOpen(false); }}
-                      className="text-xs text-rose-400 px-2 py-1 rounded hover:bg-white/10 cursor-pointer ml-auto">Clear</button>
+                      className="min-h-11 text-sm text-rose-400 px-3 py-2 rounded-full hover:bg-white/10 cursor-pointer ml-auto">Clear</button>
                   )}
                 </div>
               )}
@@ -979,10 +984,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="leading-tight">
                 <div className="font-semibold text-[#8B9BAB]">VoidChat</div>
                 <button type="button" onClick={() => { setInfoSection('updates'); setDrawerOpen(false); }}
-                  className="text-xs text-[#8B9BAB] hover:underline cursor-pointer text-left">Version {APP_VERSION} – About</button>
+                  className="min-h-11 text-xs text-[#8B9BAB] hover:underline cursor-pointer text-left">Version {APP_VERSION} – About</button>
               </div>
               <button type="button" onClick={() => { void logout().finally(() => window.location.reload()); }}
-                className="text-rose-400 hover:underline cursor-pointer text-xs">Log Out</button>
+                className="min-h-11 px-2 text-rose-400 hover:underline cursor-pointer text-sm">Log Out</button>
             </div>
           </div>
           <button type="button" aria-label="Close menu" className="flex-1 bg-black/50 cursor-pointer" onClick={() => setDrawerOpen(false)} />
@@ -990,8 +995,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       )}
 
       {storyView && (
-        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4" onClick={() => setStoryView(null)}>
-          <div ref={storyTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Story by ${storyView.username}`} className="w-full max-w-sm aspect-[9/16] max-h-[85vh] bg-[#17212B] rounded-2xl p-5 flex flex-col text-white" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center tc-modal-backdrop" onClick={() => setStoryView(null)}>
+          <div ref={storyTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Story by ${storyView.username}`} className="tc-modal-panel w-full max-w-sm aspect-[9/16] bg-[#17212B] rounded-2xl p-5 flex flex-col text-white overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-semibold">{storyView.username} <span className="text-[#8B9BAB] font-normal">{new Date(storyView.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>
             {storyView.photo
               ? <img src={storyView.photo} alt="" loading="lazy" className="mt-4 rounded-xl object-cover flex-1 min-h-0" />
@@ -1002,11 +1007,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       )}
       {profileOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setProfileOpen(false)}>
-          <div ref={profileTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="My profile" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center tc-modal-backdrop" onClick={() => setProfileOpen(false)}>
+          <div ref={profileTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="My profile" className="tc-modal-panel bg-[#17212B] text-white rounded-2xl w-full max-w-sm overflow-y-auto overscroll-contain shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 pt-4 pb-2">
               <h2 className="font-semibold text-base">Info</h2>
-              <button type="button" aria-label="Close profile" onClick={() => setProfileOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+              <button type="button" aria-label="Close profile" onClick={() => setProfileOpen(false)} className="w-11 h-11 grid place-items-center rounded-full text-[#8B9BAB] hover:text-white hover:bg-[#202B36] cursor-pointer shrink-0"><svg width="18" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
             <div className="px-5 pb-5 flex flex-col items-center text-center">
               {myProfile?.photo ? (
@@ -1048,12 +1053,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       )}
       {storyComposeOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setStoryComposeOpen(false)}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center tc-modal-backdrop" onClick={() => setStoryComposeOpen(false)}>
           <div ref={storyComposeTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="New story"
-            className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm p-5 shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+            className="tc-modal-panel bg-[#17212B] text-white rounded-2xl w-full max-w-sm p-5 overflow-y-auto overscroll-contain shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <h2 className="font-semibold text-base">Add Story</h2>
-              <button type="button" aria-label="Close add story" onClick={() => setStoryComposeOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+              <button type="button" aria-label="Close add story" onClick={() => setStoryComposeOpen(false)} className="w-11 h-11 grid place-items-center rounded-full text-[#8B9BAB] hover:text-white hover:bg-[#202B36] cursor-pointer shrink-0"><svg width="18" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
             <form onSubmit={submitStory} className="space-y-3">
               {storyError && <p role="alert" className="text-sm text-red-400">{storyError}</p>}
@@ -1082,14 +1087,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       )}
       {newChatOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setNewChatOpen(false)}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center tc-modal-backdrop" onClick={() => setNewChatOpen(false)}>
           <div ref={newChatTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="New chat"
-            className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm p-5 shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+            className="tc-modal-panel bg-[#17212B] text-white rounded-2xl w-full max-w-sm p-5 overflow-y-auto overscroll-contain shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <h2 className="font-semibold text-base">New Chat</h2>
-              <button type="button" aria-label="Close new chat" onClick={() => setNewChatOpen(false)} className="text-[#8B9BAB] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+              <button type="button" aria-label="Close new chat" onClick={() => setNewChatOpen(false)} className="w-11 h-11 grid place-items-center rounded-full text-[#8B9BAB] hover:text-white hover:bg-[#202B36] cursor-pointer shrink-0"><svg width="18" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
-            <label className="flex items-center gap-2.5 bg-[#242F3D] rounded-full px-4 h-10 ring-1 ring-transparent focus-within:ring-[#3390EC]">
+            <label className="flex items-center gap-2.5 bg-[#242F3D] rounded-full px-4 min-h-11 ring-1 ring-transparent focus-within:ring-[#3390EC]">
               <Search className="w-4 h-4 text-[#8B9BAB] shrink-0" />
               <input autoFocus value={personQuery} onChange={(e) => setPersonQuery(e.target.value)}
                 placeholder="Search by username" aria-label="Search by username"

@@ -126,15 +126,15 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   const heading = group ? group.name : chatTitle || (chatKind === 'channel' ? 'Channel info' : chatKind === 'saved' ? 'Saved Messages' : 'Chat info');
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
-      <div ref={trapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={heading} className="bg-[#17212B] text-white rounded-2xl w-full max-w-md max-h-[85dvh] sm:max-h-[82vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center tc-modal-backdrop" onClick={onClose}>
+      <div ref={trapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={heading} className="tc-modal-panel bg-[#17212B] text-white rounded-2xl w-full max-w-md flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center px-5 pt-4 pb-3 border-b border-black/30">
           <h2 className="font-semibold text-lg truncate">{heading}</h2>
-          <button type="button" aria-label="Close group info" onClick={onClose} className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          <button type="button" aria-label="Close group info" onClick={onClose} className="ml-auto w-11 h-11 shrink-0 grid place-items-center rounded-full text-[#8B9BAB] hover:text-white hover:bg-[#202B36] cursor-pointer"><svg width="18" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
 
         {/* Telegram Shared Content Tabs */}
-        <div className="flex border-b border-black/30 px-3 text-xs font-medium bg-[#17212B] overflow-x-auto no-scrollbar" role="tablist" aria-label="Shared content">
+        <div className="flex border-b border-black/30 px-2 text-[13px] font-medium bg-[#17212B] overflow-x-auto no-scrollbar" role="tablist" aria-label="Shared content">
           {([
             ['info', 'Info'],
             ['media', `Media (${shared.media.length})`],
@@ -148,7 +148,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
               role="tab"
               aria-selected={tab === id}
               onClick={() => setTab(id)}
-              className={`px-2.5 py-2.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`min-h-11 px-3 py-2.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 tab === id ? 'border-[#3390EC] text-[#6AB3F3]' : 'border-transparent text-[#8B9BAB] hover:text-white'
               }`}
             >
@@ -162,13 +162,13 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
             <span className="flex-1">Showing loaded messages only — older shared content may exist.</span>
             {onLoadOlder && (
               <button type="button" disabled={loadingOlderHistory} onClick={onLoadOlder}
-                className="text-[#6AB3F3] hover:underline cursor-pointer disabled:opacity-50 shrink-0">
+                className="min-h-11 px-2 text-[#6AB3F3] hover:underline cursor-pointer disabled:opacity-50 shrink-0">
                 {loadingOlderHistory ? 'Loading…' : 'Load older'}
               </button>
             )}
           </div>
         )}
-        <div className="flex-1 min-h-0 overflow-y-auto p-5 pb-6 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 pb-6 space-y-4">
           {tab === 'info' && (
             <>
             {chatKind !== 'saved' && (

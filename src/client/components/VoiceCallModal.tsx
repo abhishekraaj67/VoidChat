@@ -88,7 +88,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       ref={trapRef}
       tabIndex={-1}
       data-autofocus
-      className={minimized ? 'hidden' : "fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fade-in select-none"}
+      className={minimized ? 'hidden' : "fixed inset-0 z-50 flex items-center justify-center tc-modal-backdrop bg-black/85 backdrop-blur-md animate-fade-in select-none"}
       role="dialog"
       aria-hidden={minimized || undefined}
       aria-modal={minimized ? undefined : true}
@@ -97,7 +97,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       {/* Remote audio player */}
       <audio ref={audioRef} autoPlay playsInline />
 
-      <div className="relative w-full max-w-sm rounded-2xl bg-[#0F1117] border border-cyan-500/30 p-8 shadow-2xl shadow-cyan-500/10 text-center space-y-6">
+      <div className="tc-modal-panel relative w-full max-w-sm overflow-y-auto overscroll-contain rounded-2xl bg-[#0F1117] border border-cyan-500/30 p-6 sm:p-8 shadow-2xl shadow-cyan-500/10 text-center space-y-6">
         {/* Call Status Badge */}
         <div className="flex items-center justify-center gap-1.5 text-xs">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />

@@ -71,7 +71,7 @@ export const ApprovalCard: React.FC<{ roomCode: string; approvalId: string; user
       <div className="text-xs opacity-80" role="status">
         {loadError ? (
           <span>✅ Approval card unavailable{' '}
-            <button type="button" className="underline cursor-pointer" onClick={() => { setLoadError(false); load(true); }}>Retry</button>
+            <button type="button" className="min-h-11 px-2 underline cursor-pointer" onClick={() => { setLoadError(false); load(true); }}>Retry</button>
           </span>
         ) : '✅ Approval card loading…'}
       </div>
@@ -102,13 +102,13 @@ export const ApprovalCard: React.FC<{ roomCode: string; approvalId: string; user
       <div className="text-[11px] opacity-70 mt-0.5">Asked by {card.createdBy}</div>
       {(card.detail || card.link || card.decision?.note) && (
         <button type="button" aria-expanded={expanded} onClick={() => setExpanded((o) => !o)}
-          className="mt-1 text-xs text-amber-300 underline cursor-pointer">
+          className="mt-1 min-h-11 px-2 text-sm text-amber-300 underline cursor-pointer">
           {expanded ? 'Hide details' : 'Show details'}
         </button>
       )}
       {expanded && card.detail && <div className="text-sm opacity-90 mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{card.detail}</div>}
       {expanded && card.link && (
-        <a href={card.link} target="_blank" rel="noopener noreferrer" className="block text-sm text-amber-300 underline mt-1 break-all">
+        <a href={card.link} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-sm text-amber-300 underline mt-1 break-all">
           {card.link}
         </a>
       )}
@@ -124,16 +124,16 @@ export const ApprovalCard: React.FC<{ roomCode: string; approvalId: string; user
         <div className="mt-2.5">
           <div className="flex flex-wrap gap-1.5">
             <button type="button" disabled={pending !== null} onClick={() => decide('approve')}
-              className="rounded-full bg-amber-400 text-black font-semibold text-sm px-3.5 py-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-wait">
+              className="min-h-11 rounded-full bg-amber-400 text-black font-semibold text-sm px-4 py-2.5 cursor-pointer disabled:opacity-50 disabled:cursor-wait">
               {pending === 'approve' ? 'Approving…' : 'Approve'}
             </button>
             <button type="button" disabled={pending !== null} onClick={() => decide('reject')}
-              className="rounded-full bg-white/10 text-sm px-3.5 py-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-wait">
+              className="min-h-11 rounded-full bg-white/10 text-sm px-4 py-2.5 cursor-pointer disabled:opacity-50 disabled:cursor-wait">
               {pending === 'reject' ? 'Rejecting…' : 'Reject'}
             </button>
             <button type="button" disabled={pending !== null} aria-expanded={noteOpen}
               onClick={() => setNoteOpen((o) => !o)}
-              className="rounded-full bg-white/10 text-sm px-3.5 py-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-wait">
+              className="min-h-11 rounded-full bg-white/10 text-sm px-4 py-2.5 cursor-pointer disabled:opacity-50 disabled:cursor-wait">
               Request changes
             </button>
           </div>
@@ -144,7 +144,7 @@ export const ApprovalCard: React.FC<{ roomCode: string; approvalId: string; user
                 className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
               <button type="button" disabled={pending !== null || !note.trim()}
                 onClick={() => decide('changes', note.trim())}
-                className="rounded-full bg-amber-400 text-black font-semibold text-sm px-3.5 py-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+                className="min-h-11 rounded-full bg-amber-400 text-black font-semibold text-sm px-4 py-2.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
                 {pending === 'changes' ? 'Sending…' : 'Send request'}
               </button>
             </div>

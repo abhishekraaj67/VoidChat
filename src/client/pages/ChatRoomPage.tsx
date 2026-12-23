@@ -687,7 +687,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   return (
       <div
         id="chat-room-container"
-        className={`${embedded ? 'relative h-full' : 'fixed inset-0 h-[100dvh]'} tg-wallpaper flex flex-col w-full text-[#FFFFFF] overflow-hidden`}
+        className={`${embedded ? 'relative h-full' : 'fixed inset-0 h-[var(--app-height,100dvh)]'} tg-wallpaper flex flex-col w-full text-[#FFFFFF] overflow-hidden`}
       >
         {/* Top Header */}
         <Header
@@ -744,17 +744,17 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             <span className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
               {callState === 'incoming' ? (
                 <>
-                  <button type="button" aria-label="Accept call" className="bg-white/20 hover:bg-white/30 rounded-full w-10 h-10 grid place-items-center cursor-pointer" onClick={acceptCall}><Phone className="w-4 h-4" /></button>
-                  <button type="button" aria-label="Reject call" className="bg-rose-600 hover:bg-rose-500 rounded-full w-10 h-10 grid place-items-center cursor-pointer" onClick={rejectCall}><PhoneOff className="w-4 h-4" /></button>
+                  <button type="button" aria-label="Accept call" className="bg-white/20 hover:bg-white/30 rounded-full w-11 h-11 grid place-items-center cursor-pointer" onClick={acceptCall}><Phone className="w-4 h-4" /></button>
+                  <button type="button" aria-label="Reject call" className="bg-rose-600 hover:bg-rose-500 rounded-full w-11 h-11 grid place-items-center cursor-pointer" onClick={rejectCall}><PhoneOff className="w-4 h-4" /></button>
                 </>
               ) : (
                 <>
                   {callState === 'connected' && (
-                    <button type="button" aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'} className="bg-white/20 hover:bg-white/30 rounded-full w-10 h-10 grid place-items-center cursor-pointer" onClick={toggleMute}>
+                    <button type="button" aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'} className="bg-white/20 hover:bg-white/30 rounded-full w-11 h-11 grid place-items-center cursor-pointer" onClick={toggleMute}>
                       {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                     </button>
                   )}
-                  <button type="button" aria-label="End call" className="bg-rose-600 hover:bg-rose-500 rounded-full w-10 h-10 grid place-items-center cursor-pointer" onClick={endCall}><PhoneOff className="w-4 h-4" /></button>
+                  <button type="button" aria-label="End call" className="bg-rose-600 hover:bg-rose-500 rounded-full w-11 h-11 grid place-items-center cursor-pointer" onClick={endCall}><PhoneOff className="w-4 h-4" /></button>
                 </>
               )}
             </span>
@@ -772,7 +772,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
                   unblockParticipant(id);
                 }
               }}
-              className="text-[#3390EC] hover:underline cursor-pointer"
+              className="min-h-11 px-2 text-[#3390EC] hover:underline cursor-pointer shrink-0"
             >
               Unblock all
             </button>
@@ -782,7 +782,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         {!storedChat && crypto.unverifiedPeerIds.length > 0 && (
           <div className="bg-amber-950/40 border-b border-amber-800/40 px-4 py-1.5 flex items-center justify-between text-xs text-amber-300">
             <span>Encryption key has not been verified in this session.</span>
-            <button type="button" onClick={() => setGroupInfoOpen(true)} className="text-[#3390EC] hover:underline cursor-pointer">Verify</button>
+            <button type="button" onClick={() => setGroupInfoOpen(true)} className="min-h-11 px-2 text-[#3390EC] hover:underline cursor-pointer shrink-0">Verify</button>
           </div>
         )}
 
@@ -813,7 +813,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             {serverHits.map((hit) => (
               <button key={hit.messageId} type="button" role="option" aria-selected="false"
                 onClick={() => void handleJumpToMessage(hit.messageId)}
-                className="w-full text-left px-4 py-2 hover:bg-[#17212B] cursor-pointer border-b border-[#242F3D]/50 last:border-0">
+                className="w-full min-h-11 text-left px-4 py-2.5 hover:bg-[#17212B] cursor-pointer border-b border-[#242F3D]/50 last:border-0">
                 <span className="flex items-baseline gap-2 text-[11px] text-[#8B9BAB]">
                   <span className="font-semibold text-[#6AB3F3]">{hit.senderName}</span>
                   <span>{new Date(hit.timestamp).toLocaleString()}</span>
@@ -861,7 +861,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         {roomExpired && (
           <div className="bg-rose-950/40 border-b border-rose-800/40 px-4 py-2 flex items-center justify-between text-xs text-rose-300">
             <span>This chat is no longer available.</span>
-            <button type="button" onClick={onLeave} className="text-[#3390EC] hover:underline cursor-pointer">
+            <button type="button" onClick={onLeave} className="min-h-11 px-2 text-[#3390EC] hover:underline cursor-pointer shrink-0">
               Back to home
             </button>
           </div>
@@ -925,7 +925,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           />
 
           {reportTarget && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label={`Report ${reportTarget.senderName}`}>
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 tc-modal-backdrop" role="dialog" aria-modal="true" aria-label={`Report ${reportTarget.senderName}`}>
               <div className="w-full max-w-sm rounded-2xl bg-[#17212B] border border-black/40 p-4 text-white shadow-2xl">
                 <h2 className="font-semibold text-[17px]">Report {reportTarget.senderName}</h2>
                 <p className="mt-1 text-sm text-[#8B9BAB]">They will not be told. Blocking (in the same menu) stops them right away; a report goes to the admin queue.</p>
@@ -981,8 +981,8 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
         </main>
 
         {forwardMsg && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={closeForward}>
-            <div ref={forwardTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Forward message" className="bg-[#17212B] text-white rounded-2xl w-full max-w-sm max-h-[70vh] overflow-auto p-4" onClick={(e) => e.stopPropagation()}>
+          <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center tc-modal-backdrop" onClick={closeForward}>
+            <div ref={forwardTrapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Forward message" className="tc-modal-panel bg-[#17212B] text-white rounded-2xl w-full max-w-sm overflow-y-auto overscroll-contain p-4" onClick={(e) => e.stopPropagation()}>
               <div className="flex items-center justify-between mb-1">
                 <div className="font-semibold">Forward to…</div>
                 <button type="button" data-autofocus onClick={closeForward} className="text-sm text-[#6AB3F3] hover:underline cursor-pointer">Cancel</button>

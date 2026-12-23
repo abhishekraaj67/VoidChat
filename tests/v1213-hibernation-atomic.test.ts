@@ -113,10 +113,10 @@ describe('v1.2.16 small fixes', () => {
     expect(src).toContain('schedBusyRef');
     expect(src).toContain('if (schedBusyRef.current) return;');
   });
-  it('JoinRoom error has Retry and uses 100dvh', () => {
+  it('JoinRoom error has Retry and uses keyboard-safe app height', () => {
     const src = readFileSync('src/client/pages/JoinRoomPage.tsx', 'utf8');
     expect(src).toContain('Retry');
-    expect(src).toContain('min-h-[100dvh]');
+    expect(src).toContain('min-h-[var(--app-height,100dvh)]');
     expect(src).not.toContain('min-h-screen');
   });
   it('story limit matches server cap 200 everywhere', () => {

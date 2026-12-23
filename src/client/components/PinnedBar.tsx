@@ -45,7 +45,7 @@ export const PinnedBar: React.FC<PinnedBarProps> = ({
           never nested inside another interactive element. */}
       <button type="button" aria-label="Jump to pinned message" title={hasMoreHistory ? 'Older pinned messages may exist — scroll up to load more history' : 'Click to jump to pinned message'}
         onClick={() => onJumpToMessage(currentMsg.id)}
-        className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer">
+        className="min-h-11 flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer">
         <span className="w-[3px] self-stretch rounded bg-[#3390EC] shrink-0" />
         <span className="min-w-0">
           <span className="block text-[#6AB3F3] font-medium leading-4">Pinned Message{pinnedMessages.length > 1 ? ` ${validIndex + 1}/${pinnedMessages.length}${hasMoreHistory ? '+' : ''}` : hasMoreHistory ? ' (loaded)' : ''}</span>
@@ -61,7 +61,7 @@ export const PinnedBar: React.FC<PinnedBarProps> = ({
             <button
               type="button"
               onClick={handlePrev}
-              className="w-9 h-9 grid place-items-center rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF]"
+              className="w-11 h-11 grid place-items-center rounded-full hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF]"
               title="Previous pinned message" aria-label="Previous pinned message"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
@@ -69,7 +69,7 @@ export const PinnedBar: React.FC<PinnedBarProps> = ({
             <button
               type="button"
               onClick={handleNext}
-              className="w-9 h-9 grid place-items-center rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF]"
+              className="w-11 h-11 grid place-items-center rounded-full hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF]"
               title="Next pinned message" aria-label="Next pinned message"
             >
               <ChevronRight className="w-3.5 h-3.5" />
@@ -83,7 +83,7 @@ export const PinnedBar: React.FC<PinnedBarProps> = ({
             e.stopPropagation();
             onUnpin(currentMsg.id);
           }}
-          className="w-9 h-9 grid place-items-center rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-rose-400 transition-colors"
+          className="w-11 h-11 grid place-items-center rounded-full hover:bg-[#242F3D] text-[#8B9BAB] hover:text-rose-400 transition-colors"
           title="Unpin message" aria-label="Unpin message"
         >
           <X className="w-3.5 h-3.5" />

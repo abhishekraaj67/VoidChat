@@ -894,7 +894,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       }`}
       style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
-      <div className="w-full px-2 sm:px-3 py-1.5">
+      <div className="w-full max-w-full px-2 sm:px-3 py-1.5" style={{ paddingLeft: 'max(8px, env(safe-area-inset-left, 0px))', paddingRight: 'max(8px, env(safe-area-inset-right, 0px))' }}>
         {/* Hidden File Input */}
         <input
           id="chat-file-input"
@@ -932,7 +932,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 if (onCancelEdit) onCancelEdit();
                 restoreDraft();
               }}
-              className="p-1 text-[#8B9BAB] hover:text-[#FFFFFF] transition-colors cursor-pointer shrink-0"
+              className="w-11 h-11 grid place-items-center rounded-full text-[#8B9BAB] hover:text-[#FFFFFF] transition-colors cursor-pointer shrink-0"
               title="Cancel edit (Esc)" aria-label="Cancel edit"
             >
               <X className="w-3.5 h-3.5" />
@@ -944,7 +944,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         {replyingTo && !editingMessage && (
           <div
             id="reply-preview-banner"
-            className="mb-2 p-2 px-3 rounded-lg bg-[#182533] border-l-2 border-l-[#3390EC] border border-[#242F3D] flex items-center justify-between text-xs text-[#FFFFFF] shadow-sm animate-in fade-in slide-in-from-bottom-1 duration-150"
+            className="mb-2 min-h-12 p-2 pl-3 pr-1 rounded-lg bg-[#182533] border-l-2 border-l-[#3390EC] border border-[#242F3D] flex items-center justify-between text-xs text-[#FFFFFF] shadow-sm animate-in fade-in slide-in-from-bottom-1 duration-150"
           >
             <div className="flex items-center gap-2 truncate min-w-0 pr-2">
               <Reply className="w-3.5 h-3.5 text-[#3390EC] shrink-0" />
@@ -960,7 +960,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             <button
               type="button"
               onClick={onCancelReply}
-              className="p-1 text-[#8B9BAB] hover:text-[#FFFFFF] transition-colors cursor-pointer shrink-0"
+              className="w-11 h-11 grid place-items-center rounded-full text-[#8B9BAB] hover:text-[#FFFFFF] transition-colors cursor-pointer shrink-0"
               title="Cancel reply (Esc)" aria-label="Cancel reply"
             >
               <X className="w-3.5 h-3.5" />
@@ -978,7 +978,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             <button
               type="button"
               onClick={() => setFileError(null)}
-              className="p-1 hover:text-rose-100 cursor-pointer"
+              className="w-11 h-11 grid place-items-center rounded-full hover:text-rose-100 cursor-pointer shrink-0" aria-label="Dismiss file error"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -1023,7 +1023,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 setStagedFiles((prev) => prev.filter((_, i) => i !== stagedIdx));
                 setIsViewOnce(false);
               }}
-              className="p-1 text-[#8B9BAB] hover:text-rose-400 transition-colors cursor-pointer shrink-0"
+              className="w-11 h-11 grid place-items-center rounded-full text-[#8B9BAB] hover:text-rose-400 transition-colors cursor-pointer shrink-0"
               title={`Remove ${stagedFile.name}`} aria-label={`Remove ${stagedFile.name}`}
             >
               <X className="w-3.5 h-3.5" />
@@ -1087,7 +1087,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           </div>
         )}
         {panel && (
-          <div className="mb-2 bg-[#17212B] rounded-2xl p-3 text-white border border-black/40 shadow-xl">
+          <div className="mb-2 max-w-full max-h-[min(460px,calc(var(--app-height,100dvh)*0.55))] overflow-y-auto overscroll-contain bg-[#17212B] rounded-2xl p-3 text-white border border-black/40 shadow-xl">
             {panel === 'emoji' && <div className="grid grid-cols-8 gap-1 text-2xl">
               {['😀','😂','❤️','👍','🔥','🎉','😮','😢','🙏','👏','💯','🚀','⭐','🍕','⚽','🎵','😎','🤔','👀','✅','❌','🙌','💪','🌙'].map((e) => (
                 <button key={e} type="button" className="cursor-pointer hover:scale-125 transition-transform" onClick={() => setText((t) => truncateToBoundary(t + e, MAX_COMPOSER_UNITS))}>{e}</button>))}
@@ -1138,8 +1138,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 onClick={() => { if (disabled) return; if (!approvalTitle.trim()) { setApprovalError('Add a title first.'); return; } if (approvalLink.trim() && !/^https?:\/\/\S+$/.test(approvalLink.trim())) { setApprovalError('Link must start with http:// or https://'); return; } if (!onCreateApproval) { setApprovalError('Approval cards are not available in this chat.'); return; } void Promise.resolve(onCreateApproval(approvalTitle.trim(), approvalDetail.trim(), approvalLink.trim())).then((ok) => { if (ok === false) { setApprovalError('Approval card could not be created — your text is still here, try again.'); } else { disarmSilentFor('Approval cards', disarmScheduleFor('Approval cards')); if (replyingTo && onCancelReply) { onCancelReply(); setScheduledNote('Approval cards cannot include a reply — reply cleared.'); } setApprovalTitle(''); setApprovalDetail(''); setApprovalLink(''); setApprovalError(''); setPanel(null); } }); }}>Send approval card</button>
             </div>}
             {/* Telegram-style pill tabs at the bottom of the panel. */}
-            <div className="flex justify-center mt-3">
-              <div className="inline-flex items-center gap-1 bg-[#0E1621] rounded-full p-1 text-[13px]" role="tablist" aria-label="Composer pickers">
+            <div className="flex items-center gap-1.5 mt-3 max-w-full">
+              <div className="flex flex-1 min-w-0 items-center gap-1 overflow-x-auto no-scrollbar bg-[#0E1621] rounded-full p-1 text-[13px]" role="tablist" aria-label="Composer pickers">
                 {([
                   ['emoji', 'Emoji'],
                   ['gif', 'GIFs'],
@@ -1148,12 +1148,12 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                   ['approval', 'Approval'],
                 ] as const).map(([t, label]) => (
                   <button key={t} type="button" role="tab" aria-selected={panel === t} onClick={() => setPanel(t)}
-                    className={`px-3.5 py-1.5 rounded-full cursor-pointer font-medium ${panel === t ? 'bg-[#2B5278] text-white' : 'text-[#8B9BAB] hover:text-white'}`}>
+                    className={`min-h-11 shrink-0 px-3.5 py-2 rounded-full cursor-pointer font-medium ${panel === t ? 'bg-[#2B5278] text-white' : 'text-[#8B9BAB] hover:text-white'}`}>
                     {label}
                   </button>
                 ))}
-                <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="text-[#8B9BAB] hover:text-white cursor-pointer px-2"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
               </div>
+              <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="w-11 h-11 shrink-0 grid place-items-center rounded-full bg-[#0E1621] text-[#8B9BAB] hover:text-white cursor-pointer"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
           </div>
         )}
@@ -1218,7 +1218,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                     : 'Add file caption...'
                   : chatKind === 'channel' ? 'Write a broadcast message...' : 'Message'
               }
-              className="flex-1 min-w-0 bg-transparent text-white text-base leading-[21px] placeholder-[#8B9BAB] focus:outline-none resize-none px-1 py-2 min-h-[40px] max-h-[160px] self-center disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Message"
+              className="flex-1 min-w-0 bg-transparent text-white text-base leading-[21px] placeholder-[#8B9BAB] focus:outline-none resize-none px-1 py-2 min-h-[44px] max-h-[min(160px,calc(var(--app-height,100dvh)*0.32))] self-center disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Message"
             />
               {text.length > 500 && (
                 <span className={`text-[10px] pr-1 self-center shrink-0 ${overTextLimit ? 'text-amber-400 font-semibold' : 'text-[#8B9BAB]'}`}

@@ -61,9 +61,9 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   return (
     <div
       id="message-search-bar"
-      className="bg-[#0E1621] border-b border-[#242F3D] px-2.5 sm:px-4 py-2 flex items-center justify-between gap-2 sm:gap-3 text-xs select-none animate-in slide-in-from-top-2 duration-150 w-full max-w-4xl mx-auto"
+      className="bg-[#0E1621] border-b border-[#242F3D] px-2.5 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-xs select-none animate-in slide-in-from-top-2 duration-150 w-full max-w-4xl mx-auto"
     >
-      <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0 max-w-md">
+      <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-[170px] max-w-md">
         <Search className="w-3.5 h-3.5 text-[#3390EC] shrink-0" />
         <input
           ref={inputRef}
@@ -98,7 +98,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           <span className="flex items-center gap-1.5 text-[11px] text-[#8B9BAB]">
             <span className="hidden md:inline">Loaded messages only</span>
             <button type="button" disabled={loadingOlderHistory} onClick={onLoadOlder}
-              className="px-2 py-1 rounded-lg bg-[#242F3D] hover:bg-[#2B5278]/60 text-[#6AB3F3] whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+              className="min-h-11 px-3 py-2 rounded-full bg-[#242F3D] hover:bg-[#2B5278]/60 text-[#6AB3F3] whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
               {loadingOlderHistory ? 'Loading…' : <><span className="sm:hidden">Load older</span><span className="hidden sm:inline">Load older &amp; search</span></>}
             </button>
           </span>
@@ -110,7 +110,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             type="button"
             onClick={onPrevMatch}
             disabled={totalMatches === 0}
-            className="p-1 rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF] disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
+            className="w-11 h-11 grid place-items-center rounded-full hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF] disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
             title="Previous match (Shift+Enter)" aria-label="Previous match"
           >
             <ChevronUp className="w-4 h-4" />
@@ -119,7 +119,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             type="button"
             onClick={onNextMatch}
             disabled={totalMatches === 0}
-            className="p-1 rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF] disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
+            className="w-11 h-11 grid place-items-center rounded-full hover:bg-[#242F3D] text-[#8B9BAB] hover:text-[#FFFFFF] disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
             title="Next match (Enter)" aria-label="Next match"
           >
             <ChevronDown className="w-4 h-4" />
@@ -130,7 +130,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="p-1 rounded hover:bg-[#242F3D] text-[#8B9BAB] hover:text-rose-400 transition-colors cursor-pointer"
+          className="w-11 h-11 grid place-items-center rounded-full hover:bg-[#242F3D] text-[#8B9BAB] hover:text-rose-400 transition-colors cursor-pointer"
           title="Close search (Esc)" aria-label="Close search"
         >
           <X className="w-4 h-4" />

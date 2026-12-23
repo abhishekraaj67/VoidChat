@@ -148,7 +148,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
         <button
           type="button"
           onClick={togglePlay}
-          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer shadow-sm ${
+          className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer shadow-sm ${
             isOwn
               ? 'bg-[#3390EC] hover:bg-[#3390EC]/90 text-black'
               : 'bg-cyan-500 hover:bg-cyan-400 text-black'
@@ -163,7 +163,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
         </button>
 
         {/* Waveform / Scrubber */}
-        <div className="flex-1 space-y-1">
+        <div className="flex-1 min-w-0 space-y-1">
           {/* Animated Waveform Visualizer Bars */}
           <div className="flex items-center gap-0.5 h-4 px-1">
             {[40, 70, 30, 90, 60, 100, 45, 80, 50, 75, 95, 35, 65, 85, 40, 60].map((height, i) => {
@@ -185,7 +185,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
 
           <input type="range" min={0} max={duration || 0} step={0.1} value={Math.min(currentTime, duration || 0)}
             onChange={handleSeek} aria-label="Seek voice note"
-            className="w-full h-1 accent-[#3390EC] cursor-pointer" />
+            className="w-full h-11 accent-[#3390EC] cursor-pointer" />
           {/* Time and Speed */}
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span>
@@ -195,7 +195,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = React.memo(({
             <button
               type="button"
               onClick={toggleSpeed}
-              className="px-1.5 py-0.5 rounded bg-black/40 hover:bg-black/60 text-[10px] font-bold text-cyan-300 transition-colors cursor-pointer"
+              className="min-w-11 min-h-11 px-2.5 py-2 rounded-full bg-black/40 hover:bg-black/60 text-xs font-bold text-cyan-300 transition-colors cursor-pointer"
               title="Playback speed"
             >
               {playbackRate}x

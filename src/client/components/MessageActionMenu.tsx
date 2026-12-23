@@ -43,6 +43,11 @@ export interface MessageActionMenuProps {
   onReportSender?: () => void;
   onForward?: () => void;
   onEngage?: () => void;
+  /** Touch/right-click presentation: a labelled sheet that always
+   *  stays inside the viewport, instead of the compact hover bar. */
+  presentation?: 'toolbar' | 'sheet';
+  onClose?: () => void;
+  extraActions?: Array<{ label: string; onClick: () => void }>;
   /** Own messages: per-member delivered/read times (v1.2.60). */
   sentAt?: number;
   infoRows?: Array<{ user: string; deliveredAt?: number; readAt?: number }>;
@@ -70,6 +75,9 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
   onReportSender,
   onForward,
   onEngage,
+  presentation = 'toolbar',
+  onClose,
+  extraActions = [],
   sentAt,
   infoRows,
 }) => {
@@ -116,13 +124,152 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
     return null;
   }
 
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (presentation === 'sheet') sheetRef.current?.focus({ preventScroll: true });
+  }, [presentation]);
+
   const handleCopy = async () => {
-    if (text) {
-      const ok = await copyToClipboard(text);
-      showToast(ok ? 'Copied message text' : 'Copy failed', ok ? 'success' : 'warning');
+    const value = text || fileName;
+    if (value) {
+      const ok = await copyToClipboard(value);
+      showToast(ok ? (text ? 'Copied message text' : 'Copied file name') : 'Copy failed', ok ? 'success' : 'warning');
     }
     setShowMore(false);
+    onClose?.();
   };
+
+  if (presentation === 'sheet') {
+    const run = (action: () => void) => () => { action(); onClose?.(); };
+    const rowClass = 'w-full min-h-12 flex items-center gap-3 px-4 py-3 rounded-xl text-left text-[15px] text-white hover:bg-[#202B36] active:bg-[#242F3D] cursor-pointer';
+    return (
+      <div
+        className="fixed inset-0 z-[80] bg-black/55 flex items-end sm:items-center sm:justify-end"
+        data-message-sheet="true"
+        onPointerDown={(e) => { if (e.target === e.currentTarget) onClose?.(); }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          ref={sheetRef}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Message actions"
+          className="w-full sm:w-[380px] max-w-full max-h-[calc(var(--app-height,100dvh)-16px)] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-3xl sm:m-4 bg-[#17212B] border border-black/50 shadow-2xl text-white outline-none"
+          style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 0px))' }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-white/20 sm:hidden" aria-hidden="true" />
+          <div className="flex items-center justify-between gap-3 px-4 pt-3 pb-1">
+            <div className="min-w-0">
+              <div className="font-semibold truncate">{senderName || 'Message'}</div>
+              <div className="text-xs text-[#8B9BAB] truncate">{text || fileName || 'Choose an action'}</div>
+            </div>
+            <button type="button" onClick={onClose} aria-label="Close message actions"
+              className="w-11 h-11 shrink-0 rounded-full grid place-items-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer">
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-1 px-3 py-2" role="group" aria-label="React to message">
+            {QUICK_EMOJIS.map((emoji) => {
+              const hasReacted = userReactions.includes(emoji);
+              return (
+                <button key={emoji} type="button" onClick={run(() => onReact(emoji))}
+                  aria-pressed={hasReacted} aria-label={`React with ${emoji}`}
+                  className={`flex-1 min-w-11 h-12 rounded-full text-2xl grid place-items-center cursor-pointer transition-transform active:scale-95 ${hasReacted ? 'bg-[#3390EC]/25 ring-1 ring-[#3390EC]' : 'hover:bg-[#202B36]'}`}>
+                  {emoji}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="px-2 pb-2" role="menu" aria-label="Message options">
+            <button type="button" role="menuitem" onClick={run(onReply)} className={rowClass}>
+              <Reply className="w-5 h-5 text-[#8B9BAB]" /> Reply
+            </button>
+            {(text || fileName) && (
+              <button type="button" role="menuitem" onClick={() => void handleCopy()} className={rowClass}>
+                <Copy className="w-5 h-5 text-[#8B9BAB]" /> {text ? 'Copy' : 'Copy file name'}
+              </button>
+            )}
+            {onForward && !isViewOnce && (
+              <button type="button" role="menuitem" onClick={run(onForward)} className={rowClass}>
+                <Forward className="w-5 h-5 text-[#8B9BAB]" /> Forward
+              </button>
+            )}
+            <button type="button" role="menuitem" onClick={run(onPin)} className={rowClass}>
+              {isPinned ? <PinOff className="w-5 h-5 text-[#3390EC]" /> : <Pin className="w-5 h-5 text-[#8B9BAB]" />}
+              {isPinned ? 'Unpin' : 'Pin'}
+            </button>
+            {extraActions.map((action) => (
+              <button key={action.label} type="button" role="menuitem" onClick={run(action.onClick)} className={rowClass}>
+                <span className="w-5 text-center text-[#8B9BAB]" aria-hidden="true">☆</span> {action.label}
+              </button>
+            ))}
+            {isOwn && text && onEdit && !isViewOnce && (
+              <button type="button" role="menuitem" onClick={run(onEdit)} className={rowClass}>
+                <Edit2 className="w-5 h-5 text-[#3390EC]" /> Edit
+              </button>
+            )}
+            {infoRows && (
+              <button type="button" role="menuitem" aria-expanded={showInfo} onClick={() => setShowInfo((v) => !v)} className={rowClass}>
+                <Info className="w-5 h-5 text-[#8B9BAB]" /> Message info
+              </button>
+            )}
+            {showInfo && infoRows && (
+              <div className="mx-2 mb-2 rounded-xl bg-[#0E1621] border border-[#242F3D] p-3 text-sm" role="status">
+                {sentAt ? <div className="text-[#8B9BAB]">Sent {new Date(sentAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</div> : null}
+                {infoRows.length === 0 && <p className="mt-1 text-[#8B9BAB]">No other members yet — a single tick means it is stored on the server.</p>}
+                {infoRows.slice(0, 100).map((row) => (
+                  <div key={row.user} className="mt-2 border-t border-[#242F3D]/70 pt-2 first:border-t-0 first:pt-0">
+                    <div className="font-medium truncate">{row.user}</div>
+                    <div className={row.readAt ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}>
+                      {row.readAt
+                        ? `Read ${new Date(row.readAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+                        : row.deliveredAt
+                          ? `Delivered ${new Date(row.deliveredAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+                          : 'Not delivered yet'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {!isOwn && onReportSender && (
+              <button type="button" role="menuitem" onClick={run(onReportSender)} className={`${rowClass} text-rose-300`}>
+                <Flag className="w-5 h-5" /> Report
+              </button>
+            )}
+            {!isOwn && onBlockSender && (
+              <button type="button" role="menuitem" onClick={run(onBlockSender)} className={`${rowClass} text-amber-300`}>
+                <UserX className="w-5 h-5" /> Block participant
+              </button>
+            )}
+            <div className="my-2 border-t border-[#242F3D]" aria-hidden="true" />
+            {!showDeleteConfirm ? (
+              <button type="button" role="menuitem" onClick={() => setShowDeleteConfirm(true)} className={`${rowClass} text-rose-300`}>
+                <Trash2 className="w-5 h-5" /> Delete
+              </button>
+            ) : (
+              <div className="mx-2 rounded-xl bg-rose-950/30 border border-rose-800/40 p-2" role="group" aria-label="Delete message options">
+                <button type="button" onClick={run(onDeleteForMe)} className={`${rowClass} text-white`}>
+                  <Trash2 className="w-5 h-5 text-rose-300" /> Delete for me
+                </button>
+                {isOwn && onDeleteForEveryone && (
+                  <button type="button" onClick={run(onDeleteForEveryone)} className={`${rowClass} text-rose-300`}>
+                    <Trash2 className="w-5 h-5" /> Delete for everyone
+                  </button>
+                )}
+                <button type="button" onClick={() => setShowDeleteConfirm(false)} className={rowClass}>
+                  <X className="w-5 h-5 text-[#8B9BAB]" /> Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

@@ -94,8 +94,8 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
   };
 
   return (
-    <div className="h-[100dvh] flex items-center justify-center bg-[#0E1621] text-white px-4">
-      <form onSubmit={mode === 'otp' ? submitOtp : submit} className="w-full max-w-sm bg-[#17212B] rounded-3xl p-7 space-y-4 shadow-2xl ring-1 ring-black/40 tc-fade-up">
+    <div className="min-h-[var(--app-height,100dvh)] max-h-[var(--app-height,100dvh)] overflow-y-auto overscroll-contain flex items-center justify-center bg-[#0E1621] text-white px-4 py-4 tc-safe-top tc-safe-bottom">
+      <form onSubmit={mode === 'otp' ? submitOtp : submit} className="w-full max-w-sm my-auto bg-[#17212B] rounded-3xl p-5 sm:p-7 space-y-4 shadow-2xl ring-1 ring-black/40 tc-fade-up">
         <div className="text-center space-y-1">
           <div className="w-[72px] h-[72px] mx-auto rounded-full bg-[#3390EC] flex items-center justify-center text-2xl font-bold text-white shadow-lg">VC</div>
           <h1 className="text-xl font-semibold">VoidChat</h1>
@@ -118,7 +118,7 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
               autoCapitalize="characters" spellCheck={false} aria-label={useRecovery ? 'Recovery code' : 'Two-factor code'}
               className={inputCls} />}
             {need2fa && <button type="button" onClick={() => { setUseRecovery((v) => !v); setCode(''); }}
-              className="w-full text-sm text-[#3390EC] cursor-pointer">
+              className="w-full min-h-11 py-2 text-sm text-[#3390EC] cursor-pointer">
               {useRecovery ? 'Use authenticator code instead' : 'Lost your authenticator? Use a recovery code'}
             </button>}
             {note && <p role="status" className="rounded-xl bg-[#242F3D] px-4 py-2.5 text-sm text-[#8B9BAB]">{note}</p>}
@@ -127,11 +127,11 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
               {busy ? 'Please wait…' : otpSent ? 'Log In' : 'Send code'}
             </button>
             {otpSent && <button type="button" disabled={busy} onClick={requestOtp}
-              className="w-full text-sm text-[#3390EC] cursor-pointer disabled:opacity-60">
+              className="w-full min-h-11 py-2 text-sm text-[#3390EC] cursor-pointer disabled:opacity-60">
               Send a new code
             </button>}
             <button type="button" onClick={() => switchMode('login')}
-              className="w-full text-sm text-[#3390EC] cursor-pointer">
+              className="w-full min-h-11 py-2 text-sm text-[#3390EC] cursor-pointer">
               Use username and password instead
             </button>
           </>
@@ -150,7 +150,7 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
               autoCapitalize="characters" spellCheck={false} aria-label={useRecovery ? 'Recovery code' : 'Two-factor code'}
               className={inputCls} />}
             {need2fa && <button type="button" onClick={() => { setUseRecovery((v) => !v); setCode(''); }}
-              className="w-full text-sm text-[#3390EC] cursor-pointer">
+              className="w-full min-h-11 py-2 text-sm text-[#3390EC] cursor-pointer">
               {useRecovery ? 'Use authenticator code instead' : 'Lost your authenticator? Use a recovery code'}
             </button>}
             {error && <p role="alert" className="rounded-xl bg-rose-950/50 border border-rose-800/60 px-4 py-2.5 text-sm text-rose-200">{error}</p>}
@@ -158,11 +158,11 @@ export const AuthPage: React.FC<{ onAuth: (username: string, token: string) => v
               {busy ? 'Please wait…' : mode === 'login' ? 'Log In' : 'Sign Up'}
             </button>
             {mode === 'login' && <button type="button" onClick={() => switchMode('otp')}
-              className="w-full text-sm text-[#3390EC] cursor-pointer">
+              className="w-full min-h-11 py-2 text-sm text-[#3390EC] cursor-pointer">
               Log in with email code (optional)
             </button>}
             <button type="button" onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}
-              className="w-full text-sm text-[#3390EC] cursor-pointer">
+              className="w-full min-h-11 py-2 text-sm text-[#3390EC] cursor-pointer">
               {mode === 'login' ? 'No account? Sign up' : 'Already have an account? Log in'}
             </button>
           </>

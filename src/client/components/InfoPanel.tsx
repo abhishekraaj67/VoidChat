@@ -89,6 +89,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.75',
+    date: '23 December 2026',
+    notes: [
+      'Mobile friendly: long-press any message (photo, file, poll and approval card too) — a big menu opens from the bottom with the reaction strip on top (❤️ 👍 😂 😮 😢 🔥) and clearly labelled Reply, Copy, Forward, Pin, Edit/Delete and Report below. Tapping Reply shows the quote bar above the composer, X cancels it. Tapping a reaction again removes it; reactions show under the message with their count',
+      'The whole app now fits phones: every button is at least a 44px tap target, nothing depends on hover, and the chat list, the Emoji/GIF/Sticker/Poll/Approval panel, settings and profile all fit a 360px-wide screen with nothing cut off and no sideways scrolling. When the keyboard opens the composer stays above it and the last message stays visible; notch and home-bar space is respected. Destructive options like Delete sit apart from the rest so they are not tapped by mistake',
+    ],
+  },
+  {
     version: '1.2.74',
     date: '23 December 2026',
     notes: [
@@ -855,23 +863,23 @@ export const InfoPanel: React.FC<{
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center tc-modal-backdrop" onClick={onClose}>
       <div ref={trapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={TITLES[section]}
-        className="bg-[#17212B] text-white rounded-2xl w-full max-w-[480px] max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl border border-black/40"
+        className="tc-modal-panel bg-[#17212B] text-white rounded-2xl w-full max-w-[480px] flex flex-col overflow-hidden shadow-2xl border border-black/40"
         onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 py-3.5 border-b border-black/30 shrink-0">
           {section !== 'menu' && (
             <button type="button" aria-label="Back" onClick={() => onSection('menu')}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer">
+              className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer">
               <ArrowLeft className="w-4 h-4" />
             </button>
           )}
           <h2 className="font-semibold text-[17px] flex-1">{TITLES[section]}</h2>
           <button type="button" onClick={onClose} aria-label="Close"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+            className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
 
-        <div className="flex-1 overflow-auto select-text break-words">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain select-text break-words">
           {section === 'menu' && (
             <div className="pb-4">
               <p className="px-5 pt-4 pb-2 text-sm text-[#8B9BAB]">VoidChat Version {APP_VERSION}</p>

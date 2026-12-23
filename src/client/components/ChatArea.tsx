@@ -274,10 +274,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     );
   };
   // Touch path to message actions: press-and-hold any bubble (text,
-  // file, voice, poll, view-once). Interactive children are ignored so
-  // long-pressing Download / vote / play does not open the menu; the
-  // view-once and reply-quote divs stay pressable because the hook
-  // swallows the release click that would burn/jump.
+  // file/media, voice, poll, approval, view-once). Buttons/links are
+  // pressable too — the hook swallows the release click, so holding
+  // Download / vote / play opens the action sheet instead of firing
+  // that control. Only real text-entry controls are excluded.
   const longPress = useLongPress({ onLongPress: (id) => setActiveActionMenuId(id) });
   // Mobile Back closes the open menu instead of leaving the chat.
   useBackClose(activeActionMenuId !== null, () => setActiveActionMenuId(null));
@@ -368,6 +368,18 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       }
     }
   }, [timeline, peerTyping, searchQuery, currentUserId, currentUserName, roomCode]);
+
+  // Software keyboard open/close resizes the visual viewport; if the
+  // reader was at the bottom, keep the last message above the composer
+  // instead of leaving it hidden behind the keyboard.
+  useEffect(() => {
+    const onViewportResize = () => {
+      if (!pinToBottomRef.current && !nearBottomRef.current) return;
+      requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: 'auto' }));
+    };
+    window.visualViewport?.addEventListener('resize', onViewportResize);
+    return () => window.visualViewport?.removeEventListener('resize', onViewportResize);
+  }, []);
 
   // Scroll to active search match
   useEffect(() => {
@@ -632,7 +644,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             id={`msg-container-${msg.id}`}
             onMouseEnter={() => setHoveredId(msg.id)}
             onMouseLeave={() => setHoveredId((h) => (h === msg.id ? null : h))}
-            {...longPress.bind(msg.id, 'a,button,input,textarea,select,[data-no-longpress]')}
+            {...longPress.bind(msg.id, 'input,textarea,select,[data-no-longpress]')}
             onContextMenu={(e) => {
               e.preventDefault();
               longPress.bind(msg.id).onContextMenu();
@@ -648,7 +660,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             {/* Message body: w-fit ensures bubble size matches content, max-w ensures it doesn't exceed viewport fraction.
                 IMPORTANT: No min-w-0 here — that would starve the bubble of natural content width inside a flex column,
                 causing short words like 'hi' or 'hello' to wrap character-by-character. */}
-            <div className={`relative w-fit ${isChannel ? 'max-w-[92%] sm:max-w-[85%] min-w-[min(240px,92%)]' : 'max-w-[85%] sm:max-w-[75%]'}`}>
+            <div className={`relative w-fit max-w-full ${isChannel ? 'max-w-[92%] sm:max-w-[85%] min-w-[min(240px,92%)]' : 'max-w-[88%] sm:max-w-[75%]'}`}>
                 {/* Quoted Reply Preview (if message is a reply) */}
                 {msg.replyTo && (
                   <div
@@ -779,15 +791,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     alt={attachment.name || 'sticker'}
                     className="w-44 h-44 sm:w-52 sm:h-52 object-contain select-none cursor-pointer"
                     draggable={false}
-                    title="Sticker — long-press for favorite / save to pack"
-                    onContextMenu={(e) => { e.preventDefault(); setStickerMenuId((prev) => (prev === msg.id ? null : msg.id)); }}
+                    title="Sticker — tap for favorite / save to pack, long-press for reply and reactions"
                     onClick={() => setStickerMenuId((prev) => (prev === msg.id ? null : msg.id))}
                   />
                   {stickerMenuId === msg.id && (
                     <div className="mt-1 flex flex-wrap gap-1.5 text-[12px]" role="menu" aria-label="Sticker options">
-                      <button type="button" role="menuitem" className="px-2.5 py-1 rounded-full bg-[#182533] border border-[#242F3D] text-[#6AB3F3] hover:underline cursor-pointer"
+                      <button type="button" role="menuitem" className="min-h-11 px-3.5 py-2 rounded-full bg-[#182533] border border-[#242F3D] text-[#6AB3F3] hover:underline cursor-pointer"
                         onClick={() => void saveReceivedSticker(msg, 'favorite')}>☆ Add to favorites</button>
-                      <button type="button" role="menuitem" className="px-2.5 py-1 rounded-full bg-[#182533] border border-[#242F3D] text-[#6AB3F3] hover:underline cursor-pointer"
+                      <button type="button" role="menuitem" className="min-h-11 px-3.5 py-2 rounded-full bg-[#182533] border border-[#242F3D] text-[#6AB3F3] hover:underline cursor-pointer"
                         onClick={() => void saveReceivedSticker(msg, 'pack')}>Save to pack</button>
                     </div>
                   )}
@@ -815,7 +826,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   {msg.attachmentLoadFailed ? (
                     <div className="mt-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-red-400">Failed to load attachment.</span>
-                      <button type="button" onClick={() => onRetryAttachment && onRetryAttachment(msg.id)} className="px-2.5 py-1.5 rounded-lg bg-[#242F3D] border border-[#3390EC]/30 text-xs text-[#3390EC] cursor-pointer shrink-0">Retry</button>
+                      <button type="button" onClick={() => onRetryAttachment && onRetryAttachment(msg.id)} className="min-h-11 px-3.5 py-2 rounded-full bg-[#242F3D] border border-[#3390EC]/30 text-sm text-[#3390EC] cursor-pointer shrink-0">Retry</button>
                     </div>
                   ) : (
                     <div className="mt-2 text-xs text-[#8B9BAB]" aria-live="polite">Loading attachment…</div>
@@ -861,7 +872,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       id={`download-attachment-${msg.id}`}
                       href={attachment.streamUrl ? `${attachment.streamUrl}${attachment.streamUrl.includes('?') ? '&' : '?'}download=1` : attachment.dataUrl}
                       download={attachment.name.replace(/[\\/]/g, '_')}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#242F3D] hover:bg-[#2B3A4D] border border-[#3390EC]/30 hover:border-[#3390EC]/60 text-xs text-[#3390EC] flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer shadow-xs"
+                      className="min-w-11 min-h-11 px-3 py-2 rounded-full bg-[#242F3D] hover:bg-[#2B3A4D] border border-[#3390EC]/30 hover:border-[#3390EC]/60 text-sm text-[#3390EC] flex items-center justify-center gap-1.5 transition-colors shrink-0 cursor-pointer shadow-xs"
                       title="Download"
                       aria-label={`Download ${attachment.name}`}
                     >
@@ -890,7 +901,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         </div>
                         <a href={extra.streamUrl ? `${extra.streamUrl}${extra.streamUrl.includes('?') ? '&' : '?'}download=1` : extra.dataUrl}
                           download={extra.name.replace(/[\\/]/g, '_')}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#242F3D] hover:bg-[#2B3A4D] border border-[#3390EC]/30 text-xs text-[#3390EC] flex items-center gap-1.5 shrink-0 cursor-pointer"
+                          className="min-w-11 min-h-11 px-3 py-2 rounded-full bg-[#242F3D] hover:bg-[#2B3A4D] border border-[#3390EC]/30 text-sm text-[#3390EC] flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                           title="Download" aria-label={`Download ${extra.name}`}>
                           <Download className="w-3.5 h-3.5" />
                           <span className="hidden md:inline">Download</span>
@@ -1003,16 +1014,17 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 </div>
               )}
 
-              {/* Action Toolbar: inline below bubble on narrow screens when active (zero overlap);
-                  consistent top corner anchor on md+ (pinned smoothly via onEngage when opening More). */}
+              {/* Desktop hover keeps the compact toolbar. Any explicit
+                  open (long-press, right-click, tap, keyboard) gets the
+                  labelled sheet, fixed inside the viewport so the last
+                  message can never hide it under the composer. */}
               {(hoveredId === msg.id || activeActionMenuId === msg.id) && (
               <div
                 className={`message-action-wrapper z-30 transition-all duration-150 ${
                   activeActionMenuId === msg.id
-                    ? `relative mt-1.5 w-fit ${isOwn ? 'ml-auto' : ''} md:mt-0 md:absolute ${index === 0 ? 'md:top-1' : 'md:-top-5'} ${isOwn ? 'md:right-0' : 'md:left-0'} opacity-100 pointer-events-auto`
+                    ? ''
                     : `hidden md:block md:absolute ${index === 0 ? 'md:top-1' : 'md:-top-5'} ${isOwn ? 'md:right-0' : 'md:left-0'} opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto`
                 }`}
-                style={{ maxWidth: 'calc(100vw - 1.5rem)' }}
               >
                 <MessageActionMenu
                   messageId={msg.id}
@@ -1033,6 +1045,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     readAt: row.readAt,
                   })) : undefined}
                   onEngage={() => setActiveActionMenuId(msg.id)}
+                  presentation={activeActionMenuId === msg.id ? 'sheet' : 'toolbar'}
+                  onClose={() => setActiveActionMenuId(null)}
+                  extraActions={isStickerImg ? [
+                    { label: 'Add sticker to favorites', onClick: () => void saveReceivedSticker(msg, 'favorite') },
+                    { label: 'Save sticker to pack', onClick: () => void saveReceivedSticker(msg, 'pack') },
+                  ] : undefined}
                   onReply={() => {
                     setActiveActionMenuId(null);
                     onReply(msg);
@@ -1097,7 +1115,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             )}
             {/* Reaction Pills Below Bubble */}
             {msg.reactions && Object.keys(msg.reactions).length > 0 && (
-              <div className="flex flex-wrap items-center gap-1 -mt-2 relative z-10 px-2">
+              <div className="flex flex-wrap items-center gap-1.5 mt-1 relative z-10 px-1">
                 {Object.entries(msg.reactions).map(([emoji, userIds]) => {
                   const hasReacted = userIds.includes(currentUserId)
                     || (currentUserName ? userIds.includes(currentUserName.toLowerCase()) : false);
@@ -1108,7 +1126,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       onClick={() => onReact(msg.id, emoji)}
                       aria-pressed={hasReacted}
                       aria-label={`${emoji}, ${userIds.length} reaction${userIds.length > 1 ? 's' : ''}${hasReacted ? ', including yours' : ''}`}
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs transition-colors cursor-pointer ${
+                      className={`inline-flex min-h-11 items-center gap-1.5 px-3 py-2 rounded-full text-sm transition-colors cursor-pointer ${
                         hasReacted
                           ? 'bg-[#2B5278] border border-[#3390EC]/70 text-white'
                           : 'bg-[#17212B] border border-black/40 text-white/85 hover:bg-[#202B36]'
@@ -1116,7 +1134,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       title={`${userIds.length} reaction${userIds.length > 1 ? 's' : ''}`}
                     >
                       <span>{emoji}</span>
-                      <span className="text-[10px] font-semibold">{userIds.length}</span>
+                      <span className="text-xs font-semibold">{userIds.length}</span>
                     </button>
                   );
                 })}

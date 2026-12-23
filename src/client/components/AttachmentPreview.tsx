@@ -254,7 +254,7 @@ export const AttachmentPreview: React.FC<{ attachment: EncryptedFileAttachment }
     };
     return (
       <button type="button" onClick={openPdf}
-        className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#242F3D] hover:bg-[#2B3A4D] border border-[#3390EC]/30 text-xs text-[#3390EC] cursor-pointer">
+        className="mt-2.5 min-h-11 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#242F3D] hover:bg-[#2B3A4D] border border-[#3390EC]/30 text-xs text-[#3390EC] cursor-pointer">
         <Eye className="w-3.5 h-3.5" /> Preview PDF
       </button>
     );

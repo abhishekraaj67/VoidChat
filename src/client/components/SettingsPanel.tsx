@@ -169,27 +169,27 @@ export const SettingsPanel: React.FC<{ onClose: () => void; initialSection?: Set
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={requestClose}>
-      <div ref={trapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={titles[section]} className="bg-[#17212B] text-white rounded-2xl w-full max-w-[380px] max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center tc-modal-backdrop" onClick={requestClose}>
+      <div ref={trapRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={titles[section]} className="tc-modal-panel bg-[#17212B] text-white rounded-2xl w-full max-w-[380px] flex flex-col overflow-hidden shadow-2xl border border-black/40" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 py-3.5 border-b border-black/30 shrink-0">
           {section !== 'menu' && (
             <button type="button" aria-label="Back" onClick={() => { setSection('menu'); setNote(''); }}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer">
+              className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer">
               <ArrowLeft className="w-4 h-4" />
             </button>
           )}
           <h2 className="font-semibold text-[17px] flex-1">{titles[section]}</h2>
-          <button type="button" onClick={requestClose} aria-label="Close" className="w-8 h-8 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          <button type="button" onClick={requestClose} aria-label="Close" className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white cursor-pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
 
         {confirmDiscard && (
           <div role="alertdialog" aria-label="Discard unsaved changes?" className="px-4 py-3 bg-rose-500/15 border-b border-black/30 flex items-center gap-2 text-sm shrink-0">
             <span className="flex-1">Discard unsaved changes?</span>
-            <button type="button" className="px-3 py-1.5 rounded-full bg-[#242F3D] cursor-pointer" onClick={() => setConfirmDiscard(false)}>Keep editing</button>
-            <button type="button" className="px-3 py-1.5 rounded-full bg-rose-500 text-white cursor-pointer" onClick={onClose}>Discard</button>
+            <button type="button" className="min-h-11 px-3 py-2 rounded-full bg-[#242F3D] cursor-pointer shrink-0" onClick={() => setConfirmDiscard(false)}>Keep editing</button>
+            <button type="button" className="min-h-11 px-3 py-2 rounded-full bg-rose-500 text-white cursor-pointer shrink-0" onClick={onClose}>Discard</button>
           </div>
         )}
-        <div className="flex-1 overflow-auto">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
           {!profile ? (
             <p className="p-5 text-sm text-[#8B9BAB]">{note || 'Loading…'}</p>
           ) : section === 'menu' ? (
@@ -204,7 +204,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void; initialSection?: Set
                       {profile.username.slice(0, 2).toUpperCase()}
                     </div>
                   )}
-                  <label title="Change photo" className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#242F3D] border border-[#17212B] flex items-center justify-center cursor-pointer hover:bg-[#3390EC]">
+                  <label title="Change photo" className="absolute -bottom-2 -right-2 w-11 h-11 rounded-full bg-[#242F3D] border border-[#17212B] flex items-center justify-center cursor-pointer hover:bg-[#3390EC]">
                     <Camera className="w-3.5 h-3.5 text-white" />
                     <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPhoto(f); }} />
                   </label>

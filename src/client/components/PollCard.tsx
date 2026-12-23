@@ -61,7 +61,7 @@ export const PollCard: React.FC<{ roomCode: string; pollId: string; username: st
       <div className="text-xs opacity-80" role="status">
         {loadError ? (
           <span>📊 Poll unavailable{' '}
-            <button type="button" className="underline cursor-pointer" onClick={() => { setLoadError(false); load(true); }}>Retry</button>
+            <button type="button" className="min-h-11 px-2 underline cursor-pointer" onClick={() => { setLoadError(false); load(true); }}>Retry</button>
           </span>
         ) : '📊 Poll loading…'}
       </div>
@@ -86,7 +86,7 @@ export const PollCard: React.FC<{ roomCode: string; pollId: string; username: st
         return (
           <button key={i} type="button" disabled={pendingOption !== null}
             aria-pressed={mine === i}
-            className={`block w-full text-left my-1 ${pendingOption !== null ? 'opacity-60 cursor-wait' : 'cursor-pointer'}`}
+            className={`block w-full min-h-11 text-left my-1 rounded-lg px-2 py-2 hover:bg-white/5 ${pendingOption !== null ? 'opacity-60 cursor-wait' : 'cursor-pointer'}`}
             onClick={() => vote(i)}>
             <div className="flex justify-between text-xs"><span className="min-w-0 [overflow-wrap:anywhere]">{mine === i ? '✓ ' : ''}{opt}{pendingOption === i ? ' …' : ''}</span><span>{pct}%</span></div>
             <div className="h-1.5 rounded bg-white/15 overflow-hidden"><div className="h-full bg-[#3390EC]" style={{ width: `${pct}%` }} /></div>

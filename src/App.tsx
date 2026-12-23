@@ -83,6 +83,27 @@ export default function App() {
     }
   };
 
+  // Keyboard-safe app height: visualViewport shrinks when the mobile
+  // software keyboard opens (100dvh does not on iOS), so the composer
+  // rides above the keyboard instead of hiding behind it.
+  useEffect(() => {
+    const apply = () => {
+      const height = window.visualViewport?.height || window.innerHeight;
+      if (height > 0) document.documentElement.style.setProperty('--app-height', `${Math.round(height)}px`);
+    };
+    apply();
+    window.visualViewport?.addEventListener('resize', apply);
+    window.visualViewport?.addEventListener('scroll', apply);
+    window.addEventListener('resize', apply);
+    window.addEventListener('orientationchange', apply);
+    return () => {
+      window.visualViewport?.removeEventListener('resize', apply);
+      window.visualViewport?.removeEventListener('scroll', apply);
+      window.removeEventListener('resize', apply);
+      window.removeEventListener('orientationchange', apply);
+    };
+  }, []);
+
   useEffect(() => {
     if (safeGet('local', 'voidchat-user')) {
       getProfile().catch((err) => {
@@ -239,7 +260,7 @@ export default function App() {
 
   return (
     <ToastProvider>
-    <div className="h-[100dvh] w-full flex overflow-hidden bg-[#0E1621] text-[#FFFFFF] font-sans antialiased">
+    <div className="h-[var(--app-height,100dvh)] w-full max-w-full flex overflow-hidden bg-[#0E1621] text-[#FFFFFF] font-sans antialiased">
       {openError && (
         <div role="alert" className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-3 px-4 py-2 rounded-lg bg-[#3B1D1D]/95 border border-red-500/40 shadow-xl text-sm text-[#FFFFFF] max-w-[92vw]">
           <span>{openError}</span>
