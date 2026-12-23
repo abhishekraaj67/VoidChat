@@ -82,6 +82,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.58',
+    date: '23 December 2026',
+    notes: [
+      'Files: MP4 and WEBM video (VP8 and VP9) now send and play in chat \u2014 before, WEBM was listed as allowed but rejected, and MP4 was not accepted at all',
+      'Files: work files now send too \u2014 MD, DOCX, XLSX, PPTX, CSV, JSON, XML, YAML, HTML, CSS, JS, TS, PY, SQL, LOG, ZIP, RAR, 7Z, TAR, GZ, plus SVG, HEIC, AAC, FLAC, MOV, MKV and AVI. Limit stays 3 MB and is shown on the attach button before you pick a file',
+      'Files: checks now use the real file signature, and errors say the true reason \u2014 unsupported type, name/type mismatch, corrupt or renamed file, or over the 3 MB limit',
+    ],
+  },
+  {
     version: '1.2.57',
     date: '23 December 2026',
     notes: [

@@ -148,7 +148,7 @@ describe('Server-Side Protocol & Input Validation', () => {
       expect(isSafeAttachmentUrl('javascript:alert(document.cookie)')).toBe(false);
       expect(isSafeAttachmentUrl('JAVASCRIPT:alert(1)')).toBe(false);
       expect(isSafeAttachmentUrl('vbscript:msgbox(1)')).toBe(false);
-      expect(isSafeAttachmentUrl('data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==')).toBe(false);
+      expect(isSafeAttachmentUrl('data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==')).toBe(true); // v1.2.58: html work file, rendered as download card only
       expect(isSafeAttachmentUrl('data:application/xhtml+xml;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==')).toBe(false);
       expect(isSafeAttachmentUrl('https://evil.com/malware.exe')).toBe(false);
       expect(isSafeAttachmentUrl('')).toBe(false);
@@ -185,9 +185,9 @@ describe('Server-Side Protocol & Input Validation', () => {
     });
 
     it('rejects dangerous and executable types', () => {
-      expect(isAllowedAttachmentMime('text/html')).toBe(false);
-      expect(isAllowedAttachmentMime('image/svg+xml')).toBe(false);
-      expect(isAllowedAttachmentMime('application/javascript')).toBe(false);
+      expect(isAllowedAttachmentMime('text/html')).toBe(true); // v1.2.58 work file, download-only
+      expect(isAllowedAttachmentMime('image/svg+xml')).toBe(true); // v1.2.58, <img> only
+      expect(isAllowedAttachmentMime('application/javascript')).toBe(true); // v1.2.58 code file, download-only
       expect(isAllowedAttachmentMime('application/x-msdownload')).toBe(false);
       expect(isAllowedAttachmentMime('application/octet-stream')).toBe(false);
       expect(isAllowedAttachmentMime('')).toBe(false);

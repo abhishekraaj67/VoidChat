@@ -88,7 +88,7 @@ describe('stored delete/edit', () => {
     const { state, map } = fakeState();
     const room = new RoomDurableObject(state as never, {});
     await room.fetch(req('/init', { body: { roomCode: 'DELEDIT002', mode: 'group', allowedUsers: ['alice'] } }));
-    const dataUrl = `data:image/png;base64,${Buffer.from('fake-png-bytes').toString('base64')}`;
+    const dataUrl = `data:image/png;base64,${Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0,0,0]).toString('base64')}`;
     const post = await room.fetch(req('/post', {
       headers: { 'X-Username': 'alice' },
       body: {

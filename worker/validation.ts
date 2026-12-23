@@ -9,6 +9,7 @@
  */
 
 import { ROOM_CODE_REGEX } from '../src/utils/room-code.ts';
+import { ALLOWED_ATTACHMENT_MIME_TYPES as SHARED_MIME_TYPES, validateFileType } from '../src/utils/file-types.ts';
 import { ClientMessage } from '../src/types/protocol.ts';
 
 export const MAX_USERNAME_LENGTH = 32;
@@ -17,22 +18,7 @@ export const MAX_CIPHERTEXT_LENGTH = Math.floor(4.5 * 1024 * 1024); // 3 MB atta
 export const MAX_MESSAGE_ID_LENGTH = 64;
 export const MAX_PARTICIPANT_ID_LENGTH = 64;
 
-export const ALLOWED_ATTACHMENT_MIME_TYPES = [
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'application/pdf',
-  'text/plain',
-  'audio/mpeg',
-  'audio/webm',
-  'audio/ogg',
-  'audio/mp4',
-  'audio/wav',
-  'audio/aac',
-  'audio/x-m4a',
-  'audio/m4a',
-];
+export const ALLOWED_ATTACHMENT_MIME_TYPES = SHARED_MIME_TYPES;
 export const MAX_ATTACHMENT_SIZE_BYTES = 3 * 1024 * 1024; // 3 MB
 
 export interface ValidationResult<T = unknown> {
@@ -431,5 +417,14 @@ export function validateStoredAttachment(
   }
   const name = (typeof att.name === 'string' ? att.name : 'file')
     .replace(/[\u0000-\u001f\u007f/\\]/g, '_').slice(0, 180) || 'file';
-  return { ok: true, name, size: decoded, type: mime };
+  // Signature check on the real bytes: extension + MIME + signature
+  // must agree, so a renamed executable cannot ride in as .mp4/.md.
+  let head: Uint8Array;
+  try {
+    const bin = atob(b64.slice(0, 1024));
+    head = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  } catch { return { ok: false, status: 400, error: 'Attachment payload is not valid base64' }; }
+  const verdict = validateFileType(name, mime, head);
+  if (!verdict.ok) return { ok: false, status: 400, error: verdict.error };
+  return { ok: true, name, size: decoded, type: verdict.mime };
 }

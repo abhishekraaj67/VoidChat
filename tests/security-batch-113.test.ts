@@ -114,14 +114,18 @@ describe('v1.1.3 attachment MIME server gate', () => {
     expect(validateStoredAttachment({ dataUrl: 'data:image/png,hello', type: 'image/png', size: 5, name: 'x' }).ok).toBe(false);
     expect(validateStoredAttachment({ dataUrl: `data:image/png;base64,${png}`, type: 'image/png', size: 999999, name: 'x' }).ok).toBe(false);
     expect(validateStoredAttachment({ dataUrl: `data:image/png;base64,${png}`, type: 'image/png', size: 4, name: 'a/b.png' })).toMatchObject({ ok: true, name: 'a_b.png', size: 4 });
-    expect(validateStoredAttachment({ dataUrl: `data:audio/mpeg;base64,${png}`, type: 'audio/mpeg', size: 4, name: 's.mp3' }).ok).toBe(true);
+    const mp3 = Buffer.from('ID3\x03\x00\x00\x00').toString('base64');
+    expect(validateStoredAttachment({ dataUrl: `data:audio/mpeg;base64,${mp3}`, type: 'audio/mpeg', size: 7, name: 's.mp3' }).ok).toBe(true);
+    // Signature gate: PNG bytes renamed .mp3 are now refused.
+    expect(validateStoredAttachment({ dataUrl: `data:audio/mpeg;base64,${png}`, type: 'audio/mpeg', size: 4, name: 's.mp3' }).ok).toBe(false);
   });
 
   it('/post with bad attachment stores nothing (text not stored either)', async () => {
     const room = new RoomDurableObject(fakeState().state as never, {});
     await room.fetch(req('/init', { body: { roomCode: 'STEST123456', mode: 'group', allowedUsers: ['alice'], persistent: true } }));
-    const png2 = Buffer.from([1, 2, 3, 4]).toString('base64');
-    const bad = await room.fetch(req('/post', { headers: { 'X-Username': 'alice' }, body: { messageId: 'msg-badatt01', text: 'hi', attachment: { dataUrl: `data:text/html;base64,${png2}`, type: 'text/html', size: 4, name: 'x.html' } } }));
+    const png2 = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64');
+    const exe = Buffer.from([0x4d, 0x5a, 0x00, 0x00]).toString('base64');
+    const bad = await room.fetch(req('/post', { headers: { 'X-Username': 'alice' }, body: { messageId: 'msg-badatt01', text: 'hi', attachment: { dataUrl: `data:text/html;base64,${exe}`, type: 'text/html', size: 4, name: 'x.html' } } }));
     expect(bad.status).toBe(400);
     const good = await room.fetch(req('/post', { headers: { 'X-Username': 'alice' }, body: { messageId: 'msg-goodatt1', text: '', attachment: { dataUrl: `data:image/png;base64,${png2}`, type: 'image/png', size: 4, name: 'x.png' } } }));
     expect(good.status).toBe(200);

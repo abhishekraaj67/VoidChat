@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea.ts';
 import { EncryptedFileAttachment, ReplyReference } from '../../types/protocol.ts';
+import { validateFileType } from '../../utils/file-types.ts';
 import { formatFileSize, formatCallDuration } from '../../utils/format.ts';
 import { truncateToBoundary } from '../../utils/message-text.ts';
 import { scheduleServerMessage, listServerScheduled, cancelServerScheduled, ServerScheduled } from '../../services/api.ts';
@@ -31,23 +32,6 @@ const MAX_CHAR_COUNT = 2000;
 const SILENT_PREFIX_LEN = 10; // [[SILENT]] counts toward the 2000 cap
 const MAX_FILE_SIZE_BYTES = 3 * 1024 * 1024; // 3 MB encrypted peer payload limit
 
-const ALLOWED_MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'application/pdf',
-  'text/plain',
-  'audio/webm',
-  'audio/ogg',
-  'audio/mpeg',
-  'audio/mp4',
-  'audio/wav',
-  'audio/aac',
-  'audio/x-m4a',
-  'audio/m4a',
-]);
-const ALLOWED_FILE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'pdf', 'txt', 'mp3', 'wav', 'ogg', 'm4a', 'webm']);
 
 interface MessageInputProps {
   onSendMessage: (
@@ -400,35 +384,35 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     }, 2000);
   };
 
-  const processFile = (file: File) => {
+  const processFile = async (file: File) => {
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      setFileError(`File exceeds 3 MB limit (${formatFileSize(file.size)}). Select a smaller file.`);
+      setFileError(`"${file.name}" is ${formatFileSize(file.size)} \u2014 over the 3 MB limit. Compress it or send a smaller file.`);
       return;
     }
-
-    const ext = file.name.split('.').pop()?.toLowerCase() || '';
-    if ((file.type && !ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) || !ALLOWED_FILE_EXTENSIONS.has(ext)) {
-      setFileError('Unsupported file type. Allowed formats: JPG, PNG, WEBP, GIF, PDF, TXT, MP3, WAV, OGG, M4A, WEBM.');
+    if (file.size === 0) {
+      setFileError(`"${file.name}" is empty (0 bytes), so there is nothing to send.`);
       return;
     }
-
+    let head: Uint8Array;
+    try {
+      head = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
+    } catch {
+      setFileError('Failed to read file locally.');
+      return;
+    }
+    const verdict = validateFileType(file.name, file.type, head);
+    if (!verdict.ok) {
+      setFileError(verdict.error);
+      return;
+    }
     setFileError(null);
     const generation = ++fileGenerationRef.current;
-    const mimeByExt: Record<string, string> = {
-      jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
-      gif: 'image/gif', pdf: 'application/pdf', txt: 'text/plain', mp3: 'audio/mpeg',
-      wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', webm: 'audio/webm',
-    };
     const reader = new FileReader();
     reader.onload = () => {
       if (fileGenerationRef.current !== generation) return;
       if (typeof reader.result === 'string') {
-        setStagedFile({
-          name: file.name,
-          size: file.size,
-          type: (file.type || mimeByExt[ext] || 'application/octet-stream').toLowerCase(),
-          dataUrl: reader.result,
-        });
+        const dataUrl = reader.result.replace(/^data:[^;,]*/, `data:${verdict.mime}`);
+        setStagedFile({ name: file.name, size: file.size, type: verdict.mime, dataUrl });
         setIsViewOnce(false);
       }
     };
@@ -722,7 +706,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           id="chat-file-input"
           ref={fileInputRef}
           type="file"
-          accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,.mp3,.m4a"
+          accept=".jpg,.jpeg,.png,.webp,.gif,.svg,.heic,.mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.webm,.mov,.mkv,.avi,.pdf,.txt,.md,.docx,.xlsx,.pptx,.csv,.rtf,.odt,.json,.xml,.yaml,.yml,.html,.css,.js,.ts,.py,.sql,.log,.zip,.rar,.7z,.tar,.gz" title="Attach a file, max 3 MB: images, audio, video (MP4/WEBM), PDF, MD, DOCX, XLSX, PPTX, CSV, JSON, code, ZIP and more"
           onChange={handleFileChange}
           disabled={disabled}
           className="hidden"
@@ -968,7 +952,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               onClick={() => fileInputRef.current?.click()}
               disabled={disabled || Boolean(editingMessage)}
               className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-              title="Attach file" aria-label="Attach file"
+              title="Attach file (max 3 MB: images, audio, MP4/WEBM video, PDF, MD, DOCX, XLSX, PPTX, CSV, JSON, code, ZIP)" aria-label="Attach file, maximum 3 MB"
             >
               <Paperclip className="w-[22px] h-[22px]" />
             </button>

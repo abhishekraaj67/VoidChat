@@ -255,8 +255,8 @@ describe('VoidChat Production Security Hardening & Negative Fuzzing', () => {
       expect(isAllowedAttachmentMime('application/pdf')).toBe(true);
       expect(isAllowedAttachmentMime('audio/webm')).toBe(true);
       expect(isAllowedAttachmentMime('application/x-msdownload')).toBe(false);
-      expect(isAllowedAttachmentMime('application/javascript')).toBe(false);
-      expect(isAllowedAttachmentMime('text/html')).toBe(false);
+      expect(isAllowedAttachmentMime('application/javascript')).toBe(true); // v1.2.58 code file, download-only
+      expect(isAllowedAttachmentMime('text/html')).toBe(true); // v1.2.58 work file, download-only
     });
   });
 });

@@ -758,6 +758,17 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     </div>
                   )}
 
+                  {/* Video / audio playback (MP4, WEBM, MP3...) */}
+                  {attachment.type.startsWith('video/') && (
+                    <video controls preload="metadata" src={attachment.dataUrl}
+                      aria-label={`Play video ${attachment.name}`}
+                      className="mt-2.5 w-full max-h-72 rounded-lg border border-[#242F3D] bg-black" />
+                  )}
+                  {attachment.type.startsWith('audio/') && (
+                    <audio controls preload="metadata" src={attachment.dataUrl}
+                      aria-label={`Play audio ${attachment.name}`} className="mt-2.5 w-full" />
+                  )}
+
                   {/* Caption */}
                   {msg.text && (
                     <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs sm:text-sm text-[#FFFFFF] [overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap selection:bg-[#3390EC]/30">

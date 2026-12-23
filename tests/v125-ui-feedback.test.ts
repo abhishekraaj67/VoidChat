@@ -9,7 +9,7 @@ describe('v1.2.16 UI feedback batch', () => {
     expect(s).toContain('Add at least 2 options, one per line.');
     expect(s).toContain('at most 10 options');
     expect(s).toContain('pollError');
-    expect(s).toContain('MP3, WAV, OGG, M4A, WEBM');
+    expect(s).toContain('MP4/WEBM video');
   });
   it('light theme flips opacity variants and pinned-bar hover', () => {
     const css = read('src/index.css');
@@ -42,10 +42,10 @@ describe('v1.2.16 UI feedback batch', () => {
     expect(s).toContain("showNote('Poll could not be created");
     expect(s).toContain('5000');
   });
-  it('version is 1.2.57 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.57'");
-    expect(read('package.json')).toContain('"version": "1.2.57"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.57');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.57'");
+  it('version is 1.2.58 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.58'");
+    expect(read('package.json')).toContain('"version": "1.2.58"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.58');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.58'");
   });
 });

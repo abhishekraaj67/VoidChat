@@ -3,10 +3,10 @@ import { readFileSync } from 'node:fs';
 import { firstVisibleUrl, maskSpoilers, replySnippet, searchableText } from '../src/utils/message-text.ts';
 import { previewTextFor } from '../src/utils/inbox-preview.ts';
 
-// v1.2.57: search matched invisible wire markers + hidden spoiler text
+// v1.2.58: search matched invisible wire markers + hidden spoiler text
 // (highlight then revealed it); spoiler content leaked in chat-list
 // preview, pinned bar, reply quote and the link card.
-describe('v1.2.57 search + spoiler leaks', () => {
+describe('v1.2.58 search + spoiler leaks', () => {
   it('searchableText is visible body only, no wire markers or spoiler', () => {
     expect(searchableText('[[SILENT]]kal meeting', null)).toBe('kal meeting');
     expect(searchableText('[[POLL:abc123]] Best chai?', null)).toBe('Best chai?');

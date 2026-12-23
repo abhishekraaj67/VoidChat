@@ -366,7 +366,7 @@ describe('Cloud storage attachments', () => {
     const { state } = fakeState();
     const room = new RoomDurableObject(state as never, {});
     await room.fetch(req('/init', { body: { roomCode: 'PTESTROOM2', mode: 'private', allowedUsers: ['alice', 'bob'], persistent: true } }));
-    const dataUrl = 'data:text/plain;base64,' + 'A'.repeat(900_000);
+    const dataUrl = 'data:text/plain;base64,' + Buffer.from('a'.repeat(675000)).toString('base64');
     const post = await room.fetch(req('/post', {
       headers: { 'X-Username': 'alice' },
       body: { text: '', attachment: { name: 'note.txt', size: 675000, type: 'text/plain', dataUrl } },

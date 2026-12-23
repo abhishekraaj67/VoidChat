@@ -10,33 +10,13 @@ import {
   EncryptedV2Payload,
 } from '../types/protocol.ts';
 import { normalizeForwardedFrom } from '../utils/message-text.ts';
+import { ALLOWED_ATTACHMENT_MIME_TYPES } from '../utils/file-types.ts';
 
 export const MAX_TEXT_LENGTH = 2000;
 export const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
 export const ALLOWED_TTL_MS = new Set([0, 30_000, 5 * 60_000, 60 * 60_000, 24 * 60 * 60_000]);
 
-const ALLOWED_DATA_MIME = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-  'video/mp4',
-  'video/webm',
-  'video/ogg',
-  'video/quicktime',
-  'audio/webm',
-  'audio/ogg',
-  'audio/mpeg',
-  'audio/mp4',
-  'audio/wav',
-  'audio/x-wav',
-  'audio/aac',
-  'audio/x-m4a',
-  'audio/m4a',
-  'application/pdf',
-  'text/plain',
-  'application/zip',
-]);
+const ALLOWED_DATA_MIME = new Set(ALLOWED_ATTACHMENT_MIME_TYPES);
 
 export function isSafeAttachmentUrl(url: string | undefined): boolean {
   if (!url) return false;
