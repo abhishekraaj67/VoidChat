@@ -53,19 +53,39 @@ export function starterState(): StickerState {
 
 const keyFor = (username: string) => `voidchat-stickers-${(username || 'guest').trim().toLowerCase()}`;
 
+// Magic bytes, not the claimed type: PNG signature / RIFF....WEBP.
+// A renamed HTML/text file must never become a "sticker" that later
+// travels as an image attachment.
+export function stickerMimeFromDataUrl(dataUrl: string): 'image/png' | 'image/webp' | null {
+  const m = /^data:(?:image\/(?:png|webp))?;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+  if (!m) return null;
+  const b64 = m[1];
+  if (b64.startsWith('iVBORw0KGgo')) return 'image/png';
+  if (b64.startsWith('UklGR') && b64.slice(16, 22) === 'V0VCUA') return 'image/webp';
+  return null;
+}
+
+const MAX_DATA_URL_CHARS = Math.ceil(MAX_STICKER_BYTES * 4 / 3) + 64;
+
 function cleanSticker(raw: unknown): Sticker | null {
   if (!raw || typeof raw !== 'object') return null;
   const s = raw as Record<string, unknown>;
-  if (typeof s.id !== 'string' || !s.id) return null;
-  if (s.kind === 'emoji' && typeof s.emoji === 'string' && s.emoji) {
+  if (typeof s.id !== 'string' || !s.id || s.id.length > 80) return null;
+  if (s.kind === 'emoji' && typeof s.emoji === 'string' && s.emoji && s.emoji.length <= 16) {
     return { id: s.id, kind: 'emoji', emoji: s.emoji };
   }
   if (s.kind === 'image' && typeof s.dataUrl === 'string'
-    && /^data:image\/(png|webp);base64,[A-Za-z0-9+/=]+$/.test(s.dataUrl)
-    && typeof s.name === 'string' && typeof s.type === 'string') {
+    && s.dataUrl.length <= MAX_DATA_URL_CHARS
+    && typeof s.name === 'string') {
+    const mime = stickerMimeFromDataUrl(s.dataUrl);
+    if (!mime) return null;
+    // Normalise: type always matches the real bytes, dataUrl mime too
+    // (an empty file.type used to store data:;base64, which vanished
+    // on reload).
+    const dataUrl = `data:${mime};base64,${s.dataUrl.split(',')[1]}`;
     return {
-      id: s.id, kind: 'image', name: s.name.slice(0, 120), type: s.type,
-      size: typeof s.size === 'number' ? s.size : undefined, dataUrl: s.dataUrl,
+      id: s.id, kind: 'image', name: s.name.slice(0, 120), type: mime,
+      size: Math.floor((dataUrl.length - dataUrl.indexOf(',') - 1) * 3 / 4), dataUrl,
     };
   }
   return null;
@@ -115,9 +135,14 @@ export function saveStickerState(username: string, state: StickerState): boolean
 }
 
 export function validateStickerFile(file: { name: string; type: string; size: number }): string | null {
-  const okType = file.type === 'image/png' || file.type === 'image/webp'
-    || /\.(png|webp)$/i.test(file.name);
-  if (!okType) return `${file.name}: stickers must be PNG or WEBP images.`;
+  // Extension and claimed type must agree (empty type is allowed —
+  // some Android pickers send none — the bytes are sniffed on add).
+  const ext = /\.(png|webp)$/i.exec(file.name)?.[1].toLowerCase();
+  const typeOk = !file.type || file.type === 'image/png' || file.type === 'image/webp';
+  const agree = !file.type || !ext || file.type === `image/${ext}`;
+  if ((!ext && !file.type) || !typeOk || !agree) {
+    return `${file.name}: stickers must be PNG or WEBP images.`;
+  }
   if (file.size <= 0) return `${file.name}: file is empty.`;
   if (file.size > MAX_STICKER_BYTES) {
     return `${file.name}: sticker is ${(file.size / 1024).toFixed(0)} KB — limit is ${MAX_STICKER_BYTES / 1024} KB.`;
@@ -158,11 +183,14 @@ export function addStickerToPack(state: StickerState, packId: string, sticker: S
 }
 
 export function removeStickerFromPack(state: StickerState, packId: string, sticker: Sticker): StickerState {
+  // Removed means gone: favorites/recents hold copies, so purge those
+  // too or the "removed" sticker stays sendable from the strip.
   return {
-    ...state,
     packs: state.packs.map((p) => (p.id === packId
       ? { ...p, stickers: p.stickers.filter((s) => !sameSticker(s, sticker)) }
       : p)),
+    favorites: state.favorites.filter((s) => !sameSticker(s, sticker)),
+    recents: state.recents.filter((s) => !sameSticker(s, sticker)),
   };
 }
 

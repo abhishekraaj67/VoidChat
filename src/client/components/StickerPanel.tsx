@@ -3,7 +3,7 @@ import { Clock3, MoreVertical, Plus, Star } from 'lucide-react';
 import {
   Sticker, StickerState, addStickerToPack, createPack, loadStickerState,
   pushRecent, removeStickerFromPack, sameSticker, saveStickerState,
-  toggleFavorite, validateStickerFile, MAX_STICKER_BYTES,
+  toggleFavorite, validateStickerFile, stickerMimeFromDataUrl, MAX_STICKER_BYTES,
 } from '../../utils/stickers.ts';
 
 /**
@@ -27,10 +27,11 @@ export const StickerPanel: React.FC<{
   const longPressed = useRef(false);
 
   const apply = (next: StickerState, okNote = '') => {
-    setState(next);
-    setNote(saveStickerState(username, next)
-      ? okNote
-      : 'Device storage is full — sticker not saved. Remove some old stickers.');
+    // Commit only what actually saved — showing unsaved stickers
+    // that vanish on reload is a lie. (Removals shrink storage, so
+    // they still save when full.)
+    if (saveStickerState(username, next)) { setState(next); setNote(okNote); }
+    else setNote('Device storage is full — change not saved. Remove some old stickers first.');
   };
 
   const send = (sticker: Sticker) => {
@@ -53,9 +54,12 @@ export const StickerPanel: React.FC<{
         reader.readAsDataURL(file);
       }).catch(() => '');
       if (!dataUrl) { errors.push(`${file.name}: could not be read.`); continue; }
+      const mime = stickerMimeFromDataUrl(dataUrl);
+      if (!mime) { errors.push(`${file.name}: not a real PNG/WEBP image.`); continue; }
       const sticker: Sticker = {
         id: `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-        kind: 'image', name: file.name, type: file.type || 'image/png', size: file.size, dataUrl,
+        kind: 'image', name: file.name, type: mime, size: file.size,
+        dataUrl: `data:${mime};base64,${dataUrl.split(',')[1]}`,
       };
       const before = next.packs.find((p) => p.id === packId)?.stickers.length ?? 0;
       next = addStickerToPack(next, packId, sticker);
@@ -80,6 +84,7 @@ export const StickerPanel: React.FC<{
         }}
         onPointerUp={() => { if (pressTimer.current) clearTimeout(pressTimer.current); }}
         onPointerLeave={() => { if (pressTimer.current) clearTimeout(pressTimer.current); }}
+        onPointerCancel={() => { if (pressTimer.current) clearTimeout(pressTimer.current); }}
       >
         {sticker.kind === 'emoji'
           ? <span className={big ? 'text-5xl leading-none' : 'text-4xl leading-none'}>{sticker.emoji}</span>
@@ -131,7 +136,13 @@ export const StickerPanel: React.FC<{
             {state.packs.filter((p) => p.id !== 'starter').map((p) => (
               <button key={p.id} type="button" role="menuitem"
                 className="min-h-11 px-3 py-2 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
-                onClick={() => { apply(addStickerToPack(state, p.id, menu.sticker), `Added to "${p.name}" pack.`); setMenu(null); }}>
+                onClick={() => {
+                  const next = addStickerToPack(state, p.id, menu.sticker);
+                  const added = (next.packs.find((x) => x.id === p.id)?.stickers.length ?? 0)
+                    > (state.packs.find((x) => x.id === p.id)?.stickers.length ?? 0);
+                  apply(next, added ? `Added to "${p.name}" pack.` : `Already in "${p.name}" or the pack is full.`);
+                  setMenu(null);
+                }}>
                 {p.name}
               </button>
             ))}

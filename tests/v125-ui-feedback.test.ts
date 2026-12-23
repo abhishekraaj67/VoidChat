@@ -42,10 +42,10 @@ describe('v1.2.16 UI feedback batch', () => {
     expect(s).toContain("showNote('Poll could not be created");
     expect(s).toContain('5000');
   });
-  it('version is 1.2.75 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.75'");
-    expect(read('package.json')).toContain('"version": "1.2.75"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.75');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.75'");
+  it('version is 1.2.76 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.76'");
+    expect(read('package.json')).toContain('"version": "1.2.76"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.76');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.76'");
   });
 });

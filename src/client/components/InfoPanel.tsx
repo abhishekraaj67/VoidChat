@@ -89,6 +89,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.76',
+    date: '23 December 2026',
+    notes: [
+      'Sticker pack fixes: a sticker uploaded from a phone that sends no file type no longer disappears after reopening the app, a renamed non-image file can no longer sneak in as a sticker, removing a sticker from a pack also removes it from favorites and recents, and the panel no longer says "added" or shows stickers that could not be saved because device storage is full. Scrolling the sticker grid no longer pops the long-press menu open',
+    ],
+  },
+  {
     version: '1.2.75',
     date: '23 December 2026',
     notes: [
