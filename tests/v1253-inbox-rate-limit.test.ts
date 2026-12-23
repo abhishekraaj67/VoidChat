@@ -46,10 +46,10 @@ describe('v1.2.53 inbox rate limit', () => {
     expect(landing).toContain('local previews stay; list must not break');
   });
 
-  it('version is 1.2.70 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.70'");
-    expect(read('package.json')).toContain('"version": "1.2.70"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.70');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.70'");
+  it('version is 1.2.72 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.72'");
+    expect(read('package.json')).toContain('"version": "1.2.72"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.72');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.72'");
   });
 });

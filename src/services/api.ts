@@ -1008,3 +1008,57 @@ export async function postStory(text: string, photo?: string): Promise<Story> {
   invalidateApiCache('stories');
   return story;
 }
+
+export interface LinkPreviewData {
+  url: string;
+  siteName: string;
+  title: string;
+  description: string;
+  image: string | null;
+}
+
+// Rich link previews (v1.2.71): fetched once per URL per session and
+// shared by every bubble showing that link. Failures resolve to null
+// (bare host+URL card) and are remembered briefly so a dead site is
+// not refetched for every scroll.
+const linkPreviewCache = new Map<string, { at: number; value: Promise<LinkPreviewData | null> }>();
+
+export function getLinkPreview(url: string): Promise<LinkPreviewData | null> {
+  const hit = linkPreviewCache.get(url);
+  if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.value;
+  const value = (async (): Promise<LinkPreviewData | null> => {
+    try {
+      const data = await apiJson(`/api/link-preview?url=${encodeURIComponent(url)}`);
+      const p = isRecord(data) ? data.preview : null;
+      if (!isRecord(p) || typeof p.title !== 'string' || !p.title) return null;
+      return {
+        url,
+        siteName: typeof p.siteName === 'string' ? p.siteName : '',
+        title: p.title,
+        description: typeof p.description === 'string' ? p.description : '',
+        image: typeof p.image === 'string' && p.image ? p.image : null,
+      };
+    } catch {
+      return null;
+    }
+  })();
+  if (linkPreviewCache.size > 300) linkPreviewCache.clear();
+  linkPreviewCache.set(url, { at: Date.now(), value });
+  return value;
+}
+
+/** Thumbnail bytes via our proxy (CSP img-src 'self'); blob URL out. */
+export async function getLinkPreviewImage(imageUrl: string): Promise<string | null> {
+  try {
+    const res = await fetchWithTimeout(
+      `${getApiBaseUrl()}/api/link-preview/image?url=${encodeURIComponent(imageUrl)}`,
+      { method: 'GET', credentials: 'include', headers: { ...authHeaders() } },
+    );
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob.size || !blob.type.startsWith('image/')) return null;
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}

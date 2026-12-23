@@ -1145,18 +1145,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             </div>
           </div>
         ) : (
-          <div className="relative flex items-end gap-1.5 bg-[#17212B] rounded-[26px] px-1 py-0.5">
-            <button
-              id="attach-file-btn"
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={disabled || Boolean(editingMessage)}
-              className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-              title={storedChat ? 'Attach file (video up to 50 MB, other files up to 25 MB: images, audio, PDF, MD, DOCX, XLSX, PPTX, CSV, JSON, code, ZIP)' : 'Attach file (max 3 MB in encrypted rooms: images, audio, MP4/WEBM video, PDF, MD, DOCX, XLSX, PPTX, CSV, JSON, code, ZIP)'} aria-label={storedChat ? 'Attach file, video up to 50 MB, other files up to 25 MB' : 'Attach file, maximum 3 MB in encrypted rooms'}
-            >
-              <Paperclip className="w-[22px] h-[22px]" />
-            </button>
-
+          <div className="relative flex items-end gap-2">
+            {/* Telegram-style pill: emoji inside left, Message in the
+                middle, attach pin inside right; mic/send is its own
+                blue circle outside the bar. */}
+            <div className="relative flex flex-1 min-w-0 items-end gap-0.5 bg-[#17212B] rounded-[26px] px-1 py-0.5 tc-composer-pill">
+            <button type="button" onClick={() => setPanel(panel ? null : 'emoji')} disabled={disabled} aria-label="Emoji, sticker, GIF and poll panel" aria-expanded={Boolean(panel)}
+              className="w-11 h-11 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] cursor-pointer shrink-0" title="Emoji / sticker / GIF / poll"><Smile className="w-[22px] h-[22px]" /></button>
             {/* Textarea */}
             <textarea
               id="chat-message-textarea"
@@ -1179,20 +1174,26 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               }
               className="flex-1 min-w-0 bg-transparent text-white text-base leading-[21px] placeholder-[#8B9BAB] focus:outline-none resize-none px-1 py-2 min-h-[40px] max-h-[160px] self-center disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Message"
             />
-
-            <button type="button" onClick={() => setSendOptionsOpen((v) => !v)} disabled={disabled}
-              aria-label="Schedule or send silently" aria-expanded={sendOptionsOpen} title="Schedule / silent send"
-              className={`w-10 h-10 flex items-center justify-center rounded-full hover:bg-[#202B36] cursor-pointer shrink-0 ${scheduleMin > 0 || silent ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`}><Clock3 className="w-[22px] h-[22px]" /></button>
-<button type="button" onClick={() => setPanel(panel ? null : 'emoji')} disabled={disabled} aria-label="Emoji, sticker, GIF and poll panel" aria-expanded={Boolean(panel)}
-              className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] cursor-pointer shrink-0" title="Emoji / sticker / GIF / poll"><Smile className="w-[22px] h-[22px]" /></button>
-            <div className="flex items-center gap-1.5 pb-0.5">
               {text.length > 500 && (
-                <span className={`text-[10px] pr-1 ${overTextLimit ? 'text-amber-400 font-semibold' : 'text-[#8B9BAB]'}`}
+                <span className={`text-[10px] pr-1 self-center shrink-0 ${overTextLimit ? 'text-amber-400 font-semibold' : 'text-[#8B9BAB]'}`}
                   title={overTextLimit ? 'Over the message limit — send as a .md file' : undefined}>
                   {text.length.toLocaleString()}/{silent ? MAX_CHAR_COUNT - SILENT_PREFIX_LEN : MAX_CHAR_COUNT}
                 </span>
               )}
-
+            <button type="button" onClick={() => setSendOptionsOpen((v) => !v)} disabled={disabled}
+              aria-label="Schedule or send silently" aria-expanded={sendOptionsOpen} title="Schedule / silent send"
+              className={`w-11 h-11 flex items-center justify-center rounded-full hover:bg-[#202B36] cursor-pointer shrink-0 ${scheduleMin > 0 || silent ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`}><Clock3 className="w-[22px] h-[22px]" /></button>
+            <button
+              id="attach-file-btn"
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={disabled || Boolean(editingMessage)}
+              className="w-11 h-11 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+              title={storedChat ? 'Attach file (video up to 50 MB, other files up to 25 MB: images, audio, PDF, MD, DOCX, XLSX, PPTX, CSV, JSON, code, ZIP)' : 'Attach file (max 3 MB in encrypted rooms: images, audio, MP4/WEBM video, PDF, MD, DOCX, XLSX, PPTX, CSV, JSON, code, ZIP)'} aria-label={storedChat ? 'Attach file, video up to 50 MB, other files up to 25 MB' : 'Attach file, maximum 3 MB in encrypted rooms'}
+            >
+              <Paperclip className="w-[22px] h-[22px]" />
+            </button>
+            </div>
               {/* Mic / Voice Note Button (when not editing and input is empty) */}
               {!editingMessage && !text.trim() && !stagedFile && (
                 <button
@@ -1200,14 +1201,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                   type="button"
                   onClick={startRecording}
                   disabled={disabled}
-                  className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                  className="w-12 h-12 flex items-center justify-center rounded-full bg-[#3390EC] hover:brightness-95 text-white shadow-md transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 tc-composer-action"
                   title="Voice message"
                   aria-label="Record voice note"
                 >
-                  <Mic className="w-[22px] h-[22px]" />
+                  <Mic className="w-6 h-6" />
                 </button>
               )}
-
               {/* Send / Save Button (when there is text or staged file or editing) */}
               {(canSend || editingMessage) && (
                 <button
@@ -1216,13 +1216,12 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                   onClick={handleSend}
                   disabled={!canSend}
                   aria-label={editingMessage ? 'Save edit' : 'Send message'}
-                  className="w-10 h-10 flex items-center justify-center rounded-full bg-[#3390EC] hover:brightness-95 text-white transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-md shrink-0 tc-fade-up"
+                  className="w-12 h-12 flex items-center justify-center rounded-full bg-[#3390EC] hover:brightness-95 text-white transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-md shrink-0 tc-fade-up tc-composer-action"
                   title={editingMessage ? 'Save edit' : 'Send message (Enter)'}
                 >
-                  {editingMessage ? <Check className="w-5 h-5" /> : <Send className="w-5 h-5 -ml-0.5" />}
+                  {editingMessage ? <Check className="w-5 h-5" /> : <Send className="w-6 h-6 -ml-0.5" />}
                 </button>
               )}
-            </div>
           </div>
         )}
         {/* Attach limit always visible (touch has no tooltip). */}

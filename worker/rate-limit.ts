@@ -174,3 +174,11 @@ export const botSendLimiter = new SlidingWindowRateLimiter({
   windowMs: 60 * 1000,
   maxRequests: 30,
 });
+
+// Link previews (v1.2.71): each uncached preview is one outbound
+// fetch; per-account budget stops preview spam turning the worker
+// into a fetch proxy. Cache hits still count (cheap, simple).
+export const linkPreviewLimiter = new SlidingWindowRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 120,
+});

@@ -8,7 +8,8 @@ import { Env } from './types.ts';
 import { RoomDurableObject } from './room-do.ts';
 import { AuthDurableObject } from './auth-do.ts';
 import { generateRoomCode, normalizeRoomCode, isValidRoomCode } from '../src/utils/room-code.ts';
-import { roomCreationLimiter, joinAttemptLimiter, roomInfoLimiter, authLimiter, inboxLimiter, discoveryLimiter, personalLimiter } from './rate-limit.ts';
+import { roomCreationLimiter, joinAttemptLimiter, roomInfoLimiter, authLimiter, inboxLimiter, discoveryLimiter, personalLimiter, linkPreviewLimiter } from './rate-limit.ts';
+import { getLinkPreview, fetchPreviewImage } from './link-preview.ts';
 import { isRoomMode, maxParticipantsForMode, RoomMode } from '../src/types/protocol.ts';
 import { handleBotApi, handleBotManagement, BotRouteDeps } from './bot-routes.ts';
 
@@ -326,6 +327,39 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       applySecurityHeaders(headers, effectiveCorsOrigin);
       return new Response(JSON.stringify({ ok: true, service: 'voidchat', ts: Date.now() }), { headers });
+    }
+
+    // Rich link preview (v1.2.71): server-side OpenGraph fetch so the
+    // viewer's browser never contacts the linked site. Login required
+    // (no open fetch proxy), per-account rate limit, SSRF guard inside
+    // link-preview.ts. Any failure answers {preview:null} with 200 —
+    // the client keeps the bare host+URL card, messages never block.
+    if ((url.pathname === '/api/link-preview' || url.pathname === '/api/link-preview/image')
+        && request.method === 'GET') {
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      applySecurityHeaders(headers, effectiveCorsOrigin);
+      const auth = await verifyAuth(request, env);
+      if (!auth) return unauthorized(headers);
+      if (!linkPreviewLimiter.check(`link-preview:${auth.username.toLowerCase()}`).allowed) {
+        headers.set('Retry-After', '60');
+        return new Response(JSON.stringify({ error: 'Too many link previews. Please wait and try again.' }),
+          { status: 429, headers });
+      }
+      const target = url.searchParams.get('url') || '';
+      if (url.pathname === '/api/link-preview/image') {
+        const image = target ? await fetchPreviewImage(target) : null;
+        if (!image) return new Response(JSON.stringify({ error: 'Preview image unavailable' }),
+          { status: 404, headers });
+        const imgHeaders = new Headers({
+          'Content-Type': image.contentType,
+          'Cache-Control': 'private, max-age=86400',
+        });
+        applySecurityHeaders(imgHeaders, effectiveCorsOrigin);
+        return new Response(image.bytes as BodyInit, { headers: imgHeaders });
+      }
+      const preview = target ? await getLinkPreview(target) : null;
+      headers.set('Cache-Control', 'private, max-age=3600');
+      return new Response(JSON.stringify({ preview }), { headers });
     }
 
     // Auth: POST /api/auth/signup | /api/auth/login

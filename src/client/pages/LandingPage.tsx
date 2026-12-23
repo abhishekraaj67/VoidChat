@@ -2,11 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Users, Megaphone, Bookmark, Archive, Pin, PinOff, Volume2, VolumeX,
   Menu, ChevronDown, MessageSquare, User, Radio, Contact,
-  Pencil, Settings, Moon, CircleUserRound, CheckCheck, X, Plus, Camera, MoreHorizontal, Info, Mail, UserPlus, Check,
+  Pencil, Settings, Moon, CircleUserRound, CheckCheck, X, Plus, Camera, MoreHorizontal, Info, Mail, UserPlus, Check, Folder as FolderIcon, Trash2,
 } from 'lucide-react';
 import {
   listUsers, listGroups, createGroup, ChatGroup,
-  listChannels, createChannel, ChatChannel, listStories, getStory, postStory, Story, getProfile, updateProfile, Profile, logout, manageGroup, getInboxPreviews,
+  listChannels, createChannel, ChatChannel, listStories, getStory, postStory, Story, getProfile, updateProfile, Profile, logout, manageGroup, getInboxPreviews, removePersonalChat,
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
 import { recoveryPrompt, recoverySnoozeKey, recoveryDismissKey, RECOVERY_SNOOZE_MS } from '../../utils/recovery-prompt.ts';
@@ -17,11 +17,12 @@ import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { useLongPress } from '../../hooks/useLongPress.ts';
 import { safeGet, safeSet, type ListState } from '../../utils/storage.ts';
 import { loadListState, setListFlag, hasListFlag } from '../../utils/list-state.ts';
-import { loadInboxPreviews, INBOX_PREVIEW_EVENT, INBOX_CLEAR_EVENT, InboxPreviewMap, withServerInboxPreviews, previewTextFor, type ServerPreviewSeed } from '../../utils/inbox-preview.ts';
+import { loadInboxPreviews, clearInboxPreview, INBOX_PREVIEW_EVENT, INBOX_CLEAR_EVENT, InboxPreviewMap, withServerInboxPreviews, previewTextFor, type ServerPreviewSeed } from '../../utils/inbox-preview.ts';
+import { ConfirmationModal } from '../components/ConfirmationModal.tsx';
 import { MUTE_CHANGED_EVENT } from '../../utils/mute.ts';
 import { getChatInitials } from '../../utils/format.ts';
 import { applyTheme, getTheme, onThemeChange } from '../../utils/theme.ts';
-import { folderMatches, folderEmptyState, isFolder, searchMatches, type Folder } from '../../utils/chat-folders.ts';
+import { folderMatches, folderEmptyState, isFolder, searchMatches, loadCustomFolders, saveCustomFolders, moveToFolder, sanitizeFolderName, loadHiddenChats, setChatHidden, type Folder, type CustomFolders } from '../../utils/chat-folders.ts';
 
 interface LandingPageProps {
   username: string;
@@ -58,13 +59,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const folderKey = `voidchat-folder-${username.toLowerCase()}`;
-  const [folder, setFolder] = useState<Folder>(() => {
+  const [folder, setFolder] = useState<string>(() => {
     const saved = safeGet('local', folderKey);
-    return isFolder(saved) ? saved : 'all';
+    return isFolder(saved) || saved?.startsWith('custom:') ? saved : 'all';
   });
   // Picking a folder leaves search: while searching, folder clicks used
   // to look dead because search ignored the folder filter entirely.
-  const chooseFolder = (f: Folder) => { setFolder(f); safeSet('local', folderKey, f); setQuery(''); };
+  const chooseFolder = (f: string) => { setFolder(f); safeSet('local', folderKey, f); setQuery(''); };
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<'email' | '2fa' | undefined>(undefined);
@@ -181,6 +182,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [reloadKey, setReloadKey] = useState(0);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
+  const [customFolders, setCustomFolders] = useState<CustomFolders>(() => loadCustomFolders(username));
+  const [hiddenChats, setHiddenChats] = useState<string[]>(() => loadHiddenChats(username));
+  const [moveMenu, setMoveMenu] = useState<string | null>(null);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Entry | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   // Pin/archive/mute flags: one storage key per flag per chat
   // (utils/list-state.ts) so tabs cannot overwrite each other's flags;
@@ -428,19 +434,48 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     return withPreview.filter((e) => !searching || searchMatches(e.name, e.preview, q));
   }, [channels, groups, users, onOpenSaved, onOpenChannel, onOpenGroup, onOpenPersonal, searching, q, username, blockedUsers, openedPersonal, serverPersonal, inboxPreviews, serverSeeds]);
 
-  const inFolder = (e: Entry) => searching || folderMatches(folder, e.kind, e.unread);
+  const inFolder = (e: Entry) => searching
+    || (folder.startsWith('custom:')
+      ? customFolders.assign[e.key] === folder.slice('custom:'.length)
+      : folderMatches(folder as Folder, e.kind, e.unread));
   const byPinned = (a: Entry, b: Entry) =>
     Number(listState.pinned.includes(b.key)) - Number(listState.pinned.includes(a.key)) || (b.time || 0) - (a.time || 0);
   // Search spans archived joined chats too (Telegram behaviour) —
   // before, an archived chat could not be found by searching its name.
-  const visible = entries.filter((e) => e.joined && inFolder(e) && (searching || !listState.archived.includes(e.key))).sort(byPinned);
+  const visible = entries.filter((e) => e.joined && inFolder(e) && (searching || (!listState.archived.includes(e.key) && !hiddenChats.includes(e.key)))).sort(byPinned);
   const discover = searching ? entries.filter((e) => !e.joined && !listState.archived.includes(e.key)).sort(byPinned) : [];
   // Only joined chats belong in Archived; an archived Discover row is
   // not a chat of yours and must not pose as one.
-  const archived = entries.filter((e) => e.joined && listState.archived.includes(e.key)).sort(byPinned);
+  const archived = entries.filter((e) => e.joined && listState.archived.includes(e.key) && !hiddenChats.includes(e.key)).sort(byPinned);
   const archivedUnread = archived.reduce((a, e) => a + e.unread, 0);
-  const countFor = (f: Folder) => entries.filter((e) => e.joined && !listState.archived.includes(e.key) &&
-    folderMatches(f, e.kind, e.unread)).reduce((a, e) => a + e.unread, 0);
+  const countFor = (f: string) => entries.filter((e) => e.joined && !listState.archived.includes(e.key) &&
+    !hiddenChats.includes(e.key) &&
+    (f.startsWith('custom:')
+      ? customFolders.assign[e.key] === f.slice('custom:'.length)
+      : folderMatches(f as Folder, e.kind, e.unread))).reduce((a, e) => a + e.unread, 0);
+
+  const applyMove = (entryKey: string, name: string | null) => {
+    const next = moveToFolder(loadCustomFolders(username), entryKey, name);
+    saveCustomFolders(username, next);
+    setCustomFolders(next);
+    setMoveMenu(null); setRowMenu(null); setNewFolderName('');
+  };
+  // Row-menu Delete: only MY list loses the chat. Personal chats drop
+  // the server registry row (peer untouched, history not wiped);
+  // group/channel/saved rows hide on this device, search reopens.
+  const runDeleteChat = (entry: Entry) => {
+    setRowMenu(null);
+    const unassign = moveToFolder(loadCustomFolders(username), entry.key, null);
+    saveCustomFolders(username, unassign); setCustomFolders(unassign);
+    if (entry.kind === 'personal') {
+      clearInboxPreview(username, entry.key);
+      void removePersonalChat(username, entry.name)
+        .catch(() => setError(`Could not delete ${entry.name} from your list — try again.`));
+    } else {
+      setHiddenChats(setChatHidden(username, entry.key, true));
+      clearInboxPreview(username, entry.key);
+    }
+  };
 
   const make = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -515,7 +550,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <div key={entry.key} className="relative group tc-longpress"
         {...rowLongPress.bind(entry.key, '[data-row-menu],[data-row-actions]')}
         onContextMenu={(e) => { e.preventDefault(); rowLongPress.bind(entry.key).onContextMenu(); setRowMenu(entry.key); }} data-contextmenu="chat-row">
-        <button type="button" onClick={() => { setSelected(entry.key); entry.open(); }}
+        <button type="button" onClick={() => { if (hiddenChats.includes(entry.key)) setHiddenChats(setChatHidden(username, entry.key, false)); setSelected(entry.key); entry.open(); }}
           data-selected-row={isSel ? 'true' : undefined}
           className={`w-full flex items-center gap-2.5 px-2.5 py-[7px] text-left cursor-pointer transition-[colors,padding] group-hover:pr-11 ${isSel ? 'bg-[#2B5278]' : 'hover:bg-[#202B36]'}`}>
           <span className="tc-avatar w-[46px] h-[46px] rounded-full shrink-0 flex items-center justify-center font-semibold text-[15px] text-white"
@@ -556,7 +591,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </button>
         {rowMenu === entry.key && (
           <div role="menu" aria-label={`Chat options for ${entry.name}`} data-row-menu="true" onClick={(e) => e.stopPropagation()}
-            className="absolute right-3 top-full z-30 w-44 rounded-lg bg-[#17212B] border border-black/60 shadow-2xl p-1.5 text-sm">
+            className="absolute right-3 top-full z-30 w-56 rounded-lg bg-[#17212B] border border-black/60 shadow-2xl p-1.5 text-sm">
             <button type="button" role="menuitem" onClick={() => toggleIn('pinned', entry.key)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
               {pinned ? <PinOff className="w-4 h-4 text-[#8B9BAB]" /> : <Pin className="w-4 h-4 text-[#8B9BAB]" />} {pinned ? 'Unpin' : 'Pin'}
             </button>
@@ -565,6 +600,44 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
             <button type="button" role="menuitem" onClick={() => toggleIn('archived', entry.key)} className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
               <Archive className="w-4 h-4 text-[#8B9BAB]" /> {isArchived ? 'Unarchive' : 'Archive'}
+            </button>
+            <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={moveMenu === entry.key}
+              onClick={() => setMoveMenu((cur) => (cur === entry.key ? null : entry.key))}
+              className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer">
+              <FolderIcon className="w-4 h-4 text-[#8B9BAB]" /> Move to folder
+            </button>
+            {moveMenu === entry.key && (
+              <div role="menu" aria-label={`Move ${entry.name} to folder`} className="ml-4 border-l border-[#242F3D] pl-1.5 py-0.5">
+                {customFolders.names.map((name) => (
+                  <button key={name} type="button" role="menuitem" onClick={() => applyMove(entry.key, name)}
+                    className="w-full flex items-center gap-2 text-left px-2.5 py-1.5 rounded-md hover:bg-[#202B36] cursor-pointer">
+                    <span className="flex-1 truncate">{name}</span>
+                    {customFolders.assign[entry.key] === name && <Check className="w-4 h-4 text-[#6AB3F3]" />}
+                  </button>
+                ))}
+                {customFolders.assign[entry.key] && (
+                  <button type="button" role="menuitem" onClick={() => applyMove(entry.key, null)}
+                    className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[#202B36] cursor-pointer text-[#8B9BAB]">
+                    Remove from folder
+                  </button>
+                )}
+                <form className="flex items-center gap-1.5 px-1.5 py-1.5" onSubmit={(e) => {
+                  e.preventDefault();
+                  if (sanitizeFolderName(newFolderName)) applyMove(entry.key, newFolderName);
+                }}>
+                  <input value={newFolderName} onChange={(e) => setNewFolderName(e.target.value)}
+                    placeholder="New folder" aria-label="New folder name" maxLength={24}
+                    className="flex-1 min-w-0 bg-[#242F3D] rounded-md px-2 py-1.5 text-sm outline-none placeholder:text-[#8B9BAB]" />
+                  <button type="submit" disabled={!sanitizeFolderName(newFolderName)}
+                    className="shrink-0 rounded-md bg-[#3390EC] px-2.5 py-1.5 text-sm font-medium text-white cursor-pointer disabled:opacity-40">
+                    Add
+                  </button>
+                </form>
+              </div>
+            )}
+            <button type="button" role="menuitem" onClick={() => setDeleteTarget(entry)}
+              className="w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-md hover:bg-[#202B36] cursor-pointer text-rose-400">
+              <Trash2 className="w-4 h-4" /> Delete
             </button>
           </div>
         )}
@@ -597,6 +670,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 {count > 0 && <span className="absolute -top-1.5 -right-3 min-w-[18px] h-[18px] px-1 rounded-full bg-[#3E546A] text-white text-[11px] font-semibold flex items-center justify-center">{count}</span>}
               </span>
               <span className="text-[11px] leading-3">{f.label}</span>
+            </button>
+          );
+        })}
+        {customFolders.names.map((name) => {
+          const id = `custom:${name}`;
+          const count = countFor(id);
+          const active = folder === id && !searching;
+          return (
+            <button key={id} type="button" onClick={() => chooseFolder(id)} aria-pressed={active}
+              className={`relative flex flex-col items-center gap-1 py-2.5 cursor-pointer ${active ? 'text-[#6AB3F3] bg-[#17212B]' : 'text-[#8B9BAB] hover:text-white hover:bg-[#17212B]/60'}`}>
+              {active && <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded bg-[#3390EC]" />}
+              <span className="relative"><FolderIcon className="w-6 h-6" />
+                {count > 0 && <span className="absolute -top-1.5 -right-3 min-w-[18px] h-[18px] px-1 rounded-full bg-[#3E546A] text-white text-[11px] font-semibold flex items-center justify-center">{count}</span>}
+              </span>
+              <span className="text-[11px] leading-3 max-w-[68px] truncate">{name}</span>
             </button>
           );
         })}
@@ -672,6 +760,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </button>
             );
           })}
+          {customFolders.names.map((name) => {
+            const id = `custom:${name}`;
+            const active = folder === id && !searching;
+            return (
+              <button key={id} type="button" role="tab" aria-selected={active}
+                onClick={() => chooseFolder(id)}
+                className={`py-2 text-sm font-medium whitespace-nowrap cursor-pointer border-b-2 transition-colors ${active ? 'border-[#3390EC] text-[#6AB3F3]' : 'border-transparent text-[#8B9BAB] hover:text-white'}`}>
+                {name}
+                {countFor(id) > 0 && <span aria-label={`${countFor(id)} unread`} className="ml-1.5 inline-flex min-w-[18px] h-[18px] px-1 rounded-full bg-[#3E546A] text-white text-[11px] font-semibold items-center justify-center align-middle">{countFor(id) > 99 ? '99+' : countFor(id)}</span>}
+              </button>
+            );
+          })}
         </div>
 
         <nav className="flex-1 overflow-y-auto" aria-label="Chats">
@@ -728,11 +828,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           {!loading && discover.length > 0 && (<><p className="px-4 pt-4 pb-1 text-xs font-semibold uppercase tracking-wide text-[#8B9BAB]">Discover</p>{discover.map(row)}</>)}
           {!loading && visible.length === 0 && discover.length === 0 && (
             <div className="px-6 py-10 text-center">
-              <p className="text-[15px] font-medium">{searching ? 'No results found' : folderEmptyState(folder).title}</p>
-              <p className="mt-1 text-sm text-[#8B9BAB]">{usersSearchError ? 'People search failed — check your connection and try again.' : searching ? 'Try another name.' : folderEmptyState(folder).hint}</p>
-              {!searching && folderEmptyState(folder).action === 'group' && <button type="button" onClick={() => setCreating('group')} className="mt-4 rounded-full bg-[#3390EC] hover:brightness-95 px-5 py-2.5 text-sm font-medium text-white cursor-pointer">New group</button>}
-              {!searching && folderEmptyState(folder).action === 'channel' && <button type="button" onClick={() => setCreating('channel')} className="mt-4 rounded-full bg-[#3390EC] hover:brightness-95 px-5 py-2.5 text-sm font-medium text-white cursor-pointer">New channel</button>}
-              {!searching && folderEmptyState(folder).action === 'person' && <button type="button" onClick={() => setNewChatOpen(true)} className="mt-4 rounded-full bg-[#3390EC] hover:brightness-95 px-5 py-2.5 text-sm font-medium text-white cursor-pointer">Add person</button>}
+              <p className="text-[15px] font-medium">{searching ? 'No results found' : folder.startsWith('custom:') ? 'This folder is empty' : folderEmptyState(folder as Folder).title}</p>
+              <p className="mt-1 text-sm text-[#8B9BAB]">{usersSearchError ? 'People search failed — check your connection and try again.' : searching ? 'Try another name.' : folder.startsWith('custom:') ? 'Long-press a chat and choose Move to folder.' : folderEmptyState(folder as Folder).hint}</p>
+              {!searching && folderEmptyState(folder as Folder).action === 'group' && <button type="button" onClick={() => setCreating('group')} className="mt-4 rounded-full bg-[#3390EC] hover:brightness-95 px-5 py-2.5 text-sm font-medium text-white cursor-pointer">New group</button>}
+              {!searching && folderEmptyState(folder as Folder).action === 'channel' && <button type="button" onClick={() => setCreating('channel')} className="mt-4 rounded-full bg-[#3390EC] hover:brightness-95 px-5 py-2.5 text-sm font-medium text-white cursor-pointer">New channel</button>}
+              {!searching && folderEmptyState(folder as Folder).action === 'person' && <button type="button" onClick={() => setNewChatOpen(true)} className="mt-4 rounded-full bg-[#3390EC] hover:brightness-95 px-5 py-2.5 text-sm font-medium text-white cursor-pointer">Add person</button>}
             </div>
           )}
         </nav>
@@ -1021,6 +1121,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
       )}
+      <ConfirmationModal
+        isOpen={deleteTarget !== null}
+        title={deleteTarget ? `Delete ${deleteTarget.name}?` : 'Delete chat?'}
+        description={deleteTarget?.kind === 'personal'
+          ? 'This removes the chat from your list on all your devices. The other person keeps their copy and the history is not wiped — searching them again brings the chat back.'
+          : 'This removes the chat from your list on this device only. Nobody else loses anything, and search can find and reopen it.'}
+        confirmLabel="Delete"
+        onConfirm={() => { if (deleteTarget) runDeleteChat(deleteTarget); }}
+        onClose={() => setDeleteTarget(null)}
+      />
       {settingsOpen && <SettingsPanel initialSection={settingsSection} onClose={() => { setSettingsOpen(false); setSettingsSection(undefined); getProfile().then(setRecoveryProfile).catch(() => {}); }} />}
       {infoSection && <InfoPanel section={infoSection} onSection={setInfoSection} onClose={() => setInfoSection(null)} />}
       {!embedded && (

@@ -42,3 +42,85 @@ export function folderEmptyState(folder: Folder): FolderEmptyState {
     case 'all': return { title: 'No chats here yet', hint: 'Start a group or search for a person above.', action: 'group' };
   }
 }
+
+/**
+ * Custom folders + deleted-from-my-list chats (v1.2.71).
+ * Device-local, per account: built-in folders above stay kind
+ * filters; a custom folder is a named bucket a chat can be moved
+ * into from the row menu (it still shows in All chats, Telegram
+ * style). "Delete" from the row menu only removes the chat from
+ * MY list — personal chats also drop the server registry row via
+ * /api/personal/remove; group/channel/saved rows are hidden on
+ * this device and search can still find and reopen them. History
+ * is never wiped and the other side's copy is never touched.
+ */
+import { safeGet, safeSet } from './storage.ts';
+
+export interface CustomFolders {
+  names: string[];
+  /** entryKey -> folder name */
+  assign: Record<string, string>;
+}
+
+export function sanitizeFolderName(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim().slice(0, 24);
+}
+
+export function customFoldersKey(username: string): string {
+  return `voidchat-custom-folders-${username.trim().toLowerCase()}`;
+}
+export function hiddenChatsKey(username: string): string {
+  return `voidchat-hidden-chats-${username.trim().toLowerCase()}`;
+}
+
+export function parseCustomFolders(raw: string | null): CustomFolders {
+  try {
+    const v = JSON.parse(raw || 'null') as Partial<CustomFolders> | null;
+    if (!v || !Array.isArray(v.names) || typeof v.assign !== 'object' || !v.assign) {
+      return { names: [], assign: {} };
+    }
+    const names = [...new Set(v.names.map((n) => sanitizeFolderName(String(n))).filter(Boolean))].slice(0, 20);
+    const assign: Record<string, string> = {};
+    for (const [k, name] of Object.entries(v.assign)) {
+      if (typeof name === 'string' && names.includes(name)) assign[k] = name;
+    }
+    return { names, assign };
+  } catch { return { names: [], assign: {} }; }
+}
+
+export function loadCustomFolders(username: string): CustomFolders {
+  if (!username.trim()) return { names: [], assign: {} };
+  return parseCustomFolders(safeGet('local', customFoldersKey(username)));
+}
+export function saveCustomFolders(username: string, folders: CustomFolders): void {
+  if (!username.trim()) return;
+  safeSet('local', customFoldersKey(username), JSON.stringify(folders));
+}
+
+/** Move a chat into a folder (creating it), or out with name=null. */
+export function moveToFolder(folders: CustomFolders, entryKey: string, name: string | null): CustomFolders {
+  const assign = { ...folders.assign };
+  if (!name) { delete assign[entryKey]; return { names: folders.names, assign }; }
+  const clean = sanitizeFolderName(name);
+  if (!clean) return folders;
+  const names = folders.names.includes(clean) ? folders.names : [...folders.names, clean].slice(0, 20);
+  if (!names.includes(clean)) return folders; // folder cap reached
+  assign[entryKey] = clean;
+  return { names, assign };
+}
+
+export function loadHiddenChats(username: string): string[] {
+  if (!username.trim()) return [];
+  try {
+    const v = JSON.parse(safeGet('local', hiddenChatsKey(username)) || '[]') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch { return []; }
+}
+export function setChatHidden(username: string, entryKey: string, hidden: boolean): string[] {
+  const cur = loadHiddenChats(username);
+  const next = hidden
+    ? (cur.includes(entryKey) ? cur : [...cur, entryKey])
+    : cur.filter((k) => k !== entryKey);
+  if (username.trim()) safeSet('local', hiddenChatsKey(username), JSON.stringify(next));
+  return next;
+}

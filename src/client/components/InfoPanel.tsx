@@ -89,6 +89,22 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.72',
+    date: '23 December 2026',
+    notes: [
+      'Link preview safety: a broken or hostile page can no longer crash the preview or sneak script bytes in as a thumbnail — the simple link card just stays. Preview fetching also refuses more disguised private-network addresses',
+    ],
+  },
+  {
+    version: '1.2.71',
+    date: '23 December 2026',
+    notes: [
+      'Rich link previews: a link now shows a Telegram-style card with the site name, title, short description and thumbnail (YouTube included). The preview is fetched by the server, so your browser never contacts the linked site; if it cannot load, the simple link card stays',
+      'Composer is a Telegram-style pill: emoji inside on the left, Message in the middle, attach pin inside on the right, and a separate blue round mic button outside that becomes Send when you type',
+      'Chat list menu: Move to folder (make your own folders, they appear as tabs next to Personal/Groups/Channels) and Delete with confirmation. Delete only removes the chat from your list — the other person keeps their copy and history is not wiped',
+    ],
+  },
+  {
     version: '1.2.70',
     date: '23 December 2026',
     notes: [

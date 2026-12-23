@@ -36,16 +36,16 @@ describe('v1.2.50 folders + search correctness', () => {
     const landing = read('src/client/pages/LandingPage.tsx');
     expect(landing).toContain('const chooseFolder');
     expect(landing).toContain('chooseFolder(f.id)');
-    expect(landing).toContain('(searching || !listState.archived.includes(e.key))');
+    expect(landing).toContain('(searching || (!listState.archived.includes(e.key) && !hiddenChats.includes(e.key)))');
     expect(landing).toContain('e.joined && listState.archived.includes(e.key)');
     expect(landing).toContain('visible.length === 0 && discover.length === 0');
     expect(landing).toContain('archivedUnread');
     expect(read('src/utils/storage.ts')).toContain("'voidchat-folder-'");
   });
-  it('version is 1.2.70 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.70'");
-    expect(read('package.json')).toContain('"version": "1.2.70"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.70');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.70'");
+  it('version is 1.2.72 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.72'");
+    expect(read('package.json')).toContain('"version": "1.2.72"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.72');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.72'");
   });
 });

@@ -72,10 +72,10 @@ describe('v1.2.58 discovery + personal rate limits', () => {
     expect(read('worker/types.ts')).toContain('PERSONAL_LIMITER?: RateLimitBinding;');
   });
 
-  it('version is 1.2.70 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.70'");
-    expect(read('package.json')).toContain('"version": "1.2.70"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.70');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.70'");
+  it('version is 1.2.72 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.72'");
+    expect(read('package.json')).toContain('"version": "1.2.72"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.72');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.72'");
   });
 });

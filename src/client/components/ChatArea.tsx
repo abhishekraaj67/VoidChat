@@ -8,6 +8,7 @@ import { VoiceNotePlayer } from './VoiceNotePlayer.tsx';
 import { PollCard } from './PollCard.tsx';
 import { ApprovalCard } from './ApprovalCard.tsx';
 import { AttachmentPreview } from './AttachmentPreview.tsx';
+import { LinkPreviewCard } from './LinkPreviewCard.tsx';
 import { renderFormattedMessageText } from '../../utils/textFormatter.tsx';
 import { useLongPress } from '../../hooks/useLongPress.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
@@ -903,11 +904,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   <div className={`[overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap selection:bg-[#3390EC]/30 font-sans ${emojiOnly ? 'text-[44px] leading-[1.15]' : ''}`}>
                     {collapsible(msg, renderSpecialText(msg, roomCode, currentUserName, searchQuery), isSearchMatch)}
                   </div>
-                  {(() => { const url = firstVisibleUrl(msg.text || '', msg.forwardedFrom); if (!url) return null; let host = url; try { host = new URL(url).hostname; } catch { /* keep */ }
-                    return (<a href={url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
-                      className="mt-2 flex gap-2.5 rounded-md bg-white/10 border-l-[3px] border-l-[#3390EC] px-2.5 py-2 hover:bg-white/15 tc-link-card">
-                      <span className="min-w-0"><span className="block text-[13px] font-semibold text-[#6AB3F3] truncate">{host}</span>
-                      <span className="block text-[13px] text-white/85 truncate">{url}</span></span></a>); })()}
+                  {(() => { const url = firstVisibleUrl(msg.text || '', msg.forwardedFrom); if (!url) return null;
+                    return <LinkPreviewCard url={url} />; })()}
 
                   {/* Bubble Footer: Timestamp & Delivery Status */}
                   <div className={`flex items-center justify-end gap-1 text-xs select-none ${emojiOnly ? 'mt-0.5 rounded-full bg-[#17212B]/80 px-2 py-0.5 text-white/85 w-fit ml-auto' : 'mt-0.5 -mb-0.5 text-white/55'}`}>
