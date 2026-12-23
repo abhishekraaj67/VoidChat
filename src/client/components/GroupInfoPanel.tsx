@@ -80,8 +80,14 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
 
   const shared = useMemo(() => {
     const msgs = messages.filter((m): m is Extract<TimelineItem, { kind: 'message' }> => m.kind === 'message' && !m.isDeleted);
-    const media = msgs.filter((m) => m.attachment?.type?.startsWith('image/') && !m.isViewOnce);
-    const files = msgs.filter((m) => m.attachment && !m.attachment.type?.startsWith('image/') && !m.isVoiceNote);
+    // Media = photos AND videos (a video counted as a generic file
+    // made the Media tab look empty); bundle attachments count too.
+    const attsOf = (m: (typeof msgs)[number]) => m.attachments?.length ? m.attachments : (m.attachment ? [m.attachment] : []);
+    const media = msgs.flatMap((m) => m.isViewOnce ? [] : attsOf(m)
+      .filter((a) => a.type?.startsWith('image/') || a.type?.startsWith('video/'))
+      .map((a) => ({ id: `${m.id}-${a.name}`, attachment: a })));
+    const files = msgs.filter((m) => m.attachment && !m.attachment.type?.startsWith('image/')
+      && !m.attachment.type?.startsWith('video/') && !m.isVoiceNote);
     const voice = msgs.filter((m) => m.isVoiceNote && !m.isViewOnce);
     const links: Array<{ id: string; url: string; sender: string; ts: number }> = [];
     const urlRe = /https?:\/\/[^\s<>]+/gi;
@@ -339,11 +345,22 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
           {note && <p role="status" className="text-sm text-[#8B9BAB]">{note}</p>}
 
           {tab === 'media' && (
-            shared.media.length === 0 ? <p className="text-sm text-[#8B9BAB]">{hasMoreHistory ? 'No shared photos in loaded messages yet.' : 'No shared photos yet.'}</p> : (
+            shared.media.length === 0 ? <p className="text-sm text-[#8B9BAB]">{hasMoreHistory ? 'No shared photos or videos in loaded messages yet.' : 'No shared photos or videos yet.'}</p> : (
               <div className="grid grid-cols-3 gap-1.5">
                 {shared.media.map((m) => (
-                  <a key={m.id} href={m.attachment!.dataUrl} target="_blank" rel="noopener noreferrer" className="aspect-square rounded-lg overflow-hidden bg-[#242F3D]">
-                    <img src={m.attachment!.dataUrl} alt={m.attachment!.name} loading="lazy" className="w-full h-full object-cover" />
+                  <a key={m.id} href={m.attachment.streamUrl || m.attachment.dataUrl} target="_blank" rel="noopener noreferrer"
+                    aria-label={m.attachment.type?.startsWith('video/') ? `Video ${m.attachment.name}` : `Photo ${m.attachment.name}`}
+                    className="relative aspect-square rounded-lg overflow-hidden bg-[#242F3D]">
+                    {m.attachment.type?.startsWith('video/') ? (
+                      m.attachment.posterDataUrl
+                        ? <img src={m.attachment.posterDataUrl} alt="" loading="lazy" className="w-full h-full object-cover" />
+                        : <span className="flex w-full h-full items-center justify-center text-xs text-[#8B9BAB] px-1 text-center break-all">{m.attachment.name}</span>
+                    ) : (
+                      <img src={m.attachment.streamUrl || m.attachment.dataUrl} alt={m.attachment.name} loading="lazy" className="w-full h-full object-cover" />
+                    )}
+                    {m.attachment.type?.startsWith('video/') && (
+                      <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/60 text-[10px] text-white">Video</span>
+                    )}
                   </a>
                 ))}
               </div>
@@ -354,7 +371,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
             shared.files.length === 0 ? <p className="text-sm text-[#8B9BAB]">{hasMoreHistory ? 'No shared files in loaded messages yet.' : 'No shared files yet.'}</p> : (
               <div className="space-y-2">
                 {shared.files.map((m) => (
-                  <a key={m.id} href={m.attachment!.dataUrl} download={m.attachment!.name} className="flex items-center justify-between p-2.5 rounded-xl bg-[#242F3D] hover:bg-[#2B5278]/50 text-sm">
+                  <a key={m.id} href={m.attachment!.streamUrl ? `${m.attachment!.streamUrl}&download=1` : m.attachment!.dataUrl} download={m.attachment!.name} className="flex items-center justify-between p-2.5 rounded-xl bg-[#242F3D] hover:bg-[#2B5278]/50 text-sm">
                     <span className="truncate pr-2">{m.attachment!.name}</span>
                     <span className="text-xs text-[#6AB3F3] shrink-0">Download</span>
                   </a>

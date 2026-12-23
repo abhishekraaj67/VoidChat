@@ -14,6 +14,10 @@ interface SearchBarProps {
   /** Search only covers loaded messages; older pages may exist. */
   hasMoreHistory?: boolean;
   loadingOlderHistory?: boolean;
+  /** History still loading: match count is not final yet. */
+  historyLoading?: boolean;
+  /** Cloud chat: server searches full history. Encrypted: local only. */
+  serverSearch?: boolean;
   onLoadOlder?: () => void;
 }
 
@@ -28,6 +32,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   onPrevMatch,
   hasMoreHistory = false,
   loadingOlderHistory = false,
+  historyLoading = false,
+  serverSearch = false,
   onLoadOlder,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -70,10 +76,10 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         />
         <span
           className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#17212B] border border-[#242F3D] text-[10px] text-emerald-400 shrink-0 select-none"
-          title="Search runs strictly inside your local browser memory. No search terms or indexes ever leave this device."
+          title={serverSearch ? 'Searches the full stored history and file names on the server. Spoiler content never matches or shows in previews.' : 'Search runs strictly inside your local browser memory. No search terms or indexes ever leave this device.'}
         >
           <Shield className="w-2.5 h-2.5" />
-          <span>LOCAL ONLY</span>
+          <span>{serverSearch ? 'FULL HISTORY' : 'LOCAL ONLY'}</span>
         </span>
       </div>
 
@@ -81,7 +87,9 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         {/* Match Count Indicator */}
         {searchQuery && (
         <span className="text-[11px] text-[#8B9BAB] whitespace-nowrap text-center">
-          {totalMatches > 0
+          {historyLoading && totalMatches === 0
+            ? 'Searching…'
+            : totalMatches > 0
             ? `${currentMatchIndex + 1} of ${totalMatches}`
             : hasMoreHistory ? <><span className="sm:hidden">0</span><span className="hidden sm:inline">0 in loaded</span></> : '0 matches'}
         </span>

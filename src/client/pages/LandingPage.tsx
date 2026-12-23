@@ -9,6 +9,7 @@ import {
   listChannels, createChannel, ChatChannel, listStories, getStory, postStory, Story, getProfile, updateProfile, Profile, logout, manageGroup, getInboxPreviews,
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
+import { recoveryPrompt, recoverySnoozeKey, RECOVERY_SNOOZE_MS } from '../../utils/recovery-prompt.ts';
 import { InfoPanel, InfoSection } from '../components/InfoPanel.tsx';
 import { APP_VERSION } from '../../version.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
@@ -66,6 +67,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const chooseFolder = (f: Folder) => { setFolder(f); safeSet('local', folderKey, f); setQuery(''); };
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<'email' | '2fa' | undefined>(undefined);
+  const [recoveryProfile, setRecoveryProfile] = useState<Profile | null>(null);
+  const [recoverySnoozedUntil, setRecoverySnoozedUntil] = useState(0);
   const [infoSection, setInfoSection] = useState<InfoSection | null>(null);
   const modalOpenRef = useRef(false);
   modalOpenRef.current = Boolean(settingsOpen || infoSection);
@@ -99,6 +103,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     getProfile().then((p) => {
       if (!alive) return;
       setEmojiStatus(p.emojiStatus); setBlockedUsers(p.blocked || []);
+      setRecoveryProfile(p);
+      setRecoverySnoozedUntil(Number(safeGet('local', recoverySnoozeKey(username)) || 0) || 0);
       try { if (p.emojiStatus) localStorage.setItem(emojiCacheKey, p.emojiStatus); else localStorage.removeItem(emojiCacheKey); } catch { /* cache only */ }
     }).catch(() => { if (alive) setError('Profile could not load — your blocked list may be out of date.'); });
     return () => { alive = false; };
@@ -382,7 +388,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         const joined = Boolean(g.roomCode) || g.members.some((u) => u.toLowerCase() === me);
         return {
           key: `group:${g.id}`, kind: 'group', name: g.name, joined,
-          preview: `${g.visibility === 'private' ? '🔒 ' : ''}${joined ? '' : 'Discover · '}${(g.memberCount ?? g.members.length) ? `${g.memberCount ?? g.members.length} member${(g.memberCount ?? g.members.length) === 1 ? '' : 's'}` : 'Tap to open'}`, roomCode: g.roomCode,
+          preview: `${g.visibility === 'private' ? '🔒 ' : ''}${joined ? '' : 'Discover · '}${(g.memberCount ?? g.members.length) ? `${g.memberCount ?? g.members.length} member${(g.memberCount ?? g.members.length) === 1 ? '' : 's'}` : 'Select to open'}`, roomCode: g.roomCode,
           time: (g as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenGroup(g),
         };
       }),
@@ -390,7 +396,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         .filter((u) => u.toLowerCase() !== me)
         .map((u) => [u.toLowerCase(), u] as const)).values()].map((u): Entry => ({
         key: `personal:${u.toLowerCase()}`, kind: 'personal', name: u, joined: true,
-        preview: blocked.has(u.toLowerCase()) ? 'Blocked' : 'Tap to chat', unread: 0,
+        preview: blocked.has(u.toLowerCase()) ? 'Blocked' : 'Select to chat', unread: 0,
         open: () => { if (blocked.has(u.toLowerCase())) { setError(`${u} is blocked. Unblock them in Settings to chat.`); return; } openPersonalTracked(u); },
       })) : []),
       // People appear only as search results — a fresh account must not
@@ -399,7 +405,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         .sort((a, b) => Number(b.toLowerCase() === q) - Number(a.toLowerCase() === q) || a.localeCompare(b))
         .map((u): Entry => ({
           key: `personal:${u.toLowerCase()}`, kind: 'personal', name: u, joined: true,
-          preview: blocked.has(u.toLowerCase()) ? 'Blocked' : 'Tap to chat', unread: 0,
+          preview: blocked.has(u.toLowerCase()) ? 'Blocked' : 'Select to chat', unread: 0,
           open: () => { if (blocked.has(u.toLowerCase())) { setError(`${u} is blocked. Unblock them in Settings to chat.`); return; } openPersonalTracked(u); },
         })) : []),
     ];
@@ -617,6 +623,38 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <Plus className="w-4 h-4" />
           </button>
         </header>
+
+        {(() => {
+          const prompt = recoveryPrompt(recoveryProfile, recoverySnoozedUntil, Date.now());
+          if (!prompt) return null;
+          return (
+            <div role="alert" className="mx-3 mb-2 rounded-xl bg-amber-950/50 border border-amber-800/60 px-3.5 py-2.5 text-sm text-amber-100">
+              <div className="flex items-start gap-2">
+                <Mail className="w-4 h-4 mt-0.5 shrink-0 text-amber-300" aria-hidden="true" />
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold leading-5">{prompt.title}</p>
+                  <p className="text-amber-200/90 leading-5">{prompt.body}</p>
+                  <div className="mt-1.5 flex gap-2">
+                    <button type="button"
+                      onClick={() => { setSettingsSection(prompt.section); setSettingsOpen(true); }}
+                      className="rounded-full bg-[#3390EC] px-3 py-1 font-medium text-white cursor-pointer">
+                      {prompt.actionLabel}
+                    </button>
+                    <button type="button"
+                      onClick={() => {
+                        const until = Date.now() + RECOVERY_SNOOZE_MS;
+                        safeSet('local', recoverySnoozeKey(username), String(until));
+                        setRecoverySnoozedUntil(until);
+                      }}
+                      className="rounded-full px-3 py-1 text-amber-200 hover:bg-white/10 cursor-pointer">
+                      Remind me in a week
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Mobile folder tabs */}
         <div className="flex md:hidden gap-4 px-3 border-b border-black/30 overflow-x-auto no-scrollbar" role="tablist" aria-label="Chat folders">
@@ -963,7 +1001,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <span className="tc-avatar w-10 h-10 rounded-full shrink-0 flex items-center justify-center text-sm font-semibold text-white" style={{ background: colorFor(u) }}>{initials(u)}</span>
                     <span className="flex-1 min-w-0">
                       <b className="block truncate text-[15px] font-semibold leading-5">{u}</b>
-                      <span className="block truncate text-sm leading-5 text-[#8B9BAB]">{isBlocked ? 'Blocked' : 'Tap to chat'}</span>
+                      <span className="block truncate text-sm leading-5 text-[#8B9BAB]">{isBlocked ? 'Blocked' : 'Select to chat'}</span>
                     </span>
                   </button>
                 );
@@ -980,7 +1018,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
       )}
-      {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && <SettingsPanel initialSection={settingsSection} onClose={() => { setSettingsOpen(false); setSettingsSection(undefined); getProfile().then(setRecoveryProfile).catch(() => {}); }} />}
       {infoSection && <InfoPanel section={infoSection} onSection={setInfoSection} onClose={() => setInfoSection(null)} />}
       {!embedded && (
         <main className="hidden sm:flex flex-1 items-center justify-center bg-[#0E1621]">

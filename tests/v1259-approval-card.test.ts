@@ -4,7 +4,7 @@ import { makeRoom, req } from './do-fake.ts';
 import { hasTypedApprovalMarker, buildForward, replySnippet, searchableText } from '../src/utils/message-text.ts';
 import { previewTextFor } from '../src/utils/inbox-preview.ts';
 
-// v1.2.60 approval cards (Top-50 item 26): Muse-style Approve /
+// v1.2.69 approval cards (Top-50 item 26): Muse-style Approve /
 // Reject / Request changes. Server-stored; only someone other than
 // the creator decides; first decision final (personal + group).
 async function roomWith(users: string[], code: string) {
@@ -17,7 +17,7 @@ const create = (room: ReturnType<typeof makeRoom>['room'], user: string, body: R
 const decide = (room: ReturnType<typeof makeRoom>['room'], user: string, body: Record<string, unknown>) =>
   room.fetch(req('/approval-decide', { headers: { 'X-Username': user }, body }));
 
-describe('v1.2.60 approval card', () => {
+describe('v1.2.69 approval card', () => {
   it('create, other approves, decision stored with who/when', async () => {
     const room = await roomWith(['alice', 'bob'], 'APPRROOM01');
     const created = await create(room, 'alice', { title: 'Deploy v2?', detail: 'Tests green', link: 'https://example.com/pr/1' });
@@ -105,10 +105,10 @@ describe('v1.2.60 approval card', () => {
     expect(preview).toContain('Approval: Deploy v2?');
   });
 
-  it('version is 1.2.60 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.60'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.60"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.60');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.60'");
+  it('version is 1.2.69 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.69'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.69"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.69');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.69'");
   });
 });

@@ -16,7 +16,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
 import { AlertCircle, RefreshCw, Phone, PhoneOff, Mic, MicOff } from 'lucide-react';
 import { formatCallDuration } from '../../utils/format.ts';
-import { clearChatHistory, removePersonalChat, createPoll, createApproval, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, forwardStoredMessage, markChatRead, type HistoryEntry } from '../../services/api.ts';
+import { clearChatHistory, removePersonalChat, createPoll, createApproval, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, forwardStoredMessage, markChatRead, searchRoomMessages, reportUser, type ReportReason, type HistoryEntry, type SearchHit } from '../../services/api.ts';
 import { recordInboxPreview, clearInboxUnread, clearInboxPreview, previewTextFor, isOwnPreview } from '../../utils/inbox-preview.ts';
 import { isEntryMuted } from '../../utils/mute.ts';
 import { buildForward, displayParts, replySnippet, searchableText, SILENT_PREFIX } from '../../utils/message-text.ts';
@@ -53,6 +53,10 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
   const [isLeaveConfirmOpen, setIsLeaveConfirmOpen] = useState(false);
   const [dangerConfirm, setDangerConfirm] = useState<{ title: string; description: string; confirmLabel: string; run: () => void } | null>(null);
   const [dangerNote, setDangerNote] = useState('');
+  const [reportTarget, setReportTarget] = useState<{ senderName: string; messageId: string } | null>(null);
+  const [reportReason, setReportReason] = useState<ReportReason>('spam');
+  const [reportDetail, setReportDetail] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
 
 
   // Search State
@@ -101,6 +105,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     disappearingTtlMs,
     sendMessage,
     retrySendMessage,
+    controlUpload,
     retryAttachmentLoad,
     sendReaction,
     sendEdit,
@@ -338,6 +343,22 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     setSearchQuery(q);
     setCurrentMatchIndex(0);
   };
+  // Server-side search over the FULL stored history + file names
+  // (cloud chats); encrypted rooms keep local-only search, labelled.
+  const [serverHits, setServerHits] = useState<SearchHit[]>([]);
+  const [serverSearchState, setServerSearchState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!storedChat || !q) { setServerHits([]); setServerSearchState('idle'); return; }
+    setServerSearchState('loading');
+    let alive = true;
+    const t = setTimeout(() => {
+      searchRoomMessages(roomCode, q)
+        .then((r) => { if (alive) { setServerHits(r.results); setServerSearchState('done'); } })
+        .catch(() => { if (alive) { setServerHits([]); setServerSearchState('error'); } });
+    }, 350);
+    return () => { alive = false; clearTimeout(t); };
+  }, [searchQuery, storedChat, roomCode]);
 
   const handleNextMatch = () => {
     if (totalMatches > 0) {
@@ -780,8 +801,34 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           onPrevMatch={handlePrevMatch}
           hasMoreHistory={hasMoreHistory}
           loadingOlderHistory={loadingOlderHistory}
+          historyLoading={!historyLoaded}
+          serverSearch={storedChat}
           onLoadOlder={() => void loadOlderHistory()}
         />
+        {isSearchOpen && storedChat && searchQuery.trim() && (
+          <div className="bg-[#0E1621] border-b border-[#242F3D] w-full max-w-4xl mx-auto max-h-56 overflow-y-auto" role="listbox" aria-label="Search results in full history">
+            {serverSearchState === 'loading' && <p className="px-4 py-2 text-xs text-[#8B9BAB]">Searching full history…</p>}
+            {serverSearchState === 'error' && <p className="px-4 py-2 text-xs text-rose-300">Full-history search failed — loaded-message matches above still work.</p>}
+            {serverSearchState === 'done' && serverHits.length === 0 && <p className="px-4 py-2 text-xs text-[#8B9BAB]">No matches in the full history.</p>}
+            {serverHits.map((hit) => (
+              <button key={hit.messageId} type="button" role="option" aria-selected="false"
+                onClick={() => void handleJumpToMessage(hit.messageId)}
+                className="w-full text-left px-4 py-2 hover:bg-[#17212B] cursor-pointer border-b border-[#242F3D]/50 last:border-0">
+                <span className="flex items-baseline gap-2 text-[11px] text-[#8B9BAB]">
+                  <span className="font-semibold text-[#6AB3F3]">{hit.senderName}</span>
+                  <span>{new Date(hit.timestamp).toLocaleString()}</span>
+                  {hit.attachmentNames.length > 0 && <span>{hit.attachmentNames.join(', ')}</span>}
+                </span>
+                <span className="block text-sm text-white truncate">{hit.snippet}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {isSearchOpen && !storedChat && searchQuery.trim() && (
+          <p className="bg-[#0E1621] border-b border-[#242F3D] w-full max-w-4xl mx-auto px-4 py-2 text-xs text-[#8B9BAB]">
+            Encrypted room: search runs only on this device over loaded messages — nothing is sent to the server.
+          </p>
+        )}
 
         {/* Pinned Messages Bar */}
         <PinnedBar
@@ -860,8 +907,10 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             onDeleteForEveryone={(msgId) => sendDelete(msgId, 'everyone')}
             onOpenViewOnce={handleOpenViewOnce}
             onRetry={retrySendMessage}
+            onControlUpload={controlUpload}
             onRetryAttachment={retryAttachmentLoad}
             onBlockSender={blockParticipant}
+            onReportSender={(senderName, messageId) => { setReportTarget({ senderName, messageId }); setReportReason('spam'); setReportDetail(''); }}
             suppressEmptyState={!historyLoaded}
             historyLoading={!historyLoaded}
             chatKind={chatKind}
@@ -875,6 +924,39 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             participantNames={Object.fromEntries(participants.map((pt) => [pt.id, pt.displayName]))}
           />
 
+          {reportTarget && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label={`Report ${reportTarget.senderName}`}>
+              <div className="w-full max-w-sm rounded-2xl bg-[#17212B] border border-black/40 p-4 text-white shadow-2xl">
+                <h2 className="font-semibold text-[17px]">Report {reportTarget.senderName}</h2>
+                <p className="mt-1 text-sm text-[#8B9BAB]">They will not be told. Blocking (in the same menu) stops them right away; a report goes to the admin queue.</p>
+                <div className="mt-3 space-y-1.5" role="radiogroup" aria-label="Report reason">
+                  {([['spam', 'Spam'], ['harassment', 'Harassment or bullying'], ['inappropriate', 'Inappropriate content'], ['scam', 'Scam or fraud'], ['other', 'Something else']] as Array<[ReportReason, string]>).map(([value, label]) => (
+                    <label key={value} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-[#202B36] cursor-pointer text-sm">
+                      <input type="radio" name="report-reason" checked={reportReason === value} onChange={() => setReportReason(value)} className="accent-[#3390EC]" />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                <textarea value={reportDetail} onChange={(e) => setReportDetail(e.target.value.slice(0, 500))}
+                  placeholder="Anything else the admins should know? (optional)" aria-label="Report details"
+                  className="mt-3 w-full rounded-lg bg-[#242F3D] px-3 py-2 text-sm outline-none placeholder:text-[#8B9BAB] resize-none" rows={3} />
+                <div className="mt-3 flex justify-end gap-2">
+                  <button type="button" onClick={() => setReportTarget(null)} className="rounded-full px-4 py-1.5 text-sm text-[#8B9BAB] hover:bg-white/10 cursor-pointer">Cancel</button>
+                  <button type="button" disabled={reportBusy}
+                    onClick={() => {
+                      setReportBusy(true);
+                      reportUser({ target: reportTarget.senderName, reason: reportReason, detail: reportDetail.trim() || undefined, roomCode, messageId: reportTarget.messageId })
+                        .then((r) => { setReportTarget(null); showNote(r.duplicate ? 'Already reported — it is in the admin queue.' : 'Report sent to the admin queue. Thank you.'); })
+                        .catch((e) => showNote(e instanceof Error ? e.message : 'Report could not be sent — try again.'))
+                        .finally(() => setReportBusy(false));
+                    }}
+                    className="rounded-full bg-rose-600 px-4 py-1.5 text-sm font-medium text-white cursor-pointer disabled:opacity-50">
+                    {reportBusy ? 'Sending…' : 'Send report'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           {forwardNote && !forwardMsg && <p role="status" className="px-4 py-1 text-xs text-[#6AB3F3] bg-[#17212B]">{forwardNote}</p>}
           <MessageInput
             onSendMessage={(text, file, replyTo, viewOnce, voice, dur, opts) => sendMessage(text, file, replyTo, viewOnce, voice, dur, opts)}
@@ -893,6 +975,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             chatKind={chatKind}
             allowViewOnce={!storedChat}
             serverScheduled={storedChat}
+            storedChat={storedChat}
           />
         </main>
 

@@ -433,7 +433,7 @@ export function validateStoredAttachment(
   const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
   const decoded = Math.floor(b64.length / 4) * 3 - padding;
   if (decoded <= 0) return { ok: false, status: 400, error: 'Attachment is empty' };
-  if (decoded > MAX_ATTACHMENT_SIZE_BYTES) return { ok: false, status: 413, error: 'Attachment too large (max 3 MB)' };
+  if (decoded > MAX_ATTACHMENT_SIZE_BYTES) return { ok: false, status: 413, error: `Attachment is ${(decoded / (1024 * 1024)).toFixed(1)} MB \u2014 over the 3 MB inline limit. Big files (video up to 50 MB, other files up to 25 MB) send through the chunked upload in cloud chats.` };
   const size = typeof att.size === 'number' ? att.size : NaN;
   if (!Number.isFinite(size) || Math.abs(decoded - size) > 2048) {
     return { ok: false, status: 400, error: 'Attachment size mismatch' };

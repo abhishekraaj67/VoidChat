@@ -29,7 +29,9 @@ import {
   RoomMode,
 } from '../types/protocol.ts';
 import { AadMetadata } from '../crypto/types.ts';
-import { getWebSocketUrl, getRoomHistory, postStoredMessage, postReceipt, ApiError, getStoredAttachment, deleteStoredMessage, editStoredMessage, pinStoredMessage, reactStoredMessage, deleteForMeStoredMessage, sanitizeReactions } from '../services/api.ts';
+import { getWebSocketUrl, getRoomHistory, postStoredMessage, postReceipt, ApiError, getStoredAttachment, attachmentStreamUrl, deleteStoredMessage, editStoredMessage, pinStoredMessage, reactStoredMessage, deleteForMeStoredMessage, sanitizeReactions } from '../services/api.ts';
+import { uploadFileResumable, abortUpload, forgetUploadId, UploadPaused, UploadCancelled, type UploadControl } from '../utils/upload.ts';
+import { maxStoredBytes } from '../utils/file-types.ts';
 import { safeGet, safeSet } from '../utils/storage.ts';
 import { sanitizeReceipts, mergeReceipts, computeTickStatus, type ReceiptMap } from '../utils/receipts.ts';
 import {
@@ -196,6 +198,11 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
         expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined,
         attachment: (raw.attachment && typeof raw.attachment === 'object' && isStr((raw.attachment as Record<string,unknown>).ref, 80))
           ? raw.attachment as { name: string; size: number; type: string; ref: string; chunks: number } : null,
+        attachments: Array.isArray(raw.attachments)
+          ? (raw.attachments as unknown[]).slice(0, 10)
+            .filter((a) => a && typeof a === 'object' && isStr((a as Record<string,unknown>).ref, 80))
+            .map((a) => a as { name: string; size: number; type: string; ref: string; chunks: number })
+          : undefined,
         isVoiceNote: raw.isVoiceNote === true,
         voiceDurationSec: isNum(raw.voiceDurationSec) ? raw.voiceDurationSec : undefined,
         historyEpoch: epochField(raw.historyEpoch),
@@ -389,25 +396,53 @@ export function useRoomSocket({
 
   // Stored attachment download with visible state: a failure marks the
   // bubble (name/size + Retry) instead of silently leaving it empty.
-  const loadStoredAttachment = useCallback((messageId: string, att: { name: string; size: number; type: string; ref: string; chunks: number }, code: string) => {
-    updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId && !i.attachment
-      ? { ...i, pendingAttachment: att, attachmentLoadFailed: false } : i));
-    void getStoredAttachment(code, att.ref, att.chunks).then((dataUrl) => {
-      if (roomCodeRef.current !== code) return;
-      updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId
-        ? { ...i, attachment: { name: att.name, size: att.size, type: att.type, dataUrl }, pendingAttachment: undefined, attachmentLoadFailed: false } : i));
-    }).catch(() => {
-      if (roomCodeRef.current !== code) return;
-      updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId
-        ? { ...i, pendingAttachment: att, attachmentLoadFailed: true } : i));
+  type StoredMeta = { name: string; size: number; type: string; ref: string; chunks: number; binary?: boolean; poster?: string; durationSec?: number; sha256?: string };
+  const loadStoredAttachments = useCallback((messageId: string, metas: StoredMeta[], code: string) => {
+    if (!metas.length) return;
+    // Seed placeholders so bundle order/count is visible immediately;
+    // binary files stream, legacy inline files download into place.
+    updateTimeline((prev) => prev.map((i) => {
+      if (i.kind !== 'message' || i.id !== messageId) return i;
+      const seeded = metas.map((att) => att.binary
+        ? { name: att.name, size: att.size, type: att.type, dataUrl: '',
+            streamUrl: attachmentStreamUrl(code, att.ref),
+            posterDataUrl: att.poster, durationSec: att.durationSec, sha256: att.sha256 }
+        : { name: att.name, size: att.size, type: att.type, dataUrl: '' });
+      return { ...i, attachment: seeded[0], attachments: metas.length > 1 ? seeded : i.attachments,
+        pendingAttachment: metas[0], pendingAttachments: metas, attachmentLoadFailed: false };
+    }));
+    metas.forEach((att, idx) => {
+      if (att.binary) return;
+      void getStoredAttachment(code, att.ref, att.chunks).then((dataUrl) => {
+        if (roomCodeRef.current !== code) return;
+        updateTimeline((prev) => prev.map((i) => {
+          if (i.kind !== 'message' || i.id !== messageId) return i;
+          const filled = { name: att.name, size: att.size, type: att.type, dataUrl };
+          const list = i.attachments?.length ? [...i.attachments] : undefined;
+          if (list) list[idx] = filled;
+          return { ...i, attachment: idx === 0 ? filled : i.attachment,
+            attachments: list, attachmentLoadFailed: false };
+        }));
+      }).catch(() => {
+        if (roomCodeRef.current !== code) return;
+        updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId
+          ? { ...i, attachmentLoadFailed: true } : i));
+      });
     });
   }, [updateTimeline]);
+  const loadStoredAttachment = useCallback((messageId: string, att: StoredMeta, code: string) => {
+    loadStoredAttachments(messageId, [att], code);
+  }, [loadStoredAttachments]);
 
   const retryAttachmentLoad = useCallback((messageId: string) => {
     const message = timelineRef.current.find((i): i is TimelineItem & ChatMessage => i.kind === 'message' && i.id === messageId);
+    if (message?.pendingAttachments?.length) {
+      loadStoredAttachments(messageId, message.pendingAttachments, roomCodeRef.current);
+      return;
+    }
     if (!message?.pendingAttachment || message.attachment) return;
     loadStoredAttachment(messageId, message.pendingAttachment, roomCodeRef.current);
-  }, [loadStoredAttachment]);
+  }, [loadStoredAttachment, loadStoredAttachments]);
 
   const setTimeline = useCallback(
     (next: TimelineItem[]) => {
@@ -620,6 +655,20 @@ export function useRoomSocket({
       || (!document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus()));
     if (active) sendStoredReceipt('read', latest.id);
   }, [myUsername, sendStoredReceipt]);
+
+  // Coming back to the tab/chat is the read moment: re-stamp read
+  // receipts then, not only when a new message happens to arrive
+  // (a chat opened while unfocused otherwise never turned blue).
+  useEffect(() => {
+    const onVisible = () => { if (!document.hidden) maybeSendReceipts(); };
+    const onFocus = () => maybeSendReceipts();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [maybeSendReceipts]);
 
   const loadOutbox = useCallback((): OutboxItem[] => {
     const owner = myUsername();
@@ -1727,12 +1776,29 @@ export function useRoomSocket({
             isOwn: Boolean(displayNameRef.current) && (frame.senderName || '').toLowerCase() === displayNameRef.current.toLowerCase(), status: 'sent' as const, reactions: {},
             isVoiceNote: frame.isVoiceNote, voiceDurationSec: frame.voiceDurationSec,
             pendingAttachment: frame.attachment || undefined,
+            pendingAttachments: frame.attachments?.length ? frame.attachments : undefined,
             historyEpoch: frame.historyEpoch ?? historyEpochRef.current ?? undefined,
             forwardedFrom: frame.forwardedFrom,
             replyTo: frame.replyTo ?? undefined,
           };
           updateTimeline((prev) => [...prev, baseItem].sort((a, b) => a.timestamp - b.timestamp));
-          if (frame.attachment) loadStoredAttachment(frame.messageId, frame.attachment, roomCode);
+          if (frame.attachments?.length) loadStoredAttachments(frame.messageId, frame.attachments, roomCode);
+          else if (frame.attachment) loadStoredAttachment(frame.messageId, frame.attachment, roomCode);
+          // Reply-implies-read, locally too: the peer just posted, so
+          // my earlier messages were delivered and read by them. The
+          // server stamps the same (v1.2.64); this keeps the tick
+          // honest instantly even if that broadcast is missed.
+          const peerName = (frame.senderName || '').toLowerCase();
+          if (peerName && peerName !== myUsername()) {
+            const at = frame.timestamp || Date.now();
+            updateTimeline((prev) => prev.map((i) => {
+              if (i.kind !== 'message' || i.senderName.toLowerCase() !== myUsername()
+                || i.timestamp >= at || i.isDeleted) return i;
+              const merged = mergeReceipts(i.receipts, readReceiptsOnRef.current
+                ? { read: { [peerName]: at } } : { delivered: { [peerName]: at } });
+              return merged.changed ? applyStoredTick({ ...i, receipts: merged.receipts }) : i;
+            }));
+          }
           maybeSendReceipts();
           return;
         }
@@ -2024,7 +2090,7 @@ export function useRoomSocket({
         // socket and ping-pong forever; Retry here takes it back.
         terminalRef.current = true;
         setStatus('disconnected');
-        showError('This chat was opened in another tab or device. Tap Retry connection to use it here.', true);
+        showError('This chat was opened in another tab or device. Select Retry connection to use it here.', true);
         return;
       }
       if (event.code === 4003 || event.code === 4004) {
@@ -2036,7 +2102,7 @@ export function useRoomSocket({
       if (reconnectAttemptsRef.current > MAX_RECONNECT_ATTEMPTS) {
         terminalRef.current = true;
         setStatus('disconnected');
-        showError('Connection lost. Tap retry to reconnect.', true);
+        showError('Connection lost. Select retry to reconnect.', true);
         return;
       }
       setStatus('reconnecting');
@@ -2138,6 +2204,7 @@ export function useRoomSocket({
         isVoiceNote: m.isVoiceNote, voiceDurationSec: m.voiceDurationSec,
         isEdited: m.isEdited === true, isDeleted: m.deleted === true,
         pendingAttachment: m.deleted ? undefined : m.attachment || undefined,
+        pendingAttachments: m.deleted ? undefined : (m.attachments?.length ? m.attachments : undefined),
         timestamp: m.timestamp,
         // displayName here is the account username; also accept the
         // ephemeral participantId for same-tab stored posts.
@@ -2161,8 +2228,9 @@ export function useRoomSocket({
     if (fresh.length > 0) {
       updateTimeline((prev) => [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp));
       for (const m of history) {
-        if (!m.attachment || m.deleted || existingIds.has(m.messageId)) continue;
-        loadStoredAttachment(m.messageId, m.attachment, code);
+        if (m.deleted || existingIds.has(m.messageId)) continue;
+        if (m.attachments?.length) loadStoredAttachments(m.messageId, m.attachments, code);
+        else if (m.attachment) loadStoredAttachment(m.messageId, m.attachment, code);
       }
     } else if (history.length > 0) {
       // Resync page with nothing new can still carry fresher
@@ -2178,7 +2246,7 @@ export function useRoomSocket({
     }
     if (fresh.length > 0) maybeSendReceipts();
     return fresh.length;
-  }, [participantId, updateTimeline, loadStoredAttachment, applyHistoryEpoch, setReceiptContext, loadOutbox, persistOutbox, receiptOthers, applyStoredTick, maybeSendReceipts]);
+  }, [participantId, updateTimeline, loadStoredAttachment, loadStoredAttachments, applyHistoryEpoch, setReceiptContext, loadOutbox, persistOutbox, receiptOthers, applyStoredTick, maybeSendReceipts]);
 
   // Reconnect resync (room-state calls this via ref): newest page
   // merged in, so live messages missed while disconnected — or
@@ -2318,6 +2386,52 @@ export function useRoomSocket({
     [sendEncryptedPayload, showError]
   );
 
+  /** Live chunked uploads by messageId (pause/resume/cancel). */
+  const uploadControlsRef = useRef(new Map<string, UploadControl>());
+  const runBlobUpload = useCallback(async (
+    messageId: string, file: EncryptedFileAttachment,
+    progressBase = 0, progressTotal = 0,
+  ): Promise<string> => {
+    const control: UploadControl = { paused: false, cancelled: false };
+    uploadControlsRef.current.set(messageId, control);
+    try {
+      const result = await uploadFileResumable({
+        roomCode: roomCodeRef.current,
+        blob: file.blob as Blob, name: file.name, type: file.type,
+        uploadId: file.uploadId || messageId,
+        poster: file.posterDataUrl, durationSec: file.durationSec,
+        control,
+        onProgress: (prog) => updateTimeline((prev) => prev.map((i) =>
+          i.kind === 'message' && i.id === messageId
+            ? { ...i, uploadProgress: progressTotal
+                ? { sentBytes: progressBase + prog.sentBytes, totalBytes: progressTotal, state: prog.state }
+                : prog } : i)),
+      });
+      return result.uploadId;
+    } finally {
+      uploadControlsRef.current.delete(messageId);
+    }
+  }, [updateTimeline]);
+
+  /** Upload every blob in a bundle (sequential, aggregate progress),
+   *  returning post-ready attachment refs in order. */
+  const preparePostAttachments = useCallback(async (
+    messageId: string, files: EncryptedFileAttachment[],
+  ): Promise<Array<EncryptedFileAttachment | { uploadId: string }>> => {
+    const total = files.reduce((n, f) => n + (f.blob ? f.size : 0), 0);
+    let done = 0;
+    const out: Array<EncryptedFileAttachment | { uploadId: string }> = [];
+    for (const f of files) {
+      if (f.blob) {
+        out.push({ uploadId: await runBlobUpload(messageId, f, done, total) });
+        done += f.size;
+      } else {
+        out.push(f);
+      }
+    }
+    return out;
+  }, [runBlobUpload]);
+
   const sendMessage = useCallback(
     async (
       text: string,
@@ -2326,12 +2440,24 @@ export function useRoomSocket({
       isViewOnce?: boolean,
       isVoiceNote?: boolean,
       voiceDurationSec?: number,
-      opts?: { messageId?: string }
+      opts?: { messageId?: string; extraFiles?: EncryptedFileAttachment[] }
     ): Promise<boolean> => {
       const trimmed = (text || '').slice(0, MAX_TEXT_LENGTH);
+      const allFiles = [...(file ? [file] : []), ...(opts?.extraFiles || [])].slice(0, 10);
       if (!trimmed.trim() && !file) return false;
-      if (file && !sanitizeAttachment(file)) {
-        showError('That attachment type or size is not supported.');
+      for (const f of allFiles) {
+        if (f.blob) {
+          if (!storedChat || f.size > maxStoredBytes(f.name, f.type)) {
+            showError('That file is too large for this chat.');
+            return false;
+          }
+        } else if (!sanitizeAttachment(f)) {
+          showError('That attachment type or size is not supported.');
+          return false;
+        }
+      }
+      if (allFiles.length > 1 && !storedChat) {
+        showError('Sending several files in one message needs a cloud chat (personal, group, channel or Saved).');
         return false;
       }
       if (storedChat && isViewOnce) {
@@ -2351,19 +2477,50 @@ export function useRoomSocket({
         const timestamp = Date.now();
         updateTimeline((prev) => [...prev.filter((i) => !(i.kind === 'message' && i.id === messageId)), {
           kind: 'message', id: messageId, senderId: participantId, senderName: displayName,
-          text: trimmed || undefined, attachment: file, messageType: file ? 'file' : 'text', timestamp, isOwn: true, status: 'sending', forwardedFrom: null,
+          text: trimmed || undefined, attachment: file,
+          attachments: allFiles.length > 1 ? allFiles : undefined,
+          messageType: file ? 'file' : 'text', timestamp, isOwn: true, status: 'sending', forwardedFrom: null,
+          uploadProgress: allFiles.some((f) => f.blob)
+            ? { sentBytes: 0, totalBytes: allFiles.reduce((n, f) => n + (f.blob ? f.size : 0), 0), state: 'uploading' as const } : undefined,
           isVoiceNote: Boolean(isVoiceNote), voiceDurationSec,
           replyTo, reactions: {}, recipientIds: [], deliveredBy: [], readBy: [], failedRecipientIds: [],
           receipts: { delivered: {}, read: {} }, receiptOthers: receiptOthers(),
         }]);
         try {
-          await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: displayName, text: trimmed, timestamp, attachment: file, isVoiceNote: Boolean(isVoiceNote), voiceDurationSec, replyToId: replyTo?.messageId || replyTo?.id });
+          const prepared = await preparePostAttachments(messageId, allFiles);
+          await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: displayName, text: trimmed, timestamp,
+            attachment: prepared[0], attachments: prepared.length > 1 ? prepared : undefined,
+            isVoiceNote: Boolean(isVoiceNote), voiceDurationSec, replyToId: replyTo?.messageId || replyTo?.id });
+          for (const f of allFiles) if (f.blob) forgetUploadId(roomCode, f.blob as File);
           if (loadOutbox().some((i) => i.id === messageId)) {
             persistOutbox(removeOutbox(loadOutbox(), messageId));
           }
           updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? applyStoredTick({ ...i, status: 'sent' as const }) : i));
           return true;
         } catch (err) {
+          if (err instanceof UploadPaused) {
+            updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId
+              ? { ...i, uploadProgress: { sentBytes: i.uploadProgress?.sentBytes || 0, totalBytes: i.uploadProgress?.totalBytes || file?.size || 0, state: 'paused' as const } } : i));
+            return true;
+          }
+          if (err instanceof UploadCancelled) {
+            for (const f of allFiles) {
+              if (f.uploadId) void abortUpload(roomCode, f.uploadId);
+              if (f.blob) forgetUploadId(roomCode, f.blob as File);
+            }
+            updateTimeline((prev) => prev.filter((i) => !(i.kind === 'message' && i.id === messageId)));
+            showError('Upload cancelled.');
+            return true;
+          }
+          if (allFiles.some((f) => f.blob)) {
+            // A Blob cannot ride the localStorage outbox; the bubble
+            // stays with Retry, and retry resumes from the chunks
+            // the server already holds (same uploadId).
+            updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId
+              ? { ...i, status: 'failed' as const, uploadProgress: { sentBytes: i.uploadProgress?.sentBytes || 0, totalBytes: i.uploadProgress?.totalBytes || file?.size || 0, state: 'failed' as const } } : i));
+            showError(err instanceof ApiError && err.message ? err.message : 'Upload failed. Select Retry to resume it.');
+            return false;
+          }
           // Offline outbox (v1.2.60): a network/5xx failure keeps the
           // clock bubble and auto-retries with the SAME messageId —
           // /post dedupes, so a lost response can never double-post.
@@ -2463,7 +2620,7 @@ export function useRoomSocket({
       }
       return result.ok;
     },
-    [displayName, participantId, recomputeDeliveryStatus, roomCode, sendEncryptedPayload, showError, storedChat, updateTimeline, applyStoredTick, loadOutbox, persistOutbox, queueOutbox, receiptOthers, myUsername]
+    [displayName, participantId, recomputeDeliveryStatus, roomCode, sendEncryptedPayload, showError, storedChat, updateTimeline, applyStoredTick, loadOutbox, persistOutbox, queueOutbox, receiptOthers, myUsername, runBlobUpload]
   );
 
   const retrySendMessage = useCallback(
@@ -2472,7 +2629,7 @@ export function useRoomSocket({
         (item): item is TimelineItem & ChatMessage =>
           item.kind === 'message' && item.id === messageId && item.senderId === participantId
       );
-      if (!message || (message.status !== 'failed' && message.status !== 'partial')) return false;
+      if (!message || (message.status !== 'failed' && message.status !== 'partial' && message.uploadProgress?.state !== 'paused')) return false;
       if (storedChat && message.isViewOnce) {
         showError('View once is not available in this chat — nothing was sent.');
         return false;
@@ -2489,10 +2646,35 @@ export function useRoomSocket({
           return !loadOutbox().some((i) => i.id === messageId && i.state === 'failed');
         }
         try {
-          await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: message.senderName, text: message.text || '', timestamp: message.timestamp, attachment: message.attachment, isVoiceNote: message.isVoiceNote, voiceDurationSec: message.voiceDurationSec, replyToId: message.replyTo?.messageId || message.replyTo?.id });
+          const retryFiles = message.attachments?.length
+            ? message.attachments : (message.attachment ? [message.attachment] : []);
+          const prepared = await preparePostAttachments(messageId, retryFiles);
+          await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: message.senderName, text: message.text || '', timestamp: message.timestamp,
+            attachment: prepared[0], attachments: prepared.length > 1 ? prepared : undefined,
+            isVoiceNote: message.isVoiceNote, voiceDurationSec: message.voiceDurationSec, replyToId: message.replyTo?.messageId || message.replyTo?.id });
+          for (const f of retryFiles) if (f.blob) forgetUploadId(roomCode, f.blob as File);
           updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? applyStoredTick({ ...i, status: 'sent' as const, failedRecipientIds: [] }) : i));
           return true;
         } catch (err) {
+          if (err instanceof UploadPaused) {
+            updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId
+              ? { ...i, status: 'sending' as const, uploadProgress: { sentBytes: i.uploadProgress?.sentBytes || 0, totalBytes: message.attachment?.size || 0, state: 'paused' as const } } : i));
+            return true;
+          }
+          if (err instanceof UploadCancelled) {
+            for (const f of (message.attachments?.length ? message.attachments : [message.attachment])) {
+              if (f?.uploadId) void abortUpload(roomCode, f.uploadId);
+              if (f?.blob) forgetUploadId(roomCode, f.blob as File);
+            }
+            updateTimeline((prev) => prev.filter((i) => !(i.kind === 'message' && i.id === messageId)));
+            return true;
+          }
+          if ((message.attachments?.length ? message.attachments : [message.attachment]).some((f) => f?.blob)) {
+            updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId
+              ? { ...i, status: 'failed' as const, uploadProgress: { sentBytes: i.uploadProgress?.sentBytes || 0, totalBytes: i.uploadProgress?.totalBytes || message.attachment?.size || 0, state: 'failed' as const } } : i));
+            showError(err instanceof ApiError && err.message ? err.message : 'Upload failed. Tap Retry to resume it.');
+            return false;
+          }
           const retryable = isRetryableSendError(err instanceof ApiError ? err.status : undefined);
           if (retryable && queueOutbox(failOutboxItem({
             id: messageId, roomCode, owner: myUsername(), text: message.text || '',
@@ -2555,8 +2737,25 @@ export function useRoomSocket({
       );
       return result.ok;
     },
-    [participantId, recomputeDeliveryStatus, roomCode, sendEncryptedPayload, showError, storedChat, updateTimeline, applyStoredTick, flushOutbox, loadOutbox, persistOutbox, queueOutbox, myUsername]
+    [participantId, recomputeDeliveryStatus, roomCode, sendEncryptedPayload, showError, storedChat, updateTimeline, applyStoredTick, flushOutbox, loadOutbox, persistOutbox, queueOutbox, myUsername, runBlobUpload]
   );
+
+  /** Pause/resume/cancel an in-flight chunked upload from its bubble. */
+  const controlUpload = useCallback((messageId: string, action: 'pause' | 'resume' | 'cancel') => {
+    const control = uploadControlsRef.current.get(messageId);
+    if (action === 'pause' && control) { control.paused = true; return; }
+    if (action === 'cancel') {
+      if (control) { control.cancelled = true; return; }
+      // Paused/failed: no live manager, clean up directly.
+      const message = timelineRef.current.find(
+        (i): i is TimelineItem & ChatMessage => i.kind === 'message' && i.id === messageId);
+      if (message?.attachment?.uploadId) void abortUpload(roomCodeRef.current, message.attachment.uploadId);
+      if (message?.attachment?.blob) forgetUploadId(roomCodeRef.current, message.attachment.blob as File);
+      updateTimeline((prev) => prev.filter((i) => !(i.kind === 'message' && i.id === messageId)));
+      return;
+    }
+    if (action === 'resume') void retrySendMessage(messageId);
+  }, [retrySendMessage, updateTimeline]);
 
   const sendReaction = useCallback(
     async (messageId: string, emoji: string) => {
@@ -2886,6 +3085,7 @@ export function useRoomSocket({
     disappearingTtlMs,
     sendMessage,
     retrySendMessage,
+    controlUpload,
     retryAttachmentLoad,
     sendReaction,
     sendEdit,

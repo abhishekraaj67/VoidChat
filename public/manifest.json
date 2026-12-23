@@ -1,7 +1,7 @@
 {
   "name": "VoidChat Private Messenger",
   "short_name": "VoidChat",
-  "description": "Private personal and group chat with end-to-end encrypted live messages and stored history.",
+  "description": "Personal and group chat: cloud chats are stored on the server for offline delivery (not end-to-end encrypted); encrypted code rooms are end-to-end encrypted.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0E1621",

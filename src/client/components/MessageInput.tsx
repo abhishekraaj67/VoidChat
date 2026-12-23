@@ -1,5 +1,5 @@
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { secureGetResult, secureSet } from '../../utils/secure-storage.ts';
 import { SchedItem, normalizeQueue, isClaimedByOther, retryDelayMs, newSchedId } from '../../utils/scheduled-queue.ts';
 import { safeGet } from '../../utils/storage.ts';
@@ -20,17 +20,24 @@ import {
   BarChart3,
   BellOff,
   Clock3,
+  FileText,
 } from 'lucide-react';
 import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea.ts';
 import { EncryptedFileAttachment, ReplyReference } from '../../types/protocol.ts';
-import { validateFileType } from '../../utils/file-types.ts';
+import { validateFileType, maxStoredBytes, overLimitError, isVideoFile, MAX_ATTACHMENT_BYTES } from '../../utils/file-types.ts';
+import { newUploadId, recallUploadId, rememberUploadId } from '../../utils/upload.ts';
 import { formatFileSize, formatCallDuration } from '../../utils/format.ts';
 import { truncateToBoundary } from '../../utils/message-text.ts';
+import {
+  MAX_COMPOSER_UNITS, isOverTextLimit, suggestSummary, markdownFileName,
+  buildMarkdownAttachment,
+} from '../../utils/long-text.ts';
 import { scheduleServerMessage, listServerScheduled, cancelServerScheduled, ServerScheduled } from '../../services/api.ts';
 
-const MAX_CHAR_COUNT = 2000;
+const MAX_CHAR_COUNT = 2000; // message limit — unchanged (owner decision 23 Dec 2026).
+// Text over it is never cut or rejected: it sends as a .md file (v1.2.61).
 const SILENT_PREFIX_LEN = 10; // [[SILENT]] counts toward the 2000 cap
-const MAX_FILE_SIZE_BYTES = 3 * 1024 * 1024; // 3 MB encrypted peer payload limit
+const MAX_FILE_SIZE_BYTES = MAX_ATTACHMENT_BYTES; // 3 MB encrypted/inline limit; cloud chats use tiered limits
 
 
 interface MessageInputProps {
@@ -41,7 +48,7 @@ interface MessageInputProps {
     isViewOnce?: boolean,
     isVoiceNote?: boolean,
     voiceDurationSec?: number,
-    opts?: { messageId?: string }
+    opts?: { messageId?: string; extraFiles?: EncryptedFileAttachment[] }
   ) => Promise<boolean> | void;
   onTyping: (isTyping: boolean) => void;
   disabled: boolean;
@@ -66,6 +73,51 @@ interface MessageInputProps {
    *  send at their time even with the app closed (v1.2.37). Encrypted
    *  ad-hoc rooms keep the on-device queue. */
   serverScheduled?: boolean;
+  /** Cloud (stored) chat: tiered big-file limits + chunked upload.
+   *  Encrypted code rooms keep 3 MB end-to-end encrypted files. */
+  storedChat?: boolean;
+}
+
+/** Best-effort video poster frame + duration from the local file.
+ *  Failure (MKV/AVI in this browser) just means no poster — the
+ *  video still uploads and streams. */
+async function captureVideoPoster(file: File): Promise<{ poster?: string; durationSec?: number }> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    let done = false;
+    const finish = (r: { poster?: string; durationSec?: number }) => {
+      if (done) return;
+      done = true;
+      URL.revokeObjectURL(url);
+      resolve(r);
+    };
+    const timer = setTimeout(() => finish({}), 5000);
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => {
+      const durationSec = Number.isFinite(video.duration) ? Math.round(video.duration) : undefined;
+      const seekTo = Math.min(1, (video.duration || 2) / 10);
+      video.onseeked = () => {
+        try {
+          const scale = Math.min(1, 480 / (video.videoWidth || 480));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(2, Math.round((video.videoWidth || 480) * scale));
+          canvas.height = Math.max(2, Math.round((video.videoHeight || 270) * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) { clearTimeout(timer); finish({ durationSec }); return; }
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          clearTimeout(timer);
+          finish({ poster: canvas.toDataURL('image/jpeg', 0.7), durationSec });
+        } catch { clearTimeout(timer); finish({ durationSec }); }
+      };
+      video.onerror = () => { clearTimeout(timer); finish({ durationSec }); };
+      try { video.currentTime = seekTo; } catch { clearTimeout(timer); finish({ durationSec }); }
+    };
+    video.onerror = () => { clearTimeout(timer); finish({}); };
+    video.src = url;
+  });
 }
 
 export const MessageInput: React.FC<MessageInputProps> = ({
@@ -85,9 +137,14 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   chatKind = 'chat',
   allowViewOnce = false,
   serverScheduled = false,
+  storedChat = false,
 }) => {
   const [text, setText] = useState('');
-  const [stagedFile, setStagedFile] = useState<EncryptedFileAttachment | null>(null);
+  // Bundle staging (v1.2.65): up to 10 files, one message, one
+  // caption (cloud chats; encrypted rooms keep one file).
+  const [stagedFiles, setStagedFiles] = useState<EncryptedFileAttachment[]>([]);
+  const stagedFile = stagedFiles[0] ?? null;
+  const setStagedFile = (f: EncryptedFileAttachment | null) => setStagedFiles(f ? [f] : []);
   const [isViewOnce, setIsViewOnce] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -104,6 +161,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const [approvalLink, setApprovalLink] = useState('');
   const [approvalError, setApprovalError] = useState('');
   const [scheduledNote, setScheduledNote] = useState('');
+  // Long-text summary caption: null = use the suggested first line.
+  const [mdSummary, setMdSummary] = useState<string | null>(null);
   const [serverSched, setServerSched] = useState<ServerScheduled[]>([]);
   // Schedule honesty (v1.2.45): attachments and edits cannot be
   // scheduled. Staging a file or starting an edit while a schedule
@@ -115,6 +174,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       setScheduledNote('Attachments cannot be scheduled — schedule off, this will send now.');
     }
   }, [stagedFile, scheduleMin]);
+  const overTextLimit = isOverTextLimit(text, silent);
+  useEffect(() => {
+    if (overTextLimit && scheduleMin > 0) {
+      setScheduleMin(0);
+      setScheduledNote('Long text sends as a .md file and cannot be scheduled — schedule off, it will send now.');
+    }
+  }, [overTextLimit, scheduleMin]);
   useEffect(() => {
     if (editingMessage && scheduleMin > 0) {
       setScheduleMin(0);
@@ -307,6 +373,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   // Draft preserved per chat for this tab session only (sessionStorage).
   useEffect(() => {
     if (!roomCode || editingMessage) return;
+    setMdSummary(null);
     try { setText(sessionStorage.getItem(`voidchat-draft:${roomCode}`) || ''); } catch { /* private mode */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode]);
@@ -380,8 +447,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    // Truncate over-long pastes instead of rejecting the whole input.
-    const val = truncateToBoundary(e.target.value, MAX_CHAR_COUNT);
+    // Keep the full text: over 2000 chars it sends as a .md file,
+    // never truncated. Only the composer safety cap applies here.
+    const val = truncateToBoundary(e.target.value, MAX_COMPOSER_UNITS);
     setText(val);
     onTyping(true);
     if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
@@ -391,8 +459,12 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   };
 
   const processFile = async (file: File) => {
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      setFileError(`"${file.name}" is ${formatFileSize(file.size)} \u2014 over the 3 MB limit. Compress it or send a smaller file.`);
+    // Limit is known before picking (attach button title) and the
+    // error names the real size + the real limit for this chat kind.
+    const limit = storedChat ? maxStoredBytes(file.name, file.type) : MAX_FILE_SIZE_BYTES;
+    if (file.size > limit) {
+      setFileError(overLimitError(file.name, file.size, limit) + (storedChat
+        ? '' : ' In a cloud chat (personal, group, channel or Saved) video can be up to 50 MB and other files up to 25 MB.'));
       return;
     }
     if (file.size === 0) {
@@ -412,13 +484,34 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       return;
     }
     setFileError(null);
-    const generation = ++fileGenerationRef.current;
+    const generation = storedChat ? fileGenerationRef.current : ++fileGenerationRef.current;
+    if (storedChat && file.size > MAX_FILE_SIZE_BYTES) {
+      // Big file: stage the Blob itself (never a giant dataUrl) and
+      // upload in resumable chunks on send. Re-picking the same file
+      // after a reload recalls its uploadId and resumes.
+      const uploadId = recallUploadId(roomCode, file) || newUploadId();
+      rememberUploadId(roomCode, file, uploadId);
+      const staged: EncryptedFileAttachment = {
+        name: file.name, size: file.size, type: verdict.mime,
+        dataUrl: '', blob: file, uploadId,
+      };
+      setStagedFiles((prev) => [...prev, staged].slice(0, 10));
+      setIsViewOnce(false);
+      if (isVideoFile(file.name, file.type)) {
+        void captureVideoPoster(file).then(({ poster, durationSec }) => {
+          setStagedFiles((prev) => prev.map((f) => f.uploadId === uploadId
+            ? { ...f, posterDataUrl: poster, durationSec } : f));
+        });
+      }
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       if (fileGenerationRef.current !== generation) return;
       if (typeof reader.result === 'string') {
         const dataUrl = reader.result.replace(/^data:[^;,]*/, `data:${verdict.mime}`);
-        setStagedFile({ name: file.name, size: file.size, type: verdict.mime, dataUrl });
+        const staged = { name: file.name, size: file.size, type: verdict.mime, dataUrl };
+        setStagedFiles((prev) => storedChat ? [...prev, staged].slice(0, 10) : [staged]);
         setIsViewOnce(false);
       }
     };
@@ -428,11 +521,18 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      processFile(file);
+  const handleFiles = (files: File[]) => {
+    if (!files.length) return;
+    const room = storedChat ? Math.max(0, 10 - stagedFiles.length) : 1;
+    if (files.length > room) {
+      setFileError(storedChat
+        ? `One message can carry up to 10 files — ${files.length - room} extra file(s) were not added.`
+        : 'Encrypted rooms send one file per message.');
     }
+    for (const file of files.slice(0, room)) void processFile(file);
+  };
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    handleFiles(Array.from(e.target.files || []));
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -453,10 +553,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     setIsDragging(false);
     if (disabled) return;
 
-    const file = e.dataTransfer.files?.[0];
-    if (file) {
-      processFile(file);
-    }
+    handleFiles(Array.from(e.dataTransfer.files || []));
   };
 
   const handleSend = () => {
@@ -468,8 +565,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     if (scheduleMin > 0 && (stagedFile || editingMessage)) {
       setScheduleMin(0);
       setScheduledNote(stagedFile
-        ? 'Attachments cannot be scheduled — schedule off. Tap send again to send now.'
-        : 'Edits cannot be scheduled — schedule off. Tap again to save the edit.');
+        ? 'Attachments cannot be scheduled — schedule off. Press send again to send now.'
+        : 'Edits cannot be scheduled — schedule off. Press again to save the edit.');
       return;
     }
     if (scheduleMin > 0 && replyingTo) {
@@ -480,6 +577,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     // Handle Edit saving
     if (editingMessage && onSaveEdit) {
       if (!trimmed) return;
+      if (trimmed.length > MAX_CHAR_COUNT) {
+        setScheduledNote(`Edits stay within ${MAX_CHAR_COUNT.toLocaleString()} characters — shorten it, or cancel the edit and send the long text as a .md file. Nothing was cut.`);
+        return;
+      }
       disarmSilentFor('Edits');
       onSaveEdit(editingMessage.id, trimmed);
       restoreDraft();
@@ -489,6 +590,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
     // Normal message send
     if (!trimmed && !stagedFile) return;
+
+    // Over the 2000 limit the text never goes as a message and is
+    // never cut: point at the one-tap .md file option above.
+    if (overTextLimit && !stagedFile) {
+      setScheduledNote(`This is ${trimmed.length.toLocaleString()} characters — messages are up to ${MAX_CHAR_COUNT.toLocaleString()}. Use "Send as .md file" above to send the full text.`);
+      return;
+    }
+    if (overTextLimit && stagedFile) {
+      setScheduledNote('Caption is over 2,000 characters — shorten the caption, or remove the staged file and send the text as a .md file.');
+      return;
+    }
 
     if (silent && trimmed.length > MAX_CHAR_COUNT - SILENT_PREFIX_LEN) {
       setScheduledNote(`Remove ${trimmed.length - (MAX_CHAR_COUNT - SILENT_PREFIX_LEN)} characters to send silently — the end will not be cut off quietly.`);
@@ -539,13 +651,38 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         .finally(() => { schedBusyRef.current = false; });
       return;
     } else {
-      onSendMessage(outgoing, stagedFile || undefined, replyingTo || undefined, allowViewOnce && isViewOnce);
+      onSendMessage(outgoing, stagedFile || undefined, replyingTo || undefined, allowViewOnce && isViewOnce && stagedFiles.length <= 1, undefined, undefined,
+        stagedFiles.length > 1 ? { extraFiles: stagedFiles.slice(1) } : undefined);
     }
     setSilent(false);
 
     setText('');
+    setMdSummary(null);
     setStagedFile(null);
     setIsViewOnce(false);
+    setFileError(null);
+    if (onCancelReply) onCancelReply();
+    onTyping(false);
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+  };
+
+  // One-tap long-text send (v1.2.61): full text as a .md attachment
+  // (exact bytes), short summary as the caption. Reply and silent
+  // are honoured; scheduling was already disarmed loudly above.
+  const sendAsMarkdown = () => {
+    if (disabled || editingMessage || !overTextLimit) return;
+    if (stagedFile) {
+      setScheduledNote('Remove the staged file(s) first, then send the long text as a .md file.');
+      return;
+    }
+    const built = buildMarkdownAttachment(text);
+    if (!built.ok) { setFileError(built.error); return; }
+    const summary = (mdSummary ?? suggestSummary(text)).trim() || suggestSummary(text);
+    const caption = silent ? `[[SILENT]]${summary}` : summary;
+    onSendMessage(caption, built.attachment, replyingTo || undefined, false);
+    setSilent(false);
+    setText('');
+    setMdSummary(null);
     setFileError(null);
     if (onCancelReply) onCancelReply();
     onTyping(false);
@@ -692,6 +829,12 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     };
   }, []);
 
+  // Bar data memoised: a 100k-char paste must not re-encode per render.
+  const mdBar = useMemo(() => (overTextLimit && !editingMessage ? {
+    suggested: suggestSummary(text),
+    fileName: markdownFileName(text),
+    size: new TextEncoder().encode(text).length,
+  } : null), [overTextLimit, editingMessage, text]);
   const canSend = Boolean(text.trim() || stagedFile) && !disabled;
   const isStagedFileImage = stagedFile?.type.startsWith('image/');
 
@@ -712,7 +855,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           id="chat-file-input"
           ref={fileInputRef}
           type="file"
-          accept=".jpg,.jpeg,.png,.webp,.gif,.svg,.heic,.mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.webm,.mov,.mkv,.avi,.pdf,.txt,.md,.docx,.xlsx,.pptx,.csv,.rtf,.odt,.json,.xml,.yaml,.yml,.html,.css,.js,.ts,.py,.sql,.log,.zip,.rar,.7z,.tar,.gz" title="Attach a file, max 3 MB: images, audio, video (MP4/WEBM), PDF, MD, DOCX, XLSX, PPTX, CSV, JSON, code, ZIP and more"
+          multiple={storedChat}
+          accept=".jpg,.jpeg,.png,.webp,.gif,.svg,.heic,.mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.webm,.mov,.mkv,.avi,.pdf,.txt,.md,.docx,.xlsx,.pptx,.csv,.rtf,.odt,.json,.xml,.yaml,.yml,.html,.css,.js,.ts,.py,.sql,.log,.zip,.rar,.7z,.tar,.gz" title={storedChat ? 'Attach a file: video up to 50 MB, other files up to 25 MB (images, audio, PDF, MD, DOCX, XLSX, PPTX, CSV, JSON, code, ZIP and more)' : 'Attach a file, max 3 MB in encrypted rooms: images, audio, video (MP4/WEBM), PDF, MD, DOCX, XLSX, PPTX, CSV, JSON, code, ZIP and more'}
           onChange={handleFileChange}
           disabled={disabled}
           className="hidden"
@@ -796,25 +940,31 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           </div>
         )}
 
-        {/* Staged File Preview Chip with 1× Toggle */}
-        {stagedFile && (
+        {/* Staged files: one chip per file, one caption below */}
+        {stagedFiles.length > 1 && (
+          <div className="mb-1 text-[11px] text-[#8B9BAB]">{stagedFiles.length} files — one message, caption applies to all</div>
+        )}
+        {stagedFiles.map((stagedFile, stagedIdx) => (
           <div
-            id="staged-file-preview"
+            key={`${stagedFile.name}-${stagedIdx}`}
+            id={stagedIdx === 0 ? 'staged-file-preview' : undefined}
             className="mb-2.5 p-2 px-3 rounded-lg bg-[#182533] border border-[#3390EC]/40 flex items-center justify-between text-xs text-[#FFFFFF] shadow-sm"
           >
             <div className="flex items-center gap-2 truncate min-w-0 pr-2">
-              <Paperclip className="w-3.5 h-3.5 text-[#3390EC] shrink-0" />
+              {stagedFile.posterDataUrl
+                ? <img src={stagedFile.posterDataUrl} alt="" className="w-10 h-7 object-cover rounded shrink-0" />
+                : <Paperclip className="w-3.5 h-3.5 text-[#3390EC] shrink-0" />}
               <span className="font-medium truncate">{stagedFile.name}</span>
-              <span className="text-[#8B9BAB] shrink-0">({formatFileSize(stagedFile.size)})</span>
+              <span className="text-[#8B9BAB] shrink-0">({formatFileSize(stagedFile.size)}{stagedFile.durationSec ? ` \u00b7 ${formatCallDuration(stagedFile.durationSec)}` : ''})</span>
 
-              {isStagedFileImage && allowViewOnce && (
+              {stagedFile.type.startsWith('image/') && allowViewOnce && stagedFiles.length === 1 && (
                 <button type="button" onClick={() => setIsViewOnce((v) => !v)} aria-pressed={isViewOnce}
                   title={isViewOnce ? 'View once on — photo can be opened one time' : 'Send as view once'}
                   className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer shrink-0 ${isViewOnce ? 'bg-[#3390EC] text-white' : 'bg-[#242F3D] text-[#8B9BAB] hover:text-white'}`}>
                   <Eye className="w-3.5 h-3.5" /> 1×
                 </button>
               )}
-              {isStagedFileImage && !allowViewOnce && (
+              {stagedFile.type.startsWith('image/') && !allowViewOnce && stagedFiles.length === 1 && (
                 <span className="text-[11px] text-[#8B9BAB] shrink-0" title="View once is only available in encrypted rooms; photos in this chat stay in history">
                   Stays in history
                 </span>
@@ -822,20 +972,19 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             </div>
 
             <button
-              id="remove-staged-file-btn"
+              id={stagedIdx === 0 ? 'remove-staged-file-btn' : undefined}
               type="button"
               onClick={() => {
-                fileGenerationRef.current += 1;
-                setStagedFile(null);
+                setStagedFiles((prev) => prev.filter((_, i) => i !== stagedIdx));
                 setIsViewOnce(false);
               }}
               className="p-1 text-[#8B9BAB] hover:text-rose-400 transition-colors cursor-pointer shrink-0"
-              title="Remove attachment" aria-label="Remove attachment"
+              title={`Remove ${stagedFile.name}`} aria-label={`Remove ${stagedFile.name}`}
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
-        )}
+        ))}
 
         {sendOptionsOpen && (
           <div className="mb-1.5 flex items-center gap-3 bg-[#17212B] rounded-2xl px-3 py-2 text-sm text-[#8B9BAB] border border-black/40">
@@ -857,6 +1006,42 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           </div>
         )}
         {scheduledNote && <div className="mb-1 text-[11px] text-[#8B9BAB]">🕐 {scheduledNote}</div>}
+        {overTextLimit && !editingMessage && (
+          <div id="send-as-md-bar" className="mb-1.5 rounded-2xl bg-[#182533] border border-[#3390EC]/50 px-3 py-2.5 text-white">
+            <div className="flex items-start gap-2 text-[12px] leading-snug">
+              <FileText className="w-4 h-4 text-[#3390EC] shrink-0 mt-0.5" />
+              <span>
+                {text.trim().length.toLocaleString()} characters — messages are up to {MAX_CHAR_COUNT.toLocaleString()}.
+                Send the full text as a Markdown file instead. Nothing is cut.
+              </span>
+            </div>
+            <div className="mt-1.5 text-[11px] text-[#8B9BAB] [overflow-wrap:anywhere]">
+              File: <span className="text-white/90 font-medium">{mdBar?.fileName}</span>
+              {' '}({formatFileSize(mdBar?.size || 0)})
+            </div>
+            <label className="block mt-2 text-[11px] text-[#8B9BAB]" htmlFor="md-summary-input">Summary caption</label>
+            <div className="mt-1 flex items-center gap-2">
+              <input id="md-summary-input" type="text" maxLength={280}
+                value={mdSummary ?? mdBar?.suggested ?? ''}
+                onChange={(e) => setMdSummary(e.target.value)}
+                aria-label="Summary caption for the Markdown file"
+                className="flex-1 min-w-0 bg-[#0E1621] rounded-lg px-3 py-2 text-sm text-white outline-none border border-[#242F3D] focus:border-[#3390EC]/60" />
+              <button type="button" onClick={sendAsMarkdown} disabled={disabled}
+                className="shrink-0 inline-flex items-center gap-1.5 bg-[#3390EC] hover:brightness-95 text-white font-semibold rounded-full px-4 py-2 text-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+                <FileText className="w-4 h-4" /> Send as .md file
+              </button>
+            </div>
+            {stagedFile && (
+              <div className="mt-1.5 text-[11px] text-amber-300">Remove the staged file first — one attachment per message.</div>
+            )}
+          </div>
+        )}
+        {overTextLimit && editingMessage && (
+          <div className="mb-1.5 rounded-2xl bg-[#182533] border border-amber-400/40 px-3 py-2 text-[12px] text-white">
+            {text.trim().length.toLocaleString()} characters — edits stay within {MAX_CHAR_COUNT.toLocaleString()}.
+            Shorten it, or cancel the edit and send the long text as a .md file. Nothing was cut.
+          </div>
+        )}
         {serverSched.length > 0 && (
           <div className="mb-1.5 rounded-xl bg-[#17212B] border border-black/40 px-3 py-2 text-[12px] text-[#8B9BAB]">
             <div className="mb-1 text-[#6AB3F3]">🕐 Scheduled ({serverSched.length}) — sends even if you close the app</div>
@@ -894,7 +1079,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             </div>
             {panel === 'emoji' && <div className="grid grid-cols-8 gap-1 text-2xl">
               {['😀','😂','❤️','👍','🔥','🎉','😮','😢','🙏','👏','💯','🚀','⭐','🍕','⚽','🎵','😎','🤔','👀','✅','❌','🙌','💪','🌙'].map((e) => (
-                <button key={e} type="button" className="cursor-pointer hover:scale-125 transition-transform" onClick={() => setText((t) => truncateToBoundary(t + e, MAX_CHAR_COUNT))}>{e}</button>))}
+                <button key={e} type="button" className="cursor-pointer hover:scale-125 transition-transform" onClick={() => setText((t) => truncateToBoundary(t + e, MAX_COMPOSER_UNITS))}>{e}</button>))}
             </div>}
             {panel === 'sticker' && <div className="grid grid-cols-6 gap-2 text-5xl">
               {['😀','😂','❤️','🔥','🎉','👍','😎','🙏','💯','🚀','⭐','👏'].map((e) => (
@@ -967,7 +1152,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               onClick={() => fileInputRef.current?.click()}
               disabled={disabled || Boolean(editingMessage)}
               className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-              title="Attach file (max 3 MB: images, audio, MP4/WEBM video, PDF, MD, DOCX, XLSX, PPTX, CSV, JSON, code, ZIP)" aria-label="Attach file, maximum 3 MB"
+              title={storedChat ? 'Attach file (video up to 50 MB, other files up to 25 MB: images, audio, PDF, MD, DOCX, XLSX, PPTX, CSV, JSON, code, ZIP)' : 'Attach file (max 3 MB in encrypted rooms: images, audio, MP4/WEBM video, PDF, MD, DOCX, XLSX, PPTX, CSV, JSON, code, ZIP)'} aria-label={storedChat ? 'Attach file, video up to 50 MB, other files up to 25 MB' : 'Attach file, maximum 3 MB in encrypted rooms'}
             >
               <Paperclip className="w-[22px] h-[22px]" />
             </button>
@@ -1002,8 +1187,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               className="w-10 h-10 flex items-center justify-center rounded-full text-[#8B9BAB] hover:text-[#3390EC] hover:bg-[#202B36] cursor-pointer shrink-0" title="Emoji / sticker / GIF / poll"><Smile className="w-[22px] h-[22px]" /></button>
             <div className="flex items-center gap-1.5 pb-0.5">
               {text.length > 500 && (
-                <span className="text-[10px] text-[#8B9BAB] pr-1">
-                  {text.length}/{silent ? MAX_CHAR_COUNT - SILENT_PREFIX_LEN : MAX_CHAR_COUNT}
+                <span className={`text-[10px] pr-1 ${overTextLimit ? 'text-amber-400 font-semibold' : 'text-[#8B9BAB]'}`}
+                  title={overTextLimit ? 'Over the message limit — send as a .md file' : undefined}>
+                  {text.length.toLocaleString()}/{silent ? MAX_CHAR_COUNT - SILENT_PREFIX_LEN : MAX_CHAR_COUNT}
                 </span>
               )}
 

@@ -10,6 +10,7 @@ import { AuthDurableObject } from './auth-do.ts';
 import { generateRoomCode, normalizeRoomCode, isValidRoomCode } from '../src/utils/room-code.ts';
 import { roomCreationLimiter, joinAttemptLimiter, roomInfoLimiter, authLimiter, inboxLimiter, discoveryLimiter, personalLimiter } from './rate-limit.ts';
 import { isRoomMode, maxParticipantsForMode, RoomMode } from '../src/types/protocol.ts';
+import { handleBotApi, handleBotManagement, BotRouteDeps } from './bot-routes.ts';
 
 export { RoomDurableObject, AuthDurableObject };
 
@@ -121,6 +122,26 @@ async function readBodyCapped(request: Request, maxBytes: number): Promise<strin
   let offset = 0;
   for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
   return new TextDecoder().decode(merged);
+}
+/** Binary twin of readBodyCapped for upload chunks (1 MiB). */
+async function readBinaryCapped(request: Request, maxBytes: number): Promise<ArrayBuffer | null> {
+  const declared = Number(request.headers.get('Content-Length') || 0);
+  if (Number.isFinite(declared) && declared > maxBytes) return null;
+  if (!request.body) return new ArrayBuffer(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) { await reader.cancel().catch(() => undefined); return null; }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
+  return merged.buffer;
 }
 function tooLarge(headers: Headers): Response {
   return new Response(JSON.stringify({ error: 'Request body too large' }), { status: 413, headers });
@@ -276,11 +297,12 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
 
     // Handle preflight CORS requests
     if (request.method === 'OPTIONS') {
-      if (originAllowed) {
+      if (originAllowed || url.pathname.startsWith('/api/v1/')) {
         const headers = new Headers({
-          'Access-Control-Allow-Origin': effectiveCorsOrigin || url.origin,
+          'Access-Control-Allow-Origin': effectiveCorsOrigin ||
+            (url.pathname.startsWith('/api/v1/') && origin ? origin : url.origin),
           'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Upgrade, Authorization, X-Requested-With',
+          'Access-Control-Allow-Headers': 'Content-Type, Upgrade, Authorization, X-Requested-With, Idempotency-Key',
           'Access-Control-Max-Age': '86400',
           'Vary': 'Origin',
         });
@@ -289,8 +311,10 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       return new Response('CORS Preflight Forbidden', { status: 403 });
     }
 
-    // Strict CORS check on API endpoints: block unauthorized cross-origin requests
-    if (url.pathname.startsWith('/api/') && origin && !originAllowed) {
+    // Strict CORS check on API endpoints: block unauthorized cross-origin requests.
+    // /api/v1 is the bot-token API: bearer-authenticated, no cookies, so
+    // cross-origin agent clients are allowed (CSRF needs ambient auth).
+    if (url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/v1/') && origin && !originAllowed) {
       return new Response(
         JSON.stringify({ error: 'Origin not allowed by CORS policy' }),
         { status: 403, headers: { 'Content-Type': 'application/json' } }
@@ -341,7 +365,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     }
 
     // Code-free chats (Abhishek): users, groups, personal open by username.
-    if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname === '/api/sessions/revoke-others' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/auth/change-password' || url.pathname === '/api/stories' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/read-marker' || url.pathname === '/api/personal/remove' || url.pathname.startsWith('/api/email/') || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe') {
+    if (url.pathname === '/api/profile' || url.pathname === '/api/sessions' || url.pathname === '/api/sessions/revoke' || url.pathname === '/api/sessions/revoke-others' || url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/auth/change-password' || url.pathname === '/api/stories' || url.pathname === '/api/users' || url.pathname === '/api/groups' || url.pathname === '/api/groups/join' || url.pathname === '/api/groups/manage' || url.pathname === '/api/groups/invite' || url.pathname === '/api/read-marker' || url.pathname === '/api/personal/remove' || url.pathname.startsWith('/api/email/') || url.pathname === '/api/channels' || url.pathname === '/api/channels/subscribe' || url.pathname === '/api/reports' || url.pathname === '/api/reports/resolve') {
       // 2FA codes and password re-auth are guessable: same per-IP budget as login.
       if ((url.pathname.startsWith('/api/2fa/') || url.pathname === '/api/auth/change-password' || url.pathname === '/api/sessions/revoke-others' || url.pathname.startsWith('/api/email/')) && request.method === 'POST') {
         const twoFaAllowed = await rateAllowed(env.AUTH_LIMITER ?? env.RATE_LIMIT, `2fa:${clientIp}`, authLimiter);
@@ -756,6 +780,21 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       return new Response(postRes.body, { status: postRes.status, headers: postHeaders });
     }
 
+    // Bot/agent API (v1.2.62): /api/bots* owner management and
+    // /api/v1/* scoped bot-token REST. See docs/API.md.
+    if (url.pathname.startsWith('/api/bots') || url.pathname.startsWith('/api/v1/')) {
+      const deps: BotRouteDeps = {
+        accountsStub: (e) => accountsNs(e).get(accountsNs(e).idFromName('accounts')),
+        roomStub: (e, code) => roomsNs(e).get(roomsNs(e).idFromName(code)),
+        verifyAuth, roomAccess, readBodyCapped, applySecurityHeaders,
+        corsOrigin: url.pathname.startsWith('/api/v1/') && origin ? origin : effectiveCorsOrigin,
+      };
+      const botRes = url.pathname.startsWith('/api/v1/')
+        ? await handleBotApi(request, url, env, deps)
+        : await handleBotManagement(request, url, env, deps);
+      if (botRes) return botRes;
+    }
+
     // 1. POST /api/rooms - Create a new ephemeral room
     if (url.pathname === '/api/rooms' && request.method === 'POST') {
       const createAllowed = await rateAllowed(env.ROOM_LIMITER ?? env.RATE_LIMIT, `create:${clientIp}`, roomCreationLimiter);
@@ -874,7 +913,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     }
 
     // Match /api/rooms/:code or /api/rooms/:code/(ws|info)
-    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|approval|approval-decide|approvals|attachment|delete-message|edit-message|clear-history|pin|pinned|react|delete-for-me|schedule|scheduled|schedule-cancel|receipts))?$/);
+    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|approval|approval-decide|approvals|attachment|attachment-stream|upload-init|upload-chunk|upload-status|upload-complete|upload-abort|delete-message|edit-message|clear-history|pin|pinned|react|delete-for-me|schedule|scheduled|schedule-cancel|receipts|search))?$/);
     if (match) {
       const rawCode = match[1];
       const action = match[2] || 'info';
@@ -891,10 +930,12 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
 
       // Info polling and WebSocket joins have separate budgets so waiting-
       // room presence checks cannot starve a peer trying to join.
-      const joinAllowed = await rateAllowed(
-        env.ROOM_LIMITER ?? env.RATE_LIMIT, `${action}:${clientIp}`,
-        action === 'info' ? roomInfoLimiter : joinAttemptLimiter,
-      );
+      const joinAllowed = (action === 'upload-chunk' || action === 'upload-status' || action === 'attachment-stream')
+        ? true
+        : await rateAllowed(
+          env.ROOM_LIMITER ?? env.RATE_LIMIT, `${action}:${clientIp}`,
+          action === 'info' ? roomInfoLimiter : joinAttemptLimiter,
+        );
       if (!joinAllowed) {
         const errResp = new Response(
           JSON.stringify({ error: 'Too many attempts. Please wait a moment.' }),
@@ -945,7 +986,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         return new Response(JSON.stringify({ error: 'Could not create room. Please retry.' }), { status: 503, headers });
       }
 
-      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'approval' || action === 'approval-decide' || action === 'approvals' || action === 'attachment' || action === 'delete-message' || action === 'edit-message' || action === 'clear-history' || action === 'pin' || action === 'pinned' || action === 'react' || action === 'delete-for-me' || action === 'schedule' || action === 'scheduled' || action === 'schedule-cancel' || action === 'receipts') {
+      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'approval' || action === 'approval-decide' || action === 'approvals' || action === 'attachment' || action === 'attachment-stream' || action === 'upload-init' || action === 'upload-chunk' || action === 'upload-status' || action === 'upload-complete' || action === 'upload-abort' || action === 'delete-message' || action === 'edit-message' || action === 'clear-history' || action === 'pin' || action === 'pinned' || action === 'react' || action === 'delete-for-me' || action === 'schedule' || action === 'scheduled' || action === 'schedule-cancel' || action === 'receipts' || action === 'search') {
         const auth = await verifyAuth(request, env);
         if (!auth) {
           const headers = new Headers({ 'Content-Type': 'application/json' });
@@ -968,7 +1009,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         if (access.known && action === 'pin' && access.kind === 'channel' && !access.canPost) {
           return new Response(JSON.stringify({ error: 'Only the channel owner can pin here' }), { status: 403, headers: gateHeaders });
         }
-        if (access.known && (action === 'post' || action === 'poll' || action === 'approval' || action === 'schedule') && !access.canPost) {
+        if (access.known && (action === 'post' || action === 'poll' || action === 'approval' || action === 'schedule' || action === 'upload-init' || action === 'upload-complete') && !access.canPost) {
           return new Response(JSON.stringify({ error: 'Only admins/the channel owner can post here' }), { status: 403, headers: gateHeaders });
         }
         // Block gate (personal chats): opening a chat checks blocks,
@@ -978,7 +1019,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         // either side has blocked the other; history and deleting your
         // own messages stay available. Group behaviour is unchanged.
         if (/^P[0-9A-F]{11}$/.test(roomCode) &&
-            (action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'approval' || action === 'approval-decide' ||
+            (action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'approval' || action === 'approval-decide' || action === 'upload-init' || action === 'upload-complete' ||
              action === 'edit-message' || action === 'pin' || action === 'react' ||
              action === 'delete-message' || action === 'clear-history' || action === 'schedule')) {
           const me = auth.username.toLowerCase();
@@ -1011,11 +1052,28 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
             }
           }
         }
-        const roomBody = request.method === 'POST' ? await readBodyCapped(request, action === 'post' ? 6 * 1024 * 1024 : 64 * 1024) : undefined;
+        // Upload chunks are binary (1 MiB); everything else JSON.
+        // Poster thumbnails ride upload-init, hence its larger cap.
+        const isChunk = action === 'upload-chunk';
+        const roomBody = request.method === 'POST'
+          ? (isChunk
+            ? await readBinaryCapped(request, 1024 * 1024 + 64 * 1024)
+            : await readBodyCapped(request, action === 'post' ? 6 * 1024 * 1024 : action === 'upload-init' ? 256 * 1024 : 64 * 1024))
+          : undefined;
         if (roomBody === null) return tooLarge(gateHeaders);
-        const doResponse = await roomStub.fetch(new Request(`https://do/${action}${action === 'attachment' || action === 'history' ? url.search : ''}`, {
+        const fwdHeaders: Record<string, string> = {
+          'Content-Type': isChunk ? 'application/octet-stream' : 'application/json',
+          'X-Username': auth.username,
+        };
+        const rangeHeader = request.headers.get('Range');
+        if (rangeHeader) fwdHeaders.Range = rangeHeader;
+        const chunkHash = request.headers.get('X-Chunk-Sha256');
+        if (chunkHash) fwdHeaders['X-Chunk-Sha256'] = chunkHash;
+        const keepSearch = action === 'attachment' || action === 'attachment-stream'
+          || action === 'history' || action === 'upload-chunk' || action === 'upload-status' || action === 'search';
+        const doResponse = await roomStub.fetch(new Request(`https://do/${action}${keepSearch ? url.search : ''}`, {
           method: request.method,
-          headers: { 'Content-Type': 'application/json', 'X-Username': auth.username },
+          headers: fwdHeaders,
           body: roomBody,
         }));
         const headers = new Headers(doResponse.headers);

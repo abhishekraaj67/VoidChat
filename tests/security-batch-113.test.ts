@@ -46,7 +46,7 @@ describe('v1.1.3 participantId takeover', () => {
     // Same user reconnect still replaces zombie.
     const again = fakeWs();
     expect(await join(again.ws, 'alice-id', aliceToken)).toBe(true);
-    expect(alice.closes).toContain(4009); // replaced (v1.2.60): no auto-reconnect ping-pong
+    expect(alice.closes).toContain(4009); // replaced (v1.2.69): no auto-reconnect ping-pong
   });
 
   it('verified join cannot spoof displayName', async () => {

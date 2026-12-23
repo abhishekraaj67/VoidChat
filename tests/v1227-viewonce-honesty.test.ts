@@ -36,7 +36,7 @@ describe('v1.2.29 view-once honesty', () => {
   it('composer only offers the 1x toggle when allowViewOnce, honest note otherwise', () => {
     const input = read('src/client/components/MessageInput.tsx');
     expect(input).toContain('allowViewOnce = false');
-    expect(input).toContain('isStagedFileImage && allowViewOnce && (');
+    expect(input).toContain("stagedFile.type.startsWith('image/') && allowViewOnce");
     expect(input).toContain('Stays in history');
     expect(input).toContain('allowViewOnce && isViewOnce');
     expect(input).toContain('allowViewOnce && isVoiceViewOnce');
@@ -51,10 +51,10 @@ describe('v1.2.29 view-once honesty', () => {
     expect(hook).toContain('if (storedChat && message.isViewOnce)');
   });
 
-  it('version is 1.2.60 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.60'");
-    expect(read('package.json')).toContain('"version": "1.2.60"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.60');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.60'");
+  it('version is 1.2.69 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.69'");
+    expect(read('package.json')).toContain('"version": "1.2.69"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.69');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.69'");
   });
 });

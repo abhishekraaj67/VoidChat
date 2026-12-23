@@ -162,3 +162,15 @@ export const authLimiter = new SlidingWindowRateLimiter({
   windowMs: 5 * 60 * 1000,
   maxRequests: 20, // login/signup attempts per 5 min per IP (fallback; native binding preferred)
 });
+
+// Bot/agent API (v1.2.62): per-bot budgets. Reads are cheap history
+// slices; sends fan out to a room write + webhook enqueue, so they
+// get the tighter cap. Keyed by bot id, never by token value.
+export const botApiLimiter = new SlidingWindowRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 120,
+});
+export const botSendLimiter = new SlidingWindowRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 30,
+});

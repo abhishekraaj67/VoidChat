@@ -163,7 +163,8 @@ export type ServerMessage =
       text: string;
       timestamp: number;
       expiresAt?: number;
-      attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null;
+      attachment?: StoredAttachmentMeta | null;
+      attachments?: StoredAttachmentMeta[];
       isVoiceNote?: boolean;
       voiceDurationSec?: number;
       historyEpoch?: number;
@@ -239,7 +240,32 @@ export interface EncryptedFileAttachment {
   name: string;
   size: number;
   type: string;
+  /** Inline data URL (<=3 MB files). Empty for chunked uploads,
+   *  which carry blob (own, pre-send) or streamUrl (received). */
   dataUrl: string;
+  blob?: Blob;
+  streamUrl?: string;
+  posterDataUrl?: string;
+  durationSec?: number;
+  /** Chunked-upload id: retry/resume reuses it, server dedupes. */
+  uploadId?: string;
+  sha256?: string;
+}
+
+/** Stored attachment metadata as the server keeps it (history,
+ *  broadcast). binary=true means 1 MiB chunks + Range streaming;
+ *  absent means a legacy inline dataUrl attachment. */
+export interface StoredAttachmentMeta {
+  name: string;
+  size: number;
+  type: string;
+  ref: string;
+  chunks: number;
+  binary?: boolean;
+  uploadId?: string;
+  poster?: string;
+  durationSec?: number;
+  sha256?: string;
 }
 
 export interface ReplyReference {
@@ -266,7 +292,12 @@ export interface ChatMessage {
   text?: string;
   attachment?: EncryptedFileAttachment;
   /** Stored attachment metadata while its data is still downloading. */
-  pendingAttachment?: { name: string; size: number; type: string; ref: string; chunks: number };
+  pendingAttachment?: StoredAttachmentMeta;
+  /** Bundle: every file of a multi-file message (attachment = first). */
+  attachments?: EncryptedFileAttachment[];
+  pendingAttachments?: StoredAttachmentMeta[];
+  /** Own chunked upload in flight (progress + pause/resume/cancel). */
+  uploadProgress?: { sentBytes: number; totalBytes: number; state: 'uploading' | 'paused' | 'failed' };
   attachmentLoadFailed?: boolean;
   messageType?: 'text' | 'file';
   timestamp: number;

@@ -10,7 +10,7 @@ import { useEffect, useRef, useCallback } from 'react';
  */
 export function useTabNotifications() {
   const unreadCountRef = useRef(0);
-  const originalTitleRef = useRef(typeof document !== 'undefined' ? document.title : 'VoidChat — Private Encrypted Chat');
+  const originalTitleRef = useRef(typeof document !== 'undefined' ? document.title : 'VoidChat — Private Chat');
   const activeNotificationRef = useRef<Notification | null>(null);
 
   // Cache initial page title (strip any unread-count prefix a previous
@@ -25,7 +25,7 @@ export function useTabNotifications() {
   const clearNotifications = useCallback(() => {
     unreadCountRef.current = 0;
     if (typeof document !== 'undefined') {
-      document.title = originalTitleRef.current || 'VoidChat — Private Encrypted Chat';
+      document.title = originalTitleRef.current || 'VoidChat — Private Chat';
     }
     if (activeNotificationRef.current) {
       try {

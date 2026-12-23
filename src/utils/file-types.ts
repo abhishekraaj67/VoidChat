@@ -6,7 +6,40 @@
  * of the actual bytes decides, and the error names the real reason.
  */
 
-export const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024; // 3 MB
+export const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024; // 3 MB inline (dataUrl)
+/** Tiered stored-chat limits (v1.2.63). Why these numbers — see
+ *  docs/UPLOADS.md: a SQLite Durable Object value (key+value) caps at
+ *  2 MB, so big files are stored as 1 MiB binary chunks; one room DO
+ *  holds 1 GB on the Free plan (10 GB Paid) and the whole Free
+ *  account 5 GB, so a single file must stay a small slice of that.
+ *  Video gets 50 MB (a few minutes of phone video), everything else
+ *  25 MB. Encrypted ad-hoc rooms and the bot API keep the 3 MB
+ *  inline limit: ciphertext/base64 for 50 MB would blow the 128 MB
+ *  Worker memory and the WS frame budget. */
+export const VIDEO_MAX_BYTES = 50 * 1024 * 1024;
+export const FILE_MAX_BYTES = 25 * 1024 * 1024;
+export const UPLOAD_CHUNK_BYTES = 1024 * 1024; // 1 MiB < 2 MB DO value cap
+export const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi']);
+export function isVideoFile(name: string, declaredMime = ''): boolean {
+  const ext = fileExt(name);
+  if (!VIDEO_EXTS.has(ext)) return false;
+  // A voice-note WEBM is audio, not video.
+  if (ext === 'webm' && declaredMime.toLowerCase().startsWith('audio/')) return false;
+  return true;
+}
+/** Stored-chat (cloud) size cap for this file. */
+export function maxStoredBytes(name: string, declaredMime = ''): number {
+  return isVideoFile(name, declaredMime) ? VIDEO_MAX_BYTES : FILE_MAX_BYTES;
+}
+export function mbLabel(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+/** Clear over-limit error naming the real size and the real limit. */
+export function overLimitError(name: string, size: number, limit: number): string {
+  const sizeLabel = size >= 1024 * 1024
+    ? `${(size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(size / 1024))} KB`;
+  return `"${name}" is ${sizeLabel} \u2014 over the ${mbLabel(limit)} limit. Compress it or send a smaller file.`;
+}
 
 /** ext -> canonical MIME stored with the attachment. */
 export const FILE_TYPE_BY_EXT: Record<string, string> = {
@@ -71,7 +104,7 @@ export const ALLOWED_ATTACHMENT_MIME_TYPES: string[] = [
 export const SUPPORTED_FORMATS_LABEL =
   'Images (JPG, PNG, WEBP, GIF, SVG, HEIC), audio (MP3, WAV, OGG, M4A, AAC, FLAC), ' +
   'video (MP4, WEBM, MOV, MKV, AVI), documents (PDF, TXT, MD, DOCX, XLSX, PPTX, CSV, RTF, ODT), ' +
-  'data/code (JSON, XML, YAML, HTML, CSS, JS, TS, PY, SQL, LOG), archives (ZIP, RAR, 7Z, TAR, GZ). Max 3 MB.';
+  'data/code (JSON, XML, YAML, HTML, CSS, JS, TS, PY, SQL, LOG), archives (ZIP, RAR, 7Z, TAR, GZ). Cloud chats: video up to 50 MB, other files up to 25 MB. Encrypted code rooms: 3 MB.';
 
 export function fileExt(name: string): string {
   const base = name.split(/[\\/]/).pop() || '';

@@ -21,12 +21,18 @@ import {
   maxParticipantsForMode,
 } from '../src/types/protocol.ts';
 import { validateClientMessage, validateStoredAttachment } from './validation.ts';
-import { buildForward, hasTypedApprovalMarker, hasTypedForwardMarker, hasTypedPollMarker, normalizeForwardedFrom, parsePrefixes, replySnippet, sanitizeForwardedFrom } from '../src/utils/message-text.ts';
+import { buildForward, hasTypedApprovalMarker, hasTypedForwardMarker, hasTypedPollMarker, normalizeForwardedFrom, parsePrefixes, replySnippet, sanitizeForwardedFrom, searchableText } from '../src/utils/message-text.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 import { DurableObjectState } from './types.ts';
 import { ensureDataEpoch } from './data-epoch.ts';
 import { toAttachment, fromAttachment } from './session-attachment.ts';
 import { sanitizeReceipts, mergeReceipts, type ReceiptMap } from '../src/utils/receipts.ts';
+import { maxStoredBytes, overLimitError, validateFileType, UPLOAD_CHUNK_BYTES } from '../src/utils/file-types.ts';
+import {
+  chunkCount, expectedChunkBytes, parseRange, sha256Hex, manifestHash,
+  receivedBytes, UPLOAD_TTL_MS, UPLOAD_READY_TTL_MS, CHUNK_WRITES_PER_MIN,
+  type UploadRecord,
+} from './uploads.ts';
 
 function safeDecode(v: string): string { try { return decodeURIComponent(v); } catch { return v; } }
 
@@ -96,6 +102,7 @@ export class RoomDurableObject {
    *  reconnect and drops its stale timeline/preview instead of
    *  resurrecting cleared messages (also via peer history_sync). */
   private historyEpoch: number = 0;
+  private lastPostSender: string = '';
   private epochOf(e: Record<string, unknown>): number {
     const v = e.historyEpoch;
     return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0;
@@ -115,6 +122,20 @@ export class RoomDurableObject {
     const run = this.joinQueue.then(fn, fn);
     this.joinQueue = run.catch(() => undefined);
     return run;
+  }
+  /** One entry per identity: an account with two sockets (tab + PWA)
+   *  is one participant everywhere the list/count is shown. */
+  private participantList(): Participant[] {
+    const seen = new Set<string>();
+    const out: Participant[] = [];
+    for (const entry of this.sessions.values()) {
+      const key = entry.verifiedUsername
+        ? `u:${entry.verifiedUsername.toLowerCase()}` : `p:${entry.participant.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(entry.participant);
+    }
+    return out;
   }
   private userAllowed(username: string | null): boolean {
     if (!this.allowedUsers) return true;
@@ -179,6 +200,72 @@ export class RoomDurableObject {
    *  message's own sender. */
   private membersCache: { members: string[]; at: number } | null = null;
   private receiptsOnCache = new Map<string, { on: boolean; at: number }>();
+  /** Bot webhook fan-out (v1.2.62): stored chats only, best-effort —
+   *  a webhook problem must never fail the message itself. The Auth
+   *  DO enqueues per subscribed bot and delivers via its alarm
+   *  (seconds), with signed payloads and backoff retries. Encrypted
+   *  ad-hoc rooms emit nothing: the server has no plaintext there. */
+  private async emitBotEvent(
+    type: string, data: Record<string, unknown>, dedupeKey?: string,
+  ): Promise<void> {
+    if (!this.persistent || !this.roomCode) return;
+    try {
+      const stub = this.accountsStub();
+      if (!stub) return;
+      await stub.fetch(new Request('https://do/bot-event', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomCode: this.roomCode, type, data, dedupeKey }),
+      }));
+    } catch (err) {
+      console.error(JSON.stringify({ level: 'error', event: 'bot_event_failed', error: String(err) }));
+    }
+  }
+  /** Chunk-write budget per account in this room (v1.2.63). */
+  private chunkLimiter = new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: CHUNK_WRITES_PER_MIN });
+  /** Quota ledger call (auth DO). Null stub = local/test wiring with
+   *  no accounts binding: quota is skipped there, never in prod
+   *  where the binding always exists. Throws on transport failure. */
+  private async quotaCall(action: string, username: string, uploadId: string, bytes: number): Promise<{ status: number; error?: string } | null> {
+    const stub = this.accountsStub();
+    if (!stub) return null;
+    const res = await stub.fetch(new Request('https://do/quota', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, username, uploadId, bytes }),
+    }));
+    const data = (await res.json().catch(() => ({}))) as { error?: unknown };
+    return { status: res.status, error: typeof data.error === 'string' ? data.error : undefined };
+  }
+  private quotaFireAndForget(action: string, username: string, uploadId: string, bytes: number): void {
+    void this.quotaCall(action, username, uploadId, bytes).catch((err) => {
+      console.error(JSON.stringify({ level: 'error', event: 'quota_call_failed', action, error: String(err) }));
+    });
+  }
+  /** Delete every stored chunk + meta for one attachment meta. */
+  private async deleteAttachmentData(att: { ref?: unknown; chunks?: unknown } | null | undefined): Promise<void> {
+    if (!att || typeof att.ref !== 'string' || typeof att.chunks !== 'number') return;
+    const keys = Array.from({ length: Math.min(Math.max(0, att.chunks), 128) }, (_, i) => `att:${att.ref}:${i}`);
+    if (keys.length) await this.state.storage.delete(keys);
+    await this.state.storage.delete(`attmeta:${att.ref}`);
+  }
+  /** All attachment metas on an entry (bundle array, else single). */
+  private entryAttachments(e: Record<string, unknown>): Array<Record<string, unknown>> {
+    if (Array.isArray(e.attachments)) {
+      return e.attachments.filter((a): a is Record<string, unknown> => Boolean(a) && typeof a === 'object');
+    }
+    const att = e.attachment as Record<string, unknown> | null | undefined;
+    return att && typeof att === 'object' ? [att] : [];
+  }
+  /** Expired open/ready uploads: chunks die, quota reservation freed. */
+  private async cleanupExpiredUploads(): Promise<void> {
+    const rows = await this.state.storage.list<UploadRecord>({ prefix: 'upl:' });
+    const now = Date.now();
+    for (const [key, rec] of rows.entries()) {
+      if (!rec || rec.state === 'posted' || rec.expiresAt > now) continue;
+      await this.deleteAttachmentData({ ref: rec.ref, chunks: rec.chunks });
+      await this.state.storage.delete(key);
+      this.quotaFireAndForget('release', rec.owner, rec.id, rec.size);
+    }
+  }
   private accountsStub(): { fetch(r: Request): Promise<Response> } | null {
     const envNs = this.env as { ACCOUNTS?: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } }; AUTH_DO?: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } } };
     const accounts = envNs.ACCOUNTS ?? envNs.AUTH_DO;
@@ -250,7 +337,21 @@ export class RoomDurableObject {
     username: string,
     kind: 'delivered' | 'read',
     upToMessageId: string,
+    beforeTs = 0,
   ): Promise<{ status: number; updated: number }> {
+    // Cursor resolution: explicit message id, or (reply-implies-read,
+    // v1.2.64) every message stored before `beforeTs` — posting a
+    // reply proves the poster received and read what came before, so
+    // older messages get their true delivered/read stamps even if the
+    // receipt frame was lost or predates ticks.
+    const cursorIndex = (log: Record<string, unknown>[]): number => {
+      if (upToMessageId) return log.findIndex((e) => String(e.messageId) === upToMessageId);
+      for (let i = log.length - 1; i >= 0; i -= 1) {
+        const ts = typeof log[i].timestamp === 'number' ? log[i].timestamp as number : 0;
+        if (ts < beforeTs) return i;
+      }
+      return -1;
+    };
     if (!this.persistent) return { status: 400, updated: 0 };
     const me = username.toLowerCase();
     // Reciprocal privacy, reader side: receipts off => my reads are
@@ -261,9 +362,9 @@ export class RoomDurableObject {
     // Resolve privacy BEFORE the write queue so an accounts round-trip
     // never stalls room writes; the queue re-reads the log itself.
     const senderOnCache = new Map<string, boolean>();
-    if (effectiveKind === 'read') {
+    if (effectiveKind === 'read' && !beforeTs) {
       const peek = await this.readChatlog();
-      const idx = peek.findIndex((e) => String(e.messageId) === upToMessageId);
+      const idx = cursorIndex(peek);
       if (idx < 0) return { status: 404, updated: 0 };
       const senders = new Set<string>();
       for (const e of peek.slice(Math.max(0, idx - 199), idx + 1)) {
@@ -280,12 +381,27 @@ export class RoomDurableObject {
     const now = Date.now();
     const updates: Array<{ messageId: string; delivered: Record<string, number>; read: Record<string, number> }> = [];
     const result = await this.enqueueWrite(async () => {
-      const log = await this.readChatlog();
-      const cursorIdx = log.findIndex((e) => String(e.messageId) === upToMessageId);
+      const log = beforeTs
+        ? (await this.readChatlogPage(202, ''))?.messages ?? await this.readChatlog()
+        : await this.readChatlog();
+      const cursorIdx = cursorIndex(log);
       if (cursorIdx < 0) return { status: 404, updated: 0 };
       // Newest 200 messages up to the cursor: a receipt frame must
       // not rewrite unbounded history (older ticks stay as they were).
       const window = log.slice(Math.max(0, cursorIdx - 199), cursorIdx + 1);
+      if (effectiveKind === 'read' && beforeTs) {
+        // Reply-implied stamps skip the pre-queue peek (one scan
+        // total, sender-change only): resolve sender privacy here.
+        const senders = new Set<string>();
+        for (const e of window) {
+          const sender = (typeof e.senderName === 'string' && e.senderName
+            ? e.senderName : String(e.senderId ?? '')).toLowerCase();
+          if (sender && sender !== me && !senderOnCache.has(sender)) senders.add(sender);
+        }
+        await Promise.all([...senders].map(async (sender) => {
+          senderOnCache.set(sender, await this.readReceiptsOn(sender));
+        }));
+      }
       const index = await this.ensureMsgIndex();
       const keysByMessageId = new Map<string, string[]>();
       for (const [dedupe, key] of index.entries()) {
@@ -329,8 +445,36 @@ export class RoomDurableObject {
     });
     if (updates.length) {
       this.broadcast({ type: 'stored-receipts', updates, expiresAt: this.expiresAt() });
+      await this.emitBotEvent(
+        effectiveKind === 'read' ? 'message.read' : 'message.delivered',
+        { actor: me, updates },
+        `${me}:${effectiveKind}:${upToMessageId}:${updates.map((u) => u.messageId).join(',')}`,
+      );
     }
     return result;
+  }
+  /** Fetching the newest history page means this account's app now
+   *  holds those messages: stamp delivered (never read — opening the
+   *  chat list/preview is not reading). Fire-and-forget so history
+   *  latency does not wait on the write queue; the broadcast updates
+   *  the sender's ticks live. Scroll-up pages (before cursor) skip. */
+  private stampDeliveredOnHistory(
+    username: string, messages: Record<string, unknown>[], before: string,
+  ): void {
+    if (!this.persistent || !username || before) return;
+    const me = username.toLowerCase();
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const e = messages[i];
+      const sender = (typeof e.senderName === 'string' && e.senderName
+        ? e.senderName : String(e.senderId ?? '')).toLowerCase();
+      if (e.deleted === true || !sender || sender === me) continue;
+      const id = String(e.messageId || '');
+      if (!id) return;
+      void this.applyReceipts(me, 'delivered', id).catch((err) => {
+        console.error(JSON.stringify({ level: 'error', event: 'history_delivered_stamp_failed', error: String(err) }));
+      });
+      return;
+    }
   }
   /** Write receipts onto every stored copy of one entry (msg: keys +
    *  legacy array), same fan-out rule as edit/delete/meta. */
@@ -387,6 +531,10 @@ export class RoomDurableObject {
     const items = await this.listScheduled();
     const candidates: number[] = [];
     if (items.length) candidates.push(items[0].at);
+    const uploads = await this.state.storage.list<UploadRecord>({ prefix: 'upl:' });
+    for (const rec of uploads.values()) {
+      if (rec && rec.state !== 'posted' && rec.expiresAt) candidates.push(rec.expiresAt);
+    }
     if (!this.persistent && this.isInitialized()) candidates.push(this.expiresAt());
     if (!candidates.length) {
       await this.state.storage.deleteAlarm().catch(() => undefined);
@@ -476,6 +624,9 @@ export class RoomDurableObject {
       if (stored) {
         this.lastActiveAt = timestamp;
         this.broadcast({ type: 'stored-message', messageId: due.id, senderId: due.senderName, senderName: due.senderName, text: due.text, timestamp, forwardedFrom: null, attachment: null, isVoiceNote: false, expiresAt: this.expiresAt(), historyEpoch: epoch });
+        await this.emitBotEvent('message.created', {
+          message: { id: due.id, sender: due.senderName, text: due.text, timestamp, attachment: null },
+        }, due.id);
       }
     }
   }
@@ -523,14 +674,9 @@ export class RoomDurableObject {
         for (const k of keys.slice(0, index.size - 1000)) {
           // Delete the pruned message's attachment chunks too —
           // otherwise att: keys leak forever in persistent rooms.
-          const old = await this.state.storage.get<{ attachment?: { ref?: string; chunks?: number } | null }>(k);
+          const old = await this.state.storage.get<Record<string, unknown>>(k);
           await this.state.storage.delete(k);
-          const ref = old?.attachment?.ref;
-          const chunks = old?.attachment?.chunks;
-          if (typeof ref === 'string' && typeof chunks === 'number') {
-            const chunkKeys = Array.from({ length: Math.min(chunks, 64) }, (_, i) => `att:${ref}:${i}`);
-            if (chunkKeys.length) await this.state.storage.delete(chunkKeys);
-          }
+          if (old) for (const att of this.entryAttachments(old)) await this.deleteAttachmentData(att);
           index.delete(k.slice(20));
         }
       }
@@ -653,11 +799,17 @@ export class RoomDurableObject {
           e.isEdited = true;
           e.editedAt = Date.now();
         } else {
-          const att = e.attachment as { ref?: string; chunks?: number } | null | undefined;
-          if (att && typeof att.ref === 'string' && typeof att.chunks === 'number') {
-            const keys = Array.from({ length: Math.min(att.chunks, 64) }, (_, i) => `att:${att.ref}:${i}`);
-            if (keys.length) await this.state.storage.delete(keys);
+          for (const att of this.entryAttachments(e)) {
+            await this.deleteAttachmentData(att);
+            // Deleting a posted file refunds its account quota once
+            // (idempotent by uploadId in the ledger). Legacy dataUrl
+            // files carry uploadId too since v1.2.63; older ones do
+            // not and simply never counted.
+            if (typeof att.uploadId === 'string' && typeof att.size === 'number') {
+              this.quotaFireAndForget('refund', username, att.uploadId, att.size);
+            }
           }
+          e.attachments = null;
           e.deleted = true;
           e.deletedAt = Date.now();
           e.plainText = null;
@@ -811,6 +963,15 @@ export class RoomDurableObject {
     for (const k of msgs.keys()) await this.state.storage.delete(k);
     const atts = await this.state.storage.list({ prefix: 'att:' });
     for (const k of atts.keys()) await this.state.storage.delete(k);
+    const attmeta = await this.state.storage.list({ prefix: 'attmeta:' });
+    for (const k of attmeta.keys()) await this.state.storage.delete(k);
+    const uploads = await this.state.storage.list<UploadRecord>({ prefix: 'upl:' });
+    for (const [k, rec] of uploads.entries()) {
+      await this.state.storage.delete(k);
+      if (rec && rec.state !== 'posted') {
+        this.quotaFireAndForget('release', rec.owner, rec.id, rec.size);
+      }
+    }
     const delme = await this.state.storage.list({ prefix: 'delme:' });
     for (const k of delme.keys()) await this.state.storage.delete(k);
     // Pending scheduled messages die with the history they belonged
@@ -986,7 +1147,7 @@ export class RoomDurableObject {
               type: 'peer-left',
               participantId: session.participant.id,
               displayName: session.participant.displayName,
-              participantCount: this.sessions.size,
+              participantCount: this.participantList().length,
               expiresAt: this.expiresAt(),
             });
             try { ws.close(4003, 'Removed from group'); } catch { /* already gone */ }
@@ -1018,9 +1179,9 @@ export class RoomDurableObject {
       const info: RoomInfoResponse = {
         roomCode: this.roomCode,
         mode: this.mode,
-        participantCount: this.sessions.size,
+        participantCount: this.participantList().length,
         maxParticipants,
-        isFull: this.sessions.size >= maxParticipants,
+        isFull: this.participantList().length >= maxParticipants,
         isExpired: false,
         createdAt: this.createdAt,
         expiresAt: this.expiresAt(),
@@ -1047,6 +1208,7 @@ export class RoomDurableObject {
         const keyed = await this.readChatlogPage(limit, url.searchParams.get('before') || '');
         if (keyed) {
           const me = request.headers.get('X-Username') || '';
+          this.stampDeliveredOnHistory(me, keyed.messages, url.searchParams.get('before') || '');
           const hidden = await this.hiddenForMe(me);
           const visible = (hidden.size
             ? keyed.messages.filter((m) => !hidden.has(String(m.messageId)))
@@ -1060,6 +1222,7 @@ export class RoomDurableObject {
         }
       }
       const log = await this.readChatlog();
+      this.stampDeliveredOnHistory(request.headers.get('X-Username') || '', log, url.searchParams.get('before') || '');
       // Never ship iv/ciphertext: the client renders plainText only, and
       // ciphertext entries could add megabytes to every room open.
       const hiddenFull = await this.hiddenForMe(request.headers.get('X-Username') || '');
@@ -1112,6 +1275,72 @@ export class RoomDurableObject {
       const result = await this.applyReceipts(username, b.kind, b.messageId);
       return new Response(JSON.stringify({ ok: result.status === 200, updated: result.updated }),
         { status: result.status, headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if (url.pathname === '/search' && request.method === 'GET') {
+      // Server-side full-history + attachment search (v1.2.68).
+      // Cloud chats only: encrypted rooms keep local-only search and
+      // say so. Spoiler-safe: matching and snippets run on
+      // searchableText(), which strips spoiler content, so a hidden
+      // word can neither match nor leak in a preview.
+      if (!this.isInitialized() || this.isExpired()) {
+        return new Response(JSON.stringify({ error: 'Room not found or expired' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (!this.persistent) {
+        return new Response(JSON.stringify({ error: 'Search in encrypted rooms stays on your device.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      const me = request.headers.get('X-Username') || '';
+      if (!this.userAllowed(me)) {
+        return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      }
+      const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
+      if (!q) {
+        return new Response(JSON.stringify({ error: 'Type something to search for.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      const limitRaw = Number(url.searchParams.get('limit'));
+      const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 50) : 30;
+      const needle = q.toLowerCase();
+      const hidden = await this.hiddenForMe(me);
+      const seen = new Set<string>();
+      const results: Array<Record<string, unknown>> = [];
+      let total = 0;
+      const log = await this.readChatlog();
+      for (let i = log.length - 1; i >= 0; i -= 1) {
+        const e = log[i];
+        const id = String(e.messageId ?? '');
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        if (e.deleted === true || hidden.has(id)) continue;
+        const visible = searchableText(
+          typeof e.plainText === 'string' ? e.plainText : '',
+          normalizeForwardedFrom(e.forwardedFrom) || undefined,
+        );
+        const atts = Array.isArray(e.attachments) && e.attachments.length
+          ? e.attachments as Array<Record<string, unknown>>
+          : (e.attachment && typeof e.attachment === 'object' ? [e.attachment as Record<string, unknown>] : []);
+        const attNames = atts.map((a) => String(a.name || '')).filter(Boolean);
+        const textHit = visible.toLowerCase().includes(needle);
+        const attHit = attNames.find((n) => n.toLowerCase().includes(needle));
+        if (!textHit && !attHit) continue;
+        total += 1;
+        if (results.length >= limit) continue;
+        let snippet: string;
+        if (textHit) {
+          const idx = visible.toLowerCase().indexOf(needle);
+          const start = Math.max(0, idx - 60);
+          snippet = `${start > 0 ? '\u2026' : ''}${visible.slice(start, idx + needle.length + 80).trim()}${idx + needle.length + 80 < visible.length ? '\u2026' : ''}`;
+        } else {
+          snippet = `File: ${attHit}`;
+        }
+        results.push({
+          messageId: id,
+          senderName: typeof e.senderName === 'string' ? e.senderName : 'Unknown',
+          timestamp: typeof e.timestamp === 'number' ? e.timestamp : 0,
+          snippet,
+          attachmentNames: attNames,
+        });
+      }
+      return new Response(JSON.stringify({ results, total }), { headers: { 'Content-Type': 'application/json' } });
     }
 
     if (url.pathname === '/pinned' && request.method === 'GET') {
@@ -1267,7 +1496,7 @@ export class RoomDurableObject {
       const senderName = (request.headers.get('X-Username') || '').slice(0, 60);
       if (!senderName) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
       if (!this.userAllowed(senderName)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
-      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown; attachment?: unknown; isVoiceNote?: unknown; voiceDurationSec?: unknown; forwardedFrom?: unknown; isViewOnce?: unknown; replyToId?: unknown };
+      const b = (await request.json().catch(() => ({}))) as { messageId?: unknown; text?: unknown; attachment?: unknown; attachments?: unknown; isVoiceNote?: unknown; voiceDurationSec?: unknown; forwardedFrom?: unknown; isViewOnce?: unknown; replyToId?: unknown };
       // Stored chats keep media in history, so view-once cannot be
       // honoured here. Reject loudly: silently storing a permanent
       // copy of a photo the sender marked view-once is a privacy lie.
@@ -1310,15 +1539,37 @@ export class RoomDurableObject {
         }
       }
       // Cloud storage: file/voice/photo stored server-side in chunks so it
-      // delivers with nobody online (Telegram cloud model).
-      const att = (b.attachment && typeof b.attachment === 'object') ? b.attachment as Record<string, unknown> : null;
-      // Attachment present but invalid = hard 400/413, never silently
-      // store text-only or an unchecked payload (direct-API bypass).
-      let attChecked: { name: string; size: number; type: string } | null = null;
-      if (att) {
+      // delivers with nobody online (Telegram cloud model). One message
+      // may carry a bundle (attachments[], v1.2.64 UI; server accepts
+      // it from v1.2.63): each item is either a legacy inline dataUrl
+      // (<=3 MB) or a completed chunked upload named by uploadId.
+      type AttItem =
+        | { kind: 'legacy'; dataUrl: string; checked: { name: string; size: number; type: string } }
+        | { kind: 'upload'; uploadId: string };
+      const rawAtts: unknown[] = Array.isArray(b.attachments) ? b.attachments.slice(0, 11)
+        : (b.attachment ? [b.attachment] : []);
+      if (rawAtts.length > 10) {
+        return new Response(JSON.stringify({ error: 'At most 10 files per message' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      const attItems: AttItem[] = [];
+      for (const raw of rawAtts) {
+        const att = (raw && typeof raw === 'object') ? raw as Record<string, unknown> : null;
+        if (!att) return new Response(JSON.stringify({ error: 'Bad attachment' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+        if (typeof att.uploadId === 'string' && att.uploadId) {
+          if (!/^[A-Za-z0-9_-]{8,80}$/.test(att.uploadId)) {
+            return new Response(JSON.stringify({ error: 'Bad upload id' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+          }
+          if (attItems.some((i) => i.kind === 'upload' && i.uploadId === att.uploadId)) {
+            return new Response(JSON.stringify({ error: 'Same file twice in one message' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+          }
+          attItems.push({ kind: 'upload', uploadId: att.uploadId });
+          continue;
+        }
+        // Attachment present but invalid = hard 400/413, never silently
+        // store text-only or an unchecked payload (direct-API bypass).
         const v = validateStoredAttachment(att);
         if (!v.ok) return new Response(JSON.stringify({ error: v.error }), { status: v.status, headers: { 'Content-Type': 'application/json' } });
-        attChecked = v;
+        attItems.push({ kind: 'legacy', dataUrl: String(att.dataUrl), checked: v });
       }
       // Reply quote (v1.2.56): client names only the source message
       // in THIS room; sender/snippet are derived server-side from
@@ -1344,8 +1595,7 @@ export class RoomDurableObject {
           };
         }
       }
-      const attData = att && attChecked && typeof att.dataUrl === 'string' ? att.dataUrl : null;
-      if (!text && !attData) {
+      if (!text && !attItems.length) {
         return new Response(JSON.stringify({ error: 'Text or file required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
       // Adopt a well-formed client messageId as the stored id: the
@@ -1365,27 +1615,88 @@ export class RoomDurableObject {
         }
       }
       await this.touchActivity();
-      let attachmentMeta: { name: string; size: number; type: string; ref: string; chunks: number } | null = null;
-      if (attData && att) {
-        const ref = `att-${timestamp}-${crypto.randomUUID().slice(0, 8)}`;
+      type AttMeta = { name: string; size: number; type: string; ref: string; chunks: number;
+        binary?: boolean; uploadId?: string; poster?: string; durationSec?: number; sha256?: string };
+      const attachmentsMeta: AttMeta[] = [];
+      const claimedUploads: string[] = [];
+      const legacyQuotaIds: Array<{ id: string; size: number }> = [];
+      const rollbackAtts = async () => {
+        for (const meta of attachmentsMeta) {
+          if (meta.binary) continue; // upload chunks stay for the retry
+          await this.deleteAttachmentData(meta).catch(() => {});
+        }
+        for (const id of claimedUploads) {
+          await this.enqueueWrite(async () => {
+            const rec = await this.state.storage.get<UploadRecord>(`upl:${id}`);
+            if (rec && rec.state === 'posted') {
+              rec.state = 'ready';
+              rec.expiresAt = Date.now() + UPLOAD_READY_TTL_MS;
+              await this.state.storage.put(`upl:${id}`, rec);
+            }
+          }).catch(() => {});
+        }
+        for (const q of legacyQuotaIds) this.quotaFireAndForget('release', senderName, q.id, q.size);
+      };
+      for (const [idx, item] of attItems.entries()) {
+        if (item.kind === 'upload') {
+          // Claim inside the write queue: two posts racing one
+          // uploadId cannot both consume it.
+          const claim = await this.enqueueWrite(async (): Promise<{ meta?: AttMeta; status?: number; error?: string }> => {
+            const rec = await this.state.storage.get<UploadRecord>(`upl:${item.uploadId}`);
+            if (!rec) return { status: 404, error: 'Upload not found \u2014 send the file again' };
+            if (rec.owner !== senderName.toLowerCase()) return { status: 403, error: 'Not your upload' };
+            if (rec.state === 'posted') return { status: 409, error: 'This file was already sent' };
+            if (rec.state !== 'ready') return { status: 409, error: 'Upload not finished yet' };
+            rec.state = 'posted';
+            await this.state.storage.put(`upl:${item.uploadId}`, rec);
+            return { meta: {
+              name: rec.name, size: rec.size, type: rec.type, ref: rec.ref,
+              chunks: rec.chunks, binary: true, uploadId: rec.id,
+              poster: rec.poster, durationSec: rec.durationSec, sha256: rec.sha256,
+            } };
+          });
+          if (!claim.meta) {
+            await rollbackAtts();
+            return new Response(JSON.stringify({ error: claim.error || 'Upload failed' }), { status: claim.status || 400, headers: { 'Content-Type': 'application/json' } });
+          }
+          claimedUploads.push(item.uploadId);
+          attachmentsMeta.push(claim.meta);
+          continue;
+        }
+        // Legacy inline file: quota reserve first (same ledger as
+        // chunked uploads, keyed by message so a retry dedupes).
+        const quotaId = `legacy:${this.roomCode}:${messageId}:${idx}`;
+        let quota: { status: number; error?: string } | null;
+        try { quota = await this.quotaCall('reserve', senderName, quotaId, item.checked.size); }
+        catch (err) {
+          console.error(JSON.stringify({ level: 'error', event: 'quota_reserve_failed', error: String(err) }));
+          await rollbackAtts();
+          return new Response(JSON.stringify({ error: 'Could not store attachment. Retry.' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (quota && quota.status !== 200) {
+          await rollbackAtts();
+          return new Response(JSON.stringify({ error: quota.error || 'Upload not allowed' }), { status: quota.status, headers: { 'Content-Type': 'application/json' } });
+        }
+        legacyQuotaIds.push({ id: quotaId, size: item.checked.size });
+        const ref = `att-${timestamp}-${crypto.randomUUID().slice(0, 12)}`;
         const CHUNK = 400_000;
-        const chunks = Math.ceil(attData.length / CHUNK);
+        const chunks = Math.ceil(item.dataUrl.length / CHUNK);
         try {
           for (let i = 0; i < chunks; i += 1) {
-            await this.state.storage.put(`att:${ref}:${i}`, attData.slice(i * CHUNK, (i + 1) * CHUNK));
+            await this.state.storage.put(`att:${ref}:${i}`, item.dataUrl.slice(i * CHUNK, (i + 1) * CHUNK));
           }
         } catch (err) {
           for (let i = 0; i < chunks; i += 1) await this.state.storage.delete(`att:${ref}:${i}`).catch(() => {});
           console.error(JSON.stringify({ level: 'error', event: 'attachment_store_failed', error: String(err) }));
+          await rollbackAtts();
           return new Response(JSON.stringify({ error: 'Could not store attachment. Retry.' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
         }
-        attachmentMeta = {
-          name: attChecked?.name || 'file',
-          size: attChecked?.size || 0,
-          type: attChecked?.type || 'application/octet-stream',
-          ref, chunks,
-        };
+        attachmentsMeta.push({
+          name: item.checked.name, size: item.checked.size,
+          type: item.checked.type, ref, chunks, uploadId: quotaId,
+        });
       }
+      const attachmentMeta: AttMeta | null = attachmentsMeta[0] || null;
       let stored = true;
       try {
         stored = await this.appendChatlog({
@@ -1397,21 +1708,52 @@ export class RoomDurableObject {
           forwardedFrom,
           replyTo,
           attachment: attachmentMeta,
+          ...(attachmentsMeta.length > 1 ? { attachments: attachmentsMeta } : {}),
           isVoiceNote: b.isVoiceNote === true,
           voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined,
         }, postEpoch);
       } catch (err) {
         console.error(JSON.stringify({ level: 'error', event: 'chatlog_store_failed', error: String(err) }));
-        if (attachmentMeta) for (let i = 0; i < attachmentMeta.chunks; i += 1) await this.state.storage.delete(`att:${attachmentMeta.ref}:${i}`).catch(() => {});
+        await rollbackAtts();
         return new Response(JSON.stringify({ error: 'Could not store message. Retry.' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
       }
       if (!stored) {
-        // Concurrent retry won the append; do not leak our chunks.
-        if (attachmentMeta) for (let i = 0; i < attachmentMeta.chunks; i += 1) await this.state.storage.delete(`att:${attachmentMeta.ref}:${i}`);
+        // Concurrent retry won the append (or a clear dropped this
+        // epoch): do not leak chunks, and uploads return to ready so
+        // the sender can repost them instead of re-uploading.
+        await rollbackAtts();
         return new Response(JSON.stringify({ ok: true, messageId, duplicate: true }), { headers: { 'Content-Type': 'application/json' } });
       }
-      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, forwardedFrom, replyTo, attachment: attachmentMeta, isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined, expiresAt: this.expiresAt(), historyEpoch: postEpoch });
-      return new Response(JSON.stringify({ ok: true, messageId, timestamp, attachment: attachmentMeta, historyEpoch: postEpoch, forwardedFrom, replyTo }), { headers: { 'Content-Type': 'application/json' } });
+      // Posted: upload records die, quota reservations commit.
+      for (const id of claimedUploads) {
+        await this.state.storage.delete(`upl:${id}`).catch(() => {});
+        const meta = attachmentsMeta.find((m) => m.uploadId === id);
+        this.quotaFireAndForget('commit', senderName, id, meta?.size || 0);
+      }
+      for (const q of legacyQuotaIds) this.quotaFireAndForget('commit', senderName, q.id, q.size);
+      // Reply-implies-read (v1.2.64): posting proves the sender
+      // received + read earlier messages; stamp them (privacy rules
+      // inside applyReceipts still apply) so ticks tell the truth
+      // even when a receipt frame was lost. Fire-and-forget.
+      if (this.persistent && this.lastPostSender !== senderName.toLowerCase()
+        && !(this.allowedUsers && this.allowedUsers.length < 2)) {
+        // Only a sender change can imply new reads; repeat posts by
+        // the same person would re-scan for nothing.
+        void this.applyReceipts(senderName, 'read', '', timestamp).catch((err) => {
+          console.error(JSON.stringify({ level: 'error', event: 'implied_receipt_failed', error: String(err) }));
+        });
+      }
+      this.lastPostSender = senderName.toLowerCase();
+      this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp, forwardedFrom, replyTo, attachment: attachmentMeta, ...(attachmentsMeta.length > 1 ? { attachments: attachmentsMeta } : {}), isVoiceNote: b.isVoiceNote === true, voiceDurationSec: typeof b.voiceDurationSec === 'number' && Number.isFinite(b.voiceDurationSec) ? Math.min(3600, Math.max(0, b.voiceDurationSec)) : undefined, expiresAt: this.expiresAt(), historyEpoch: postEpoch });
+      await this.emitBotEvent('message.created', {
+        message: {
+          id: messageId, sender: senderName, text, timestamp, forwardedFrom, replyTo,
+          attachment: attachmentMeta
+            ? { name: attachmentMeta.name, size: attachmentMeta.size, type: attachmentMeta.type } : null,
+          isVoiceNote: b.isVoiceNote === true,
+        },
+      }, messageId);
+      return new Response(JSON.stringify({ ok: true, messageId, timestamp, attachment: attachmentMeta, ...(attachmentsMeta.length > 1 ? { attachments: attachmentsMeta } : {}), historyEpoch: postEpoch, forwardedFrom, replyTo }), { headers: { 'Content-Type': 'application/json' } });
     }
 
 
@@ -1456,6 +1798,11 @@ export class RoomDurableObject {
         forwardedFrom: result.forwardedFrom ?? null,
         expiresAt: this.expiresAt(),
       });
+      await this.emitBotEvent(
+        action === 'delete' ? 'message.deleted' : 'message.edited',
+        { messageId, sender: username, ...(action === 'edit' ? { text: newText } : {}) },
+        action === 'delete' ? messageId : `${messageId}:${newText.slice(0, 120)}`,
+      );
       return new Response(JSON.stringify({ ok: true, messageId }), { headers: { 'Content-Type': 'application/json' } });
     }
 
@@ -1559,6 +1906,271 @@ export class RoomDurableObject {
       return new Response(JSON.stringify({ ok: true, historyEpoch: epoch }), { headers: { 'Content-Type': 'application/json' } });
     }
 
+    // Chunked/resumable uploads (v1.2.63, cloud chats only): init
+    // reserves account quota and returns which chunks the server
+    // already has, so a dropped network resumes instead of restarting
+    // from zero. Chunks are 1 MiB binary values (DO value cap 2 MB);
+    // complete verifies every chunk hash + the file signature, then
+    // /post consumes the uploadId. Encrypted code rooms never see
+    // this: their files stay end-to-end encrypted at the 3 MB limit.
+    if (url.pathname.startsWith('/upload-')) {
+      const jsonRes = (body: Record<string, unknown>, status = 200) =>
+        new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (!this.isInitialized() || this.isExpired()) return jsonRes({ error: 'Chat not open' }, 404);
+      if (!this.persistent) {
+        return jsonRes({ error: 'Big files need a cloud chat (personal, group, channel or Saved). Encrypted code rooms keep the 3 MB limit so files stay end-to-end encrypted.' }, 400);
+      }
+      const username = (request.headers.get('X-Username') || '').slice(0, 60);
+      if (!username) return jsonRes({ error: 'Login required' }, 401);
+      if (!this.userAllowed(username)) return jsonRes({ error: 'Not a member of this chat' }, 403);
+      const me = username.toLowerCase();
+
+      if (url.pathname === '/upload-init' && request.method === 'POST') {
+        const b = (await request.json().catch(() => ({}))) as {
+          uploadId?: unknown; name?: unknown; size?: unknown; type?: unknown;
+          headBase64?: unknown; poster?: unknown; durationSec?: unknown;
+        };
+        const uploadId = typeof b.uploadId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(b.uploadId) ? b.uploadId : '';
+        const size = typeof b.size === 'number' && Number.isFinite(b.size) ? Math.floor(b.size) : 0;
+        const name = (typeof b.name === 'string' ? b.name : 'file')
+          .replace(/[\u0000-\u001f\u007f/\\]/g, '_').slice(0, 180) || 'file';
+        const declared = typeof b.type === 'string' ? b.type.toLowerCase().slice(0, 80) : '';
+        if (!uploadId) return jsonRes({ error: 'Bad upload id' }, 400);
+        if (size <= 0) return jsonRes({ error: `"${name}" is empty (0 bytes), so there is nothing to send.` }, 400);
+        const limit = maxStoredBytes(name, declared);
+        if (size > limit) return jsonRes({ error: overLimitError(name, size, limit) }, 413);
+        // Signature check up front on the real first bytes: a renamed
+        // executable is refused before 50 MB travels, not after.
+        let head: Uint8Array;
+        try {
+          const bin = atob(typeof b.headBase64 === 'string' ? b.headBase64.slice(0, 8192) : '');
+          head = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+        } catch { return jsonRes({ error: 'Upload head is not valid base64' }, 400); }
+        const verdict = validateFileType(name, declared, head);
+        if (!verdict.ok) return jsonRes({ error: verdict.error }, 400);
+        const poster = typeof b.poster === 'string' && b.poster.length <= 160_000
+          && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(b.poster) ? b.poster : undefined;
+        const durationSec = typeof b.durationSec === 'number' && Number.isFinite(b.durationSec)
+          ? Math.min(86_400, Math.max(0, Math.round(b.durationSec))) : undefined;
+        const existing = await this.state.storage.get<UploadRecord>(`upl:${uploadId}`);
+        if (existing) {
+          if (existing.owner !== me) return jsonRes({ error: 'Upload id already used' }, 409);
+          if (existing.size !== size || existing.name !== name) {
+            return jsonRes({ error: 'Upload id already used for a different file' }, 409);
+          }
+          if (existing.state === 'posted') return jsonRes({ error: 'This file was already sent' }, 409);
+          // Resume: refresh poster/duration + expiry, report chunks held.
+          existing.poster = poster ?? existing.poster;
+          existing.durationSec = durationSec ?? existing.durationSec;
+          existing.expiresAt = Date.now() + (existing.state === 'ready' ? UPLOAD_READY_TTL_MS : UPLOAD_TTL_MS);
+          await this.state.storage.put(`upl:${uploadId}`, existing);
+          await this.armAlarm();
+          return jsonRes({
+            ok: true, uploadId, ref: existing.ref, chunkSize: existing.chunkSize,
+            chunks: existing.chunks, received: existing.received,
+            receivedBytes: receivedBytes(existing), state: existing.state, resumed: true,
+          });
+        }
+        let quota: { status: number; error?: string } | null;
+        try { quota = await this.quotaCall('reserve', me, uploadId, size); }
+        catch (err) {
+          console.error(JSON.stringify({ level: 'error', event: 'quota_reserve_failed', error: String(err) }));
+          return jsonRes({ error: 'Could not start the upload. Retry.' }, 503);
+        }
+        if (quota && quota.status !== 200) {
+          return jsonRes({ error: quota.error || 'Upload not allowed' }, quota.status);
+        }
+        const chunks = chunkCount(size);
+        const rec: UploadRecord = {
+          id: uploadId,
+          ref: `att-${Date.now()}-${crypto.randomUUID().slice(0, 12)}`,
+          owner: me, name, size, type: verdict.mime,
+          chunkSize: UPLOAD_CHUNK_BYTES, chunks,
+          received: Array.from({ length: chunks }, () => false),
+          chunkHashes: Array.from({ length: chunks }, () => null),
+          state: 'open', poster, durationSec,
+          createdAt: Date.now(), expiresAt: Date.now() + UPLOAD_TTL_MS,
+        };
+        await this.state.storage.put(`upl:${uploadId}`, rec);
+        await this.armAlarm();
+        return jsonRes({
+          ok: true, uploadId, ref: rec.ref, chunkSize: rec.chunkSize,
+          chunks, received: rec.received, receivedBytes: 0, state: 'open',
+        });
+      }
+
+      if (url.pathname === '/upload-chunk' && request.method === 'POST') {
+        const uploadId = url.searchParams.get('uploadId') || '';
+        const index = Number(url.searchParams.get('index'));
+        if (!/^[A-Za-z0-9_-]{8,80}$/.test(uploadId) || !Number.isInteger(index) || index < 0) {
+          return jsonRes({ error: 'Bad chunk address' }, 400);
+        }
+        const rec = await this.state.storage.get<UploadRecord>(`upl:${uploadId}`);
+        if (!rec) return jsonRes({ error: 'Upload not found \\u2014 start it again' }, 404);
+        if (rec.owner !== me) return jsonRes({ error: 'Not your upload' }, 403);
+        if (rec.state !== 'open') return jsonRes({ error: 'Upload already completed' }, 409);
+        if (index >= rec.chunks) return jsonRes({ error: 'Chunk index out of range' }, 400);
+        if (!this.chunkLimiter.check(me).allowed) {
+          return jsonRes({ error: 'Uploading too fast \\u2014 wait a moment and retry.' }, 429);
+        }
+        const body = await request.arrayBuffer().catch(() => null);
+        if (!body) return jsonRes({ error: 'Chunk body missing' }, 400);
+        const expected = expectedChunkBytes(rec.size, index, rec.chunkSize);
+        if (body.byteLength !== expected) {
+          return jsonRes({ error: `Chunk ${index} is ${body.byteLength} bytes, expected ${expected}` }, 400);
+        }
+        const hash = await sha256Hex(body);
+        const claimed = (request.headers.get('X-Chunk-Sha256') || '').toLowerCase();
+        if (claimed && claimed !== hash) {
+          return jsonRes({ error: 'Chunk checksum mismatch \\u2014 resend this chunk' }, 400);
+        }
+        await this.state.storage.put(`att:${rec.ref}:${index}`, body);
+        const updated = await this.enqueueWrite(async () => {
+          const fresh = await this.state.storage.get<UploadRecord>(`upl:${uploadId}`);
+          if (!fresh || fresh.state !== 'open') return null;
+          fresh.received[index] = true;
+          fresh.chunkHashes[index] = hash;
+          fresh.expiresAt = Date.now() + UPLOAD_TTL_MS;
+          await this.state.storage.put(`upl:${uploadId}`, fresh);
+          return fresh;
+        });
+        if (!updated) return jsonRes({ error: 'Upload already completed' }, 409);
+        return jsonRes({
+          ok: true, index, receivedBytes: receivedBytes(updated),
+          receivedCount: updated.received.filter(Boolean).length, chunks: updated.chunks,
+        });
+      }
+
+      if (url.pathname === '/upload-status' && request.method === 'GET') {
+        const uploadId = url.searchParams.get('uploadId') || '';
+        const rec = /^[A-Za-z0-9_-]{8,80}$/.test(uploadId)
+          ? await this.state.storage.get<UploadRecord>(`upl:${uploadId}`) : null;
+        if (!rec) return jsonRes({ error: 'Upload not found' }, 404);
+        if (rec.owner !== me) return jsonRes({ error: 'Not your upload' }, 403);
+        return jsonRes({
+          ok: true, uploadId, state: rec.state, chunks: rec.chunks,
+          received: rec.received, receivedBytes: receivedBytes(rec), size: rec.size,
+        });
+      }
+
+      if (url.pathname === '/upload-complete' && request.method === 'POST') {
+        const b = (await request.json().catch(() => ({}))) as { uploadId?: unknown; sha256?: unknown };
+        const uploadId = typeof b.uploadId === 'string' ? b.uploadId : '';
+        const result = await this.enqueueWrite(async (): Promise<{ status: number; body: Record<string, unknown> }> => {
+          const rec = /^[A-Za-z0-9_-]{8,80}$/.test(uploadId)
+            ? await this.state.storage.get<UploadRecord>(`upl:${uploadId}`) : null;
+          if (!rec) return { status: 404, body: { error: 'Upload not found \\u2014 start it again' } };
+          if (rec.owner !== me) return { status: 403, body: { error: 'Not your upload' } };
+          if (rec.state === 'posted') return { status: 409, body: { error: 'This file was already sent' } };
+          const missing = rec.received.map((got, i) => (got ? -1 : i)).filter((i) => i >= 0);
+          if (missing.length) {
+            return { status: 409, body: { error: 'Upload incomplete', missing: missing.slice(0, 100), received: rec.received } };
+          }
+          // Re-verify signature on the stored first chunk (init saw a
+          // client-supplied head; the stored bytes are the truth).
+          const first = await this.state.storage.get<ArrayBuffer>(`att:${rec.ref}:0`);
+          if (!first) return { status: 409, body: { error: 'Upload incomplete', missing: [0] } };
+          const verdict = validateFileType(rec.name, rec.type, new Uint8Array(first).subarray(0, 4096));
+          if (!verdict.ok) return { status: 400, body: { error: verdict.error } };
+          const manifest = await manifestHash(rec.chunkHashes.map((h) => h || ''));
+          const claimed = typeof b.sha256 === 'string' ? b.sha256.toLowerCase() : '';
+          if (claimed && claimed !== manifest) {
+            return { status: 400, body: { error: 'File checksum mismatch \\u2014 the upload was corrupted, send it again' } };
+          }
+          rec.state = 'ready';
+          rec.sha256 = manifest;
+          rec.type = verdict.mime;
+          rec.expiresAt = Date.now() + UPLOAD_READY_TTL_MS;
+          await this.state.storage.put(`upl:${uploadId}`, rec);
+          await this.state.storage.put(`attmeta:${rec.ref}`, {
+            name: rec.name, size: rec.size, type: rec.type, ref: rec.ref,
+            chunks: rec.chunks, binary: true, uploadId: rec.id, owner: rec.owner,
+            poster: rec.poster, durationSec: rec.durationSec, sha256: manifest,
+          });
+          return { status: 200, body: { ok: true, uploadId, sha256: manifest, attachment: {
+            name: rec.name, size: rec.size, type: rec.type, ref: rec.ref,
+            chunks: rec.chunks, binary: true, uploadId: rec.id,
+            poster: rec.poster, durationSec: rec.durationSec, sha256: manifest,
+          } } };
+        });
+        if (result.status === 200) await this.armAlarm();
+        return jsonRes(result.body, result.status);
+      }
+
+      if (url.pathname === '/upload-abort' && request.method === 'POST') {
+        const b = (await request.json().catch(() => ({}))) as { uploadId?: unknown };
+        const uploadId = typeof b.uploadId === 'string' ? b.uploadId : '';
+        const rec = /^[A-Za-z0-9_-]{8,80}$/.test(uploadId)
+          ? await this.state.storage.get<UploadRecord>(`upl:${uploadId}`) : null;
+        if (!rec) return jsonRes({ ok: true, alreadyGone: true });
+        if (rec.owner !== me) return jsonRes({ error: 'Not your upload' }, 403);
+        if (rec.state === 'posted') return jsonRes({ error: 'This file was already sent' }, 409);
+        await this.deleteAttachmentData({ ref: rec.ref, chunks: rec.chunks });
+        await this.state.storage.delete(`upl:${uploadId}`);
+        this.quotaFireAndForget('release', me, uploadId, rec.size);
+        return jsonRes({ ok: true });
+      }
+
+      return jsonRes({ error: 'Unknown upload action' }, 404);
+    }
+
+    // Streaming download/playback (v1.2.63): HTTP Range over the
+    // stored chunks, so a video starts playing before it fully
+    // downloads and seeking fetches only the needed chunks. Meta
+    // (name/size/type) comes from attmeta, never from client params.
+    if (url.pathname === '/attachment-stream') {
+      const jsonRes = (body: Record<string, unknown>, status = 200) =>
+        new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (!this.isInitialized() || this.isExpired()) return jsonRes({ error: 'Chat not open' }, 404);
+      if (!this.userAllowed(request.headers.get('X-Username'))) {
+        return jsonRes({ error: 'Not a member of this chat' }, 403);
+      }
+      const ref = (url.searchParams.get('ref') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
+      if (!ref) return jsonRes({ error: 'Bad attachment ref' }, 400);
+      type AttMeta = { name: string; size: number; type: string; chunks: number };
+      const meta = await this.state.storage.get<AttMeta>(`attmeta:${ref}`);
+      if (!meta || typeof meta.size !== 'number' || typeof meta.chunks !== 'number') {
+        return jsonRes({ error: 'Attachment not found' }, 404);
+      }
+      const range = parseRange(request.headers.get('Range'), meta.size);
+      if (range === 'unsatisfiable') {
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${meta.size}`, 'Accept-Ranges': 'bytes' },
+        });
+      }
+      const start = range === 'full' ? 0 : range.start;
+      const end = range === 'full' ? meta.size - 1 : range.end;
+      const length = end - start + 1;
+      const storage = this.state.storage;
+      const chunkSize = UPLOAD_CHUNK_BYTES;
+      let cursor = start;
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          if (cursor > end) { controller.close(); return; }
+          const index = Math.floor(cursor / chunkSize);
+          const within = cursor - index * chunkSize;
+          const chunk = await storage.get<ArrayBuffer>(`att:${ref}:${index}`);
+          if (!chunk) { controller.error(new Error('attachment chunk missing')); return; }
+          const bytes = new Uint8Array(chunk);
+          const take = Math.min(bytes.byteLength - within, end - cursor + 1);
+          controller.enqueue(bytes.subarray(within, within + take));
+          cursor += take;
+        },
+      });
+      const download = url.searchParams.get('download') === '1';
+      const safeName = String(meta.name || 'file').replace(/[\u0000-\u001f\u007f"\\/]/g, '_').slice(0, 180);
+      const headers = new Headers({
+        'Content-Type': meta.type || 'application/octet-stream',
+        'Content-Length': String(length),
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'private, max-age=300',
+        'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${safeName}"`,
+      });
+      if (range !== 'full') headers.set('Content-Range', `bytes ${start}-${end}/${meta.size}`);
+      return new Response(stream, { status: range === 'full' ? 200 : 206, headers });
+    }
+
     if (url.pathname === '/attachment') {
       if (!this.isInitialized() || this.isExpired()) {
         return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
@@ -1567,7 +2179,7 @@ export class RoomDurableObject {
         return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
       }
       const ref = (url.searchParams.get('ref') || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 60);
-      const chunks = Math.min(20, Math.max(0, Number(url.searchParams.get('chunks')) || 0));
+      const chunks = Math.min(128, Math.max(0, Number(url.searchParams.get('chunks')) || 0));
       if (!ref || !chunks) return new Response(JSON.stringify({ error: 'Bad attachment ref' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       let dataUrl = '';
       for (let i = 0; i < chunks; i += 1) {
@@ -1727,6 +2339,7 @@ export class RoomDurableObject {
       } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'approval_chatlog_store_failed', error: String(err) })); }
       if (!outcome.duplicate && approvalEpoch >= this.historyEpoch) {
         this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp: Date.now(), expiresAt: this.expiresAt(), historyEpoch: approvalEpoch });
+        await this.emitBotEvent('approval.created', { approval, messageId }, approval.id);
       }
       return new Response(JSON.stringify({ approval, ...(outcome.duplicate ? { duplicate: true } : {}) }), { status: outcome.duplicate ? 200 : 201, headers: { 'Content-Type': 'application/json' } });
     }
@@ -1763,6 +2376,7 @@ export class RoomDurableObject {
       }
       await this.touchActivity();
       this.broadcast({ type: 'approval-update', approvalId, decision: result.approval.decision, version: result.approval.version || 0 });
+      await this.emitBotEvent('approval.decided', { approval: result.approval }, approvalId);
       return new Response(JSON.stringify({ approval: result.approval }), { headers: { 'Content-Type': 'application/json' } });
     }
 
@@ -1817,6 +2431,9 @@ export class RoomDurableObject {
     if (this.isInitialized()) {
       try { await this.fireDueScheduled(); } catch (err) {
         console.error(JSON.stringify({ level: 'error', event: 'scheduled_fire_failed', error: String(err) }));
+      }
+      try { await this.cleanupExpiredUploads(); } catch (err) {
+        console.error(JSON.stringify({ level: 'error', event: 'upload_cleanup_failed', error: String(err) }));
       }
     }
     if (this.persistent) { await this.armAlarm(); return; } // never self-destruct
@@ -1963,7 +2580,7 @@ export class RoomDurableObject {
         type: 'peer-left',
         participantId: session.participant.id,
         displayName: session.participant.displayName,
-        participantCount: this.sessions.size,
+        participantCount: this.participantList().length,
         expiresAt: this.expiresAt(),
       });
     }
@@ -2056,7 +2673,7 @@ export class RoomDurableObject {
         type: 'peer-left',
         participantId: session.participant.id,
         displayName: session.participant.displayName,
-        participantCount: this.sessions.size,
+        participantCount: this.participantList().length,
         expiresAt: this.expiresAt(),
       });
     }
@@ -2138,8 +2755,8 @@ export class RoomDurableObject {
             roomCode: this.roomCode,
             mode: this.mode,
             maxParticipants: maxParticipantsForMode(this.mode),
-            participantCount: this.sessions.size,
-            participants: Array.from(this.sessions.values()).map((entry) => entry.participant),
+            participantCount: this.participantList().length,
+            participants: this.participantList(),
             createdAt: this.createdAt,
             expiresAt: this.expiresAt(),
             historyEpoch: this.historyEpoch,
@@ -2237,13 +2854,16 @@ export class RoomDurableObject {
           this.sessions.delete(oldWs);
         }
         // Same account, new tab/device/reconnect (participantId is
-        // fresh per tab): the newest socket replaces the account's
-        // older sockets instead of counting as another participant.
-        // Before this, own zombie + peer filled a 1:1 room and the
-        // real user got ROOM_FULL while history loaded fine (P0,
-        // 23 Dec). Verified identity only — an anonymous joiner can
-        // never evict anyone.
-        if (verifiedUsername) {
+        // fresh per tab). In cloud (persistent) chats the account's
+        // sockets COEXIST (v1.2.64): the participant limit counts
+        // identities, not sockets, and evicting made a single real
+        // session (browser + installed PWA sharing one login) show a
+        // false "opened in another tab or device" banner on repeat.
+        // Encrypted ad-hoc rooms keep replacement: pairwise keys are
+        // per-socket there and a second socket would split delivery.
+        // Verified identity only — an anonymous joiner can never
+        // evict anyone.
+        if (verifiedUsername && !this.persistent) {
           for (const [oldWs, old] of [...this.sessions.entries()]) {
             if (oldWs === ws) continue;
             if ((old.verifiedUsername || '').toLowerCase() !== verifiedUsername.toLowerCase()) continue;
@@ -2304,13 +2924,13 @@ export class RoomDurableObject {
         await this.touchActivity();
 
         // Send current room state to newly joined participant
-        const participants = Array.from(this.sessions.values()).map((s) => s.participant);
+        const participants = this.participantList();
         this.sendTo(ws, {
           type: 'room-state',
           roomCode: this.roomCode,
           mode: this.mode,
           maxParticipants: maxParticipantsForMode(this.mode),
-          participantCount: this.sessions.size,
+          participantCount: this.participantList().length,
           participants,
           createdAt: this.createdAt,
           expiresAt: this.expiresAt(),
@@ -2325,7 +2945,7 @@ export class RoomDurableObject {
         this.broadcastExcept(ws, {
           type: 'peer-joined',
           participant,
-          participantCount: this.sessions.size,
+          participantCount: this.participantList().length,
           expiresAt: this.expiresAt(),
         });
         return true;
@@ -2516,7 +3136,8 @@ export class RoomDurableObject {
         // Stored senderName is the verified username when known, never a
         // spoofable display name, for group/channel/personal history.
         try {
-          await this.appendChatlog({
+          const plainText = this.mode === 'group' && typeof msg.plainText === 'string' && !hasTypedPollMarker(msg.plainText) && !hasTypedApprovalMarker(msg.plainText) ? msg.plainText : null;
+          const storedWs = await this.appendChatlog({
             messageId: msg.messageId,
             senderId: session.participant.id,
             senderName: session.verifiedUsername || session.participant.displayName,
@@ -2525,11 +3146,22 @@ export class RoomDurableObject {
             ciphertext: msg.ciphertext,
             // Never let a typed [[POLL: marker resurrect as a fake
             // poll card from stored history (live relay is E2E).
-            plainText: this.mode === 'group' && typeof msg.plainText === 'string' && !hasTypedPollMarker(msg.plainText) ? msg.plainText : null,
+            plainText,
             forwardedFrom: null,
             timestamp: msg.timestamp,
             storedAt: Date.now(),
           }, frameEpoch);
+          // Group fan-out stores one copy per recipient; the dedupe
+          // key collapses them into a single webhook event.
+          if (storedWs && plainText) {
+            await this.emitBotEvent('message.created', {
+              message: {
+                id: msg.messageId,
+                sender: session.verifiedUsername || session.participant.displayName,
+                text: plainText, timestamp: msg.timestamp, attachment: null,
+              },
+            }, msg.messageId);
+          }
         } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'chatlog_store_failed', error: String(err) })); }
         return true;
       }
@@ -2592,7 +3224,7 @@ export class RoomDurableObject {
             type: 'peer-left',
             participantId: session.participant.id,
             displayName: session.participant.displayName,
-            participantCount: this.sessions.size,
+            participantCount: this.participantList().length,
             expiresAt: this.expiresAt(),
           });
           try {
@@ -2645,7 +3277,7 @@ export class RoomDurableObject {
         type: 'peer-left',
         participantId: session.participant.id,
         displayName: session.participant.displayName,
-        participantCount: this.sessions.size,
+        participantCount: this.participantList().length,
         expiresAt: this.expiresAt(),
       });
     }

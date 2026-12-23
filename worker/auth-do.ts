@@ -2,7 +2,15 @@
 import { DurableObjectState, Env } from './types.ts';
 import { normalizeEmail, generateOtpCode, otpCodeHash, otpSendAllowed, nextOtpRate, sendOtpEmail, OTP_TTL_MS, OTP_MAX_TRIES, OtpPurpose, OtpRecord, OtpRateRecord } from './email-otp.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
+import { QUOTA_TOTAL_BYTES, QUOTA_DAILY_BYTES, UPLOAD_INIT_PER_HOUR } from './uploads.ts';
 import { ensureDataEpoch } from './data-epoch.ts';
+import { normalizeRoomCode, isValidRoomCode } from '../src/utils/room-code.ts';
+import {
+  BOT_EVENT_TYPES, BotEventType, BotRecord, MAX_BOTS_PER_OWNER, MAX_BOT_CONVERSATIONS,
+  appendBotAudit, botPublic, botTokenHash, claimIdempotency, completeIdempotency,
+  enqueueBotEvent, generateBotToken, generateWebhookSecret, idempotencyKey,
+  listBotAudit, processDueWebhooks, validateEventTypes, validateWebhookUrl,
+} from './bot-api.ts';
 
 function safeDecode(v: string): string { try { return decodeURIComponent(v); } catch { return v; } }
 
@@ -236,6 +244,13 @@ export class AuthDurableObject {
   private creationLimiter = new SlidingWindowRateLimiter({ windowMs: 3600_000, maxRequests: 30 });
   constructor(private state: DurableObjectState, private env?: Env) {}
 
+  /** Report-queue admins from ADMIN_USERNAMES (comma-separated). */
+  private isAdmin(username: string): boolean {
+    const list = (this.env?.ADMIN_USERNAMES || '')
+      .split(',').map((u) => u.trim().toLowerCase()).filter(Boolean);
+    return list.includes(username.toLowerCase());
+  }
+
   // Opportunistic GC: expired sessions / decayed login-fail counters /
   // old idempotency records / expired stories used to accumulate
   // forever (deleted only when the same user came back). One bounded
@@ -248,7 +263,7 @@ export class AuthDurableObject {
     const now = Date.now();
     if (now - this.gcLastAt < 3600_000) return;
     this.gcLastAt = now;
-    const prefixes = ['session:', 'loginfail:', 'idem:', 'story:', 'otp:', 'otprate:'];
+    const prefixes = ['session:', 'loginfail:', 'idem:', 'story:', 'otp:', 'otprate:', 'botidem:'];
     const prefix = prefixes[this.gcPrefixIdx++ % prefixes.length];
     try {
       const cursorKey = `meta:gc-cursor:${prefix.slice(0, -1)}`;
@@ -267,7 +282,7 @@ export class AuthDurableObject {
         } else if (prefix === 'loginfail:') {
           const f = v as unknown as LoginFail;
           if (f && f.lockedUntil <= now && now - f.lastFailAt > LOGIN_FAIL_DECAY_MS) dead.push(k);
-        } else if (prefix === 'idem:') {
+        } else if (prefix === 'idem:' || prefix === 'botidem:') {
           const createdAt = typeof v?.createdAt === 'number' ? v.createdAt : 0;
           if (createdAt && now - createdAt > 7 * 24 * 3600_000) dead.push(k);
           else if (!createdAt && stamps < 20) {
@@ -319,6 +334,9 @@ export class AuthDurableObject {
     await ensureDataEpoch(this.state.storage);
     if (request.method === 'POST') {
       const pathname = new URL(request.url).pathname;
+      // Bot token verify is read-only and runs on every bot API call:
+      // it must not serialize behind the global write queue.
+      if (pathname === '/bot-verify') return this.handleFetch(request);
       if (pathname === '/login' || pathname === '/signup') {
         const pre = await this.precomputeAuth(request, pathname);
         if (pre instanceof Response) return pre; // validation error
@@ -617,6 +635,95 @@ export class AuthDurableObject {
       }
       return json({ known: false, members: [] });
     }
+    // Attachment quota ledger (v1.2.63, internal only — room DO via
+    // binding, never routed publicly). One ledger per account:
+    // committed bytes (posted files) + reservations (open uploads)
+    // count against the total cap; reservations also count against
+    // the daily upload cap. Reserve/release/commit/refund are all
+    // idempotent by uploadId so retries and double-aborts are safe.
+    if (url.pathname === '/quota' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as { action?: unknown; username?: unknown; uploadId?: unknown; bytes?: unknown };
+      const action = typeof b.action === 'string' ? b.action : '';
+      const username = typeof b.username === 'string' ? b.username.trim().toLowerCase() : '';
+      const uploadId = typeof b.uploadId === 'string' ? b.uploadId.slice(0, 100) : '';
+      const bytes = typeof b.bytes === 'number' && Number.isFinite(b.bytes) ? Math.floor(b.bytes) : 0;
+      if (!username || !uploadId || !['reserve', 'release', 'commit', 'refund'].includes(action)) {
+        return json({ error: 'Bad quota request' }, 400);
+      }
+      type Ledger = { committed: number; day: string; dayBytes: number;
+        reservations: Record<string, { bytes: number; at: number }>;
+        refunded: string[]; initAt: number[] };
+      const key = `quota:${username}`;
+      const today = new Date().toISOString().slice(0, 10);
+      const led = (await this.state.storage.get<Ledger>(key)) || {
+        committed: 0, day: today, dayBytes: 0, reservations: {}, refunded: [], initAt: [],
+      };
+      if (led.day !== today) { led.day = today; led.dayBytes = 0; }
+      const now = Date.now();
+      // Stale reservations (upload abandoned, room DO expiry normally
+      // releases them) stop counting after 48h so quota cannot leak.
+      for (const [id, r] of Object.entries(led.reservations)) {
+        if (now - r.at > 48 * 3600_000) delete led.reservations[id];
+      }
+      led.initAt = led.initAt.filter((t) => now - t < 3600_000);
+      const reservedBytes = Object.values(led.reservations).reduce((n, r) => n + r.bytes, 0);
+      const usage = () => ({ committed: led.committed, reserved: reservedBytes,
+        totalCap: QUOTA_TOTAL_BYTES, dayBytes: led.dayBytes, dailyCap: QUOTA_DAILY_BYTES });
+      if (action === 'reserve') {
+        if (bytes <= 0) return json({ error: 'Bad quota request' }, 400);
+        const existing = led.reservations[uploadId];
+        if (existing) {
+          if (existing.bytes !== bytes) return json({ error: 'Upload id already used for a different file' }, 409);
+          await this.state.storage.put(key, led);
+          return json({ ok: true, duplicate: true, ...usage() });
+        }
+        if (led.initAt.length >= UPLOAD_INIT_PER_HOUR) {
+          return json({ error: 'Too many uploads started this hour \u2014 wait a bit and retry.' }, 429);
+        }
+        if (led.committed + reservedBytes + bytes > QUOTA_TOTAL_BYTES) {
+          return json({ error: `Storage quota full: your files use ${Math.round((led.committed + reservedBytes) / (1024 * 1024))} MB of the ${Math.round(QUOTA_TOTAL_BYTES / (1024 * 1024))} MB account limit. Delete some big files first.` }, 413);
+        }
+        if (led.dayBytes + bytes > QUOTA_DAILY_BYTES) {
+          return json({ error: `Daily upload limit reached (${Math.round(QUOTA_DAILY_BYTES / (1024 * 1024))} MB per day). Try again tomorrow.` }, 413);
+        }
+        led.reservations[uploadId] = { bytes, at: now };
+        led.dayBytes += bytes;
+        led.initAt.push(now);
+        await this.state.storage.put(key, led);
+        return json({ ok: true, ...usage(), reserved: reservedBytes + bytes });
+      }
+      if (action === 'release') {
+        const r = led.reservations[uploadId];
+        if (r) {
+          delete led.reservations[uploadId];
+          // Freed before posting: the daily budget comes back too
+          // (same-day only; a cross-midnight release must not mint
+          // budget for the new day).
+          if (new Date(r.at).toISOString().slice(0, 10) === today) {
+            led.dayBytes = Math.max(0, led.dayBytes - r.bytes);
+          }
+          await this.state.storage.put(key, led);
+        }
+        return json({ ok: true, ...usage() });
+      }
+      if (action === 'commit') {
+        const r = led.reservations[uploadId];
+        if (r) {
+          delete led.reservations[uploadId];
+          led.committed += r.bytes;
+          await this.state.storage.put(key, led);
+        }
+        return json({ ok: true, ...usage() });
+      }
+      // refund: a posted file was deleted — committed bytes come back,
+      // once per uploadId (double-delete cannot mint quota).
+      if (bytes > 0 && !led.refunded.includes(uploadId)) {
+        led.committed = Math.max(0, led.committed - bytes);
+        led.refunded = [...led.refunded.slice(-499), uploadId];
+        await this.state.storage.put(key, led);
+      }
+      return json({ ok: true, ...usage() });
+    }
     // Server personal registry + read markers (v1.2.30): personal
     // chats used to exist only in one device's localStorage, so a new
     // device showed no personal rows and unread badges never synced.
@@ -724,8 +831,13 @@ export class AuthDurableObject {
       }
       return json({ markers });
     }
+    // Bot/agent API (v1.2.62): management (session) + internal
+    // verify/audit/idempotency/event endpoints (worker/room DO only,
+    // never routed publicly). See docs/API.md.
+    const botRes = await this.handleBotRoutes(request, url, authUser);
+    if (botRes) return botRes;
     // Phase 4: profile / privacy / blocked / sessions / 2FA (token required)
-    if (url.pathname === '/profile' || url.pathname === '/sessions' || url.pathname.startsWith('/2fa') || url.pathname === '/sessions/revoke' || url.pathname === '/sessions/revoke-others' || url.pathname === '/auth/change-password' || url.pathname.startsWith('/email/')) {
+    if (url.pathname === '/profile' || url.pathname === '/sessions' || url.pathname.startsWith('/2fa') || url.pathname === '/sessions/revoke' || url.pathname === '/sessions/revoke-others' || url.pathname === '/auth/change-password' || url.pathname.startsWith('/email/') || url.pathname === '/reports' || url.pathname === '/reports/resolve') {
       const sessInfo = await authSession();
       if (!sessInfo) return json({ error: 'Login required' }, 401);
       // A re-auth request precomputed for a session that has since
@@ -734,7 +846,7 @@ export class AuthDurableObject {
       const me = sessInfo.me;
       const key = `user:${me.username.toLowerCase()}`;
       if (url.pathname === '/profile' && request.method === 'GET') {
-        return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', emojiStatus: me.emojiStatus || '', privacy: { lastSeen: me.privacy?.lastSeen || 'everyone', photo: me.privacy?.photo || 'everyone', readReceipts: me.privacy?.readReceipts !== false }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled), recoveryCodesRemaining: me.recoveryCodeHashes?.length ?? 0, email: me.email || '', emailPending: me.pendingEmail || '' } });
+        return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', emojiStatus: me.emojiStatus || '', privacy: { lastSeen: me.privacy?.lastSeen || 'everyone', photo: me.privacy?.photo || 'everyone', readReceipts: me.privacy?.readReceipts !== false }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled), recoveryCodesRemaining: me.recoveryCodeHashes?.length ?? 0, email: me.email || '', emailPending: me.pendingEmail || '', isAdmin: this.isAdmin(me.username) } });
       }
       if (url.pathname === '/profile' && request.method === 'POST') {
         const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
@@ -774,6 +886,66 @@ export class AuthDurableObject {
         if (typeof b.unblock === 'string') { const t = b.unblock.trim().toLowerCase(); me.blocked = (me.blocked || []).filter((u) => u.toLowerCase() !== t); }
         await this.state.storage.put(key, me);
         return json({ ok: true, blocked: me.blocked || [] });
+      }
+      if (url.pathname === '/reports' && request.method === 'POST') {
+        // Report flow (v1.2.69): stored for the admin queue. Block
+        // stays the immediate self-protection; a report never
+        // notifies the reported user.
+        const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+        const target = typeof b.target === 'string' ? b.target.trim() : '';
+        const reason = typeof b.reason === 'string' ? b.reason : '';
+        const detail = typeof b.detail === 'string' ? b.detail.trim().slice(0, 500) : '';
+        const roomCode = typeof b.roomCode === 'string' && /^[A-Za-z0-9_-]{4,40}$/.test(b.roomCode) ? b.roomCode : '';
+        const messageId = typeof b.messageId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(b.messageId) ? b.messageId : '';
+        if (!/^[A-Za-z0-9_]{3,24}$/.test(target)) return json({ error: 'Who are you reporting?' }, 400);
+        if (target.toLowerCase() === me.username.toLowerCase()) return json({ error: 'You cannot report yourself.' }, 400);
+        if (!['spam', 'harassment', 'inappropriate', 'scam', 'other'].includes(reason)) {
+          return json({ error: 'Pick a reason for the report.' }, 400);
+        }
+        const existing = await this.state.storage.list<Record<string, unknown>>({ prefix: 'report:', reverse: true, limit: 500 });
+        const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+        let today = 0;
+        for (const r of existing.values()) {
+          if (String(r.reporter).toLowerCase() !== me.username.toLowerCase()) continue;
+          if (typeof r.createdAt === 'number' && r.createdAt > dayAgo) today += 1;
+          if (r.status === 'open'
+            && String(r.target).toLowerCase() === target.toLowerCase()
+            && String(r.messageId || '') === messageId) {
+            return json({ ok: true, id: r.id, duplicate: true });
+          }
+        }
+        if (today >= 10) return json({ error: 'Report limit reached for today (10). Blocking still works right away.' }, 429);
+        const id = `rep-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        const record = {
+          id, reporter: me.username, target, reason, detail, roomCode, messageId,
+          status: 'open', createdAt: Date.now(),
+        };
+        await this.state.storage.put(`report:${String(record.createdAt).padStart(15, '0')}:${id}`, record);
+        return json({ ok: true, id });
+      }
+      if (url.pathname === '/reports' && request.method === 'GET') {
+        if (!this.isAdmin(me.username)) return json({ error: 'Admins only.' }, 403);
+        const all = await this.state.storage.list<Record<string, unknown>>({ prefix: 'report:', reverse: true, limit: 200 });
+        const reports = [...all.values()].sort((a, b2) =>
+          (a.status === 'open' ? 0 : 1) - (b2.status === 'open' ? 0 : 1)
+          || Number(b2.createdAt || 0) - Number(a.createdAt || 0));
+        return json({ reports });
+      }
+      if (url.pathname === '/reports/resolve' && request.method === 'POST') {
+        if (!this.isAdmin(me.username)) return json({ error: 'Admins only.' }, 403);
+        const b = (await request.json().catch(() => ({}))) as { id?: unknown; status?: unknown };
+        const id = typeof b.id === 'string' ? b.id : '';
+        const status = b.status === 'dismissed' ? 'dismissed' : 'resolved';
+        const all = await this.state.storage.list<Record<string, unknown>>({ prefix: 'report:', reverse: true, limit: 500 });
+        for (const [k, r] of all.entries()) {
+          if (r.id !== id) continue;
+          r.status = status;
+          r.resolvedBy = me.username;
+          r.resolvedAt = Date.now();
+          await this.state.storage.put(k, r);
+          return json({ ok: true, id, status });
+        }
+        return json({ error: 'Report not found.' }, 404);
       }
       if (url.pathname === '/sessions' && request.method === 'GET') {
         const all = await this.state.storage.list<{ username: string; createdAt: number; expiresAt?: number }>({ prefix: 'session:' });
@@ -1618,6 +1790,285 @@ export class AuthDurableObject {
       if (record.tries >= OTP_MAX_TRIES) await this.state.storage.delete(key);
       else await this.state.storage.put(key, record);
     });
+  }
+
+  /** Webhook delivery alarm (v1.2.62): the Auth DO alarm exists only
+   *  for bot webhook retries; first attempts are armed for "now" by
+   *  enqueueBotEvent, so delivery lands within seconds. */
+  async alarm(): Promise<void> {
+    await processDueWebhooks(this.state.storage, this.env?.WEBHOOK_FETCH ?? fetch);
+  }
+
+  private async roomRecord(roomCode: string): Promise<
+    { kind: 'group'; group: GroupRecord } | { kind: 'channel'; channel: ChannelRecord } | null> {
+    const idx = await this.state.storage.get<{ kind: 'group' | 'channel'; id: string }>(`roomidx:${roomCode}`);
+    const group = idx?.kind === 'group'
+      ? await this.state.storage.get<GroupRecord>(`group:${idx.id}`)
+      : await this.state.storage.get<GroupRecord>(`group:${roomCode}`);
+    if (group && group.roomCode === roomCode) return { kind: 'group', group };
+    const channel = idx?.kind === 'channel'
+      ? await this.state.storage.get<ChannelRecord>(`channel:${idx.id}`)
+      : await this.state.storage.get<ChannelRecord>(`channel:${roomCode}`);
+    if (channel && channel.roomCode === roomCode) return { kind: 'channel', channel };
+    return null;
+  }
+
+  /** May this bot's owner still receive events from this room?
+   *  Group/channel membership is re-checked live; personal/Saved/
+   *  ad-hoc rooms have no registry record, so the owner's approved
+   *  scope (exact room code) is the authority there. */
+  private async botMayReceive(bot: BotRecord, roomCode: string): Promise<boolean> {
+    const rec = await this.roomRecord(roomCode);
+    if (!rec) return true;
+    if (rec.kind === 'group') {
+      const g = rec.group;
+      return !isBanned(g, bot.owner) &&
+        (g.members.includes(bot.owner) || g.createdBy === bot.owner || (g.admins || []).includes(bot.owner));
+    }
+    return rec.channel.subscribers.includes(bot.owner) || rec.channel.owner === bot.owner;
+  }
+
+  private parseBotConversations(raw: unknown): { ok: true; conversations: string[] } | { ok: false; error: string } {
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_BOT_CONVERSATIONS) {
+      return { ok: false, error: `conversations must list 1-${MAX_BOT_CONVERSATIONS} conversation ids` };
+    }
+    const conversations: string[] = [];
+    for (const item of raw) {
+      if (typeof item !== 'string') return { ok: false, error: 'conversation ids must be strings' };
+      const code = normalizeRoomCode(item);
+      if (!isValidRoomCode(code)) return { ok: false, error: `Invalid conversation id: ${item.slice(0, 24)}` };
+      if (!conversations.includes(code)) conversations.push(code);
+    }
+    return { ok: true, conversations };
+  }
+
+  private async handleBotRoutes(
+    request: Request, url: URL, authUser: () => Promise<Account | null>,
+  ): Promise<Response | null> {
+    const storage = this.state.storage;
+    const path = url.pathname;
+
+    // --- Internal: token verify (worker only, read-only) ---
+    if (path === '/bot-verify' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as { token?: unknown };
+      const token = typeof b.token === 'string' ? b.token : '';
+      if (!/^vcbot_[A-Za-z0-9_-]{20,80}$/.test(token)) return json({ error: 'Invalid bot token' }, 401);
+      const botId = await storage.get<string>(`botidx:${await botTokenHash(token)}`);
+      const bot = botId ? await storage.get<BotRecord>(`bot:${botId}`) : undefined;
+      if (!bot || bot.revokedAt) return json({ error: 'Invalid bot token' }, 401);
+      const owner = await storage.get<Account>(`user:${bot.owner.toLowerCase()}`);
+      if (!owner) return json({ error: 'Invalid bot token' }, 401);
+      return json({ bot: { id: bot.id, owner: bot.owner, name: bot.name, conversations: bot.conversations } });
+    }
+    // --- Internal: audit append (worker only) ---
+    if (path === '/bot-audit' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const botId = typeof b.botId === 'string' ? b.botId : '';
+      if (!botId || !(await storage.get(`bot:${botId}`))) return json({ error: 'Unknown bot' }, 404);
+      await appendBotAudit(storage, {
+        at: Date.now(), botId,
+        action: typeof b.action === 'string' ? b.action.slice(0, 60) : 'api',
+        conversationId: typeof b.conversationId === 'string' ? b.conversationId.slice(0, 16) : undefined,
+        status: typeof b.status === 'number' ? b.status : 0,
+        detail: typeof b.detail === 'string' ? b.detail.slice(0, 120) : undefined,
+      });
+      return json({ ok: true });
+    }
+    // --- Internal: idempotency claim/complete/release (worker only) ---
+    if (path === '/bot-idem' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const botId = typeof b.botId === 'string' ? b.botId : '';
+      const scope = typeof b.scope === 'string' ? b.scope.slice(0, 120) : '';
+      const key = typeof b.key === 'string' ? b.key : '';
+      const fingerprint = typeof b.fingerprint === 'string' ? b.fingerprint : '';
+      if (!botId || !scope || key.length < 8 || key.length > 200 || !/^[0-9a-f]{64}$/.test(fingerprint)) {
+        return json({ error: 'Invalid idempotency request' }, 400);
+      }
+      const storageKey = await idempotencyKey(botId, scope, key);
+      if (b.op === 'claim') {
+        const result = await claimIdempotency(storage, storageKey, fingerprint);
+        if (result.outcome === 'replay') {
+          return json({ outcome: 'replay', httpStatus: result.record.httpStatus ?? 200, response: result.record.response });
+        }
+        return json({ outcome: result.outcome });
+      }
+      if (b.op === 'complete') {
+        await completeIdempotency(storage, storageKey, fingerprint,
+          typeof b.httpStatus === 'number' ? b.httpStatus : 200, b.response ?? null);
+        return json({ ok: true });
+      }
+      if (b.op === 'release') {
+        const existing = await storage.get<{ status?: string; fingerprint?: string }>(storageKey);
+        if (existing?.status === 'pending' && existing.fingerprint === fingerprint) {
+          await storage.delete(storageKey);
+        }
+        return json({ ok: true });
+      }
+      return json({ error: 'Unknown op' }, 400);
+    }
+    // --- Internal: room event fan-out to webhooks (room DO only) ---
+    if (path === '/bot-event' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const roomCode = typeof b.roomCode === 'string' ? normalizeRoomCode(b.roomCode) : '';
+      const type = typeof b.type === 'string' ? b.type : '';
+      if (!isValidRoomCode(roomCode) || !(BOT_EVENT_TYPES as readonly string[]).includes(type)) {
+        return json({ error: 'Invalid event' }, 400);
+      }
+      const data = (b.data && typeof b.data === 'object' && !Array.isArray(b.data))
+        ? b.data as Record<string, unknown> : {};
+      if (JSON.stringify(data).length > 16384) return json({ error: 'Event too large' }, 413);
+      // Membership verdicts are resolved before enqueue (async),
+      // then passed as a sync predicate.
+      const bots = await storage.list<BotRecord>({ prefix: 'bot:' });
+      const allowed = new Set<string>();
+      for (const bot of bots.values()) {
+        if (bot && !bot.revokedAt && bot.conversations.includes(roomCode) &&
+            await this.botMayReceive(bot, roomCode)) allowed.add(bot.id);
+      }
+      const queued = await enqueueBotEvent(storage, {
+        roomCode, type: type as BotEventType, data,
+        dedupeKey: typeof b.dedupeKey === 'string' ? b.dedupeKey.slice(0, 200) : undefined,
+      }, (bot) => allowed.has(bot.id));
+      return json({ ok: true, queued });
+    }
+    // --- Internal: resolved conversation list for one bot ---
+    if (path === '/bot-conversations' && request.method === 'GET') {
+      const botId = url.searchParams.get('botId') || '';
+      const bot = botId ? await storage.get<BotRecord>(`bot:${botId}`) : undefined;
+      if (!bot || bot.revokedAt) return json({ error: 'Unknown bot' }, 404);
+      const conversations = [];
+      for (const code of bot.conversations) {
+        const rec = await this.roomRecord(code);
+        if (rec?.kind === 'group') conversations.push({ id: code, kind: 'group', name: rec.group.name });
+        else if (rec?.kind === 'channel') conversations.push({ id: code, kind: 'channel', name: rec.channel.name });
+        else if (/^S[0-9A-F]{11}$/.test(code)) conversations.push({ id: code, kind: 'saved', name: 'Saved Messages' });
+        else if (/^P[0-9A-F]{11}$/.test(code)) conversations.push({ id: code, kind: 'personal', name: null });
+        else conversations.push({ id: code, kind: 'room', name: null });
+      }
+      return json({ conversations });
+    }
+
+    // --- Management (owner session) ---
+    const manageMatch = /^\/bots(?:\/([A-Za-z0-9_-]{4,40})(?:\/(rotate|revoke|update|audit))?)?$/.exec(path);
+    if (!manageMatch) return null;
+    const me = await authUser();
+    if (!me) return json({ error: 'Login required' }, 401);
+    const [, botId, action] = manageMatch;
+
+    if (!botId && request.method === 'GET') {
+      const bots = await storage.list<BotRecord>({ prefix: 'bot:' });
+      const mine = [...bots.values()]
+        .filter((bot) => bot && bot.owner.toLowerCase() === me.username.toLowerCase())
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .map(botPublic);
+      return json({ bots: mine });
+    }
+    if (!botId && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const name = typeof b.name === 'string' ? b.name.trim().slice(0, 60) : '';
+      if (!name) return json({ error: 'Bot name required' }, 400);
+      const conv = this.parseBotConversations(b.conversations);
+      if (!conv.ok) return json({ error: conv.error }, 400);
+      const ev = validateEventTypes(b.events);
+      if (!ev.ok) return json({ error: ev.error }, 400);
+      let webhookUrl: string | null = null;
+      if (b.webhookUrl !== undefined && b.webhookUrl !== null && b.webhookUrl !== '') {
+        const v = validateWebhookUrl(b.webhookUrl);
+        if (!v.ok) return json({ error: v.error }, 400);
+        webhookUrl = v.url;
+      }
+      const bots = await storage.list<BotRecord>({ prefix: 'bot:' });
+      const mineActive = [...bots.values()]
+        .filter((bot) => bot && !bot.revokedAt && bot.owner.toLowerCase() === me.username.toLowerCase());
+      if (mineActive.length >= MAX_BOTS_PER_OWNER) {
+        return json({ error: `At most ${MAX_BOTS_PER_OWNER} active bots per account` }, 429);
+      }
+      const token = generateBotToken();
+      const webhookSecret = webhookUrl ? generateWebhookSecret() : null;
+      const bot: BotRecord = {
+        id: `bot_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`,
+        owner: me.username, name,
+        tokenHash: await botTokenHash(token), tokenPrefix: token.slice(0, 12),
+        conversations: conv.conversations, webhookUrl, webhookSecret,
+        events: ev.events, createdAt: Date.now(), revokedAt: null,
+      };
+      await storage.put(`bot:${bot.id}`, bot);
+      await storage.put(`botidx:${bot.tokenHash}`, bot.id);
+      await appendBotAudit(storage, { at: Date.now(), botId: bot.id, action: 'bot.created', status: 201 });
+      // Plain token/secret leave the server exactly here, once.
+      return json({ bot: botPublic(bot), token, ...(webhookSecret ? { webhookSecret } : {}) }, 201);
+    }
+    if (!botId) return json({ error: 'Method not allowed' }, 405);
+
+    const bot = await storage.get<BotRecord>(`bot:${botId}`);
+    // Another owner's bot reads as absent (no existence leak).
+    if (!bot || bot.owner.toLowerCase() !== me.username.toLowerCase()) {
+      return json({ error: 'Bot not found' }, 404);
+    }
+    if (!action && request.method === 'GET') return json({ bot: botPublic(bot) });
+    if (action === 'audit' && request.method === 'GET') {
+      const limit = Number(url.searchParams.get('limit')) || 100;
+      return json({ audit: await listBotAudit(storage, bot.id, limit) });
+    }
+    if (action === 'rotate' && request.method === 'POST') {
+      if (bot.revokedAt) return json({ error: 'Bot is revoked; create a new bot' }, 409);
+      const token = generateBotToken();
+      await storage.delete(`botidx:${bot.tokenHash}`); // old token dies now
+      bot.tokenHash = await botTokenHash(token);
+      bot.tokenPrefix = token.slice(0, 12);
+      bot.rotatedAt = Date.now();
+      await storage.put(`bot:${bot.id}`, bot);
+      await storage.put(`botidx:${bot.tokenHash}`, bot.id);
+      await appendBotAudit(storage, { at: Date.now(), botId: bot.id, action: 'bot.rotated', status: 200 });
+      return json({ bot: botPublic(bot), token });
+    }
+    if (action === 'revoke' && request.method === 'POST') {
+      if (!bot.revokedAt) {
+        bot.revokedAt = Date.now();
+        await storage.put(`bot:${bot.id}`, bot);
+        await storage.delete(`botidx:${bot.tokenHash}`); // reject from this instant
+        const pending = await storage.list({ prefix: `whdel:${bot.id}:` });
+        if (pending.size) await storage.delete([...pending.keys()]);
+        await appendBotAudit(storage, { at: Date.now(), botId: bot.id, action: 'bot.revoked', status: 200 });
+      }
+      return json({ bot: botPublic(bot) });
+    }
+    if (action === 'update' && request.method === 'POST') {
+      if (bot.revokedAt) return json({ error: 'Bot is revoked; create a new bot' }, 409);
+      const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      if (typeof b.name === 'string' && b.name.trim()) bot.name = b.name.trim().slice(0, 60);
+      if (b.conversations !== undefined) {
+        const conv = this.parseBotConversations(b.conversations);
+        if (!conv.ok) return json({ error: conv.error }, 400);
+        bot.conversations = conv.conversations;
+      }
+      if (b.events !== undefined) {
+        const ev = validateEventTypes(b.events);
+        if (!ev.ok) return json({ error: ev.error }, 400);
+        bot.events = ev.events;
+      }
+      let newSecret: string | null = null;
+      if (b.webhookUrl !== undefined) {
+        if (b.webhookUrl === null || b.webhookUrl === '') {
+          bot.webhookUrl = null;
+          bot.webhookSecret = null;
+        } else {
+          const v = validateWebhookUrl(b.webhookUrl);
+          if (!v.ok) return json({ error: v.error }, 400);
+          bot.webhookUrl = v.url;
+          if (!bot.webhookSecret) { bot.webhookSecret = generateWebhookSecret(); newSecret = bot.webhookSecret; }
+        }
+      }
+      if (b.rotateWebhookSecret === true) {
+        if (!bot.webhookUrl) return json({ error: 'Set a webhookUrl first' }, 400);
+        bot.webhookSecret = generateWebhookSecret();
+        newSecret = bot.webhookSecret;
+      }
+      await storage.put(`bot:${bot.id}`, bot);
+      await appendBotAudit(storage, { at: Date.now(), botId: bot.id, action: 'bot.updated', status: 200 });
+      return json({ bot: botPublic(bot), ...(newSecret ? { webhookSecret: newSecret } : {}) });
+    }
+    return json({ error: 'Method not allowed' }, 405);
   }
 
   private async makeToken(username: string): Promise<string> {

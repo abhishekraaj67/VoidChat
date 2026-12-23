@@ -3,19 +3,19 @@ import {
   ArrowLeft, UserCircle2, Lock, MessageSquare, MonitorSmartphone,
   ShieldCheck, Globe, LogOut, Camera, ChevronRight, Mail,
 } from 'lucide-react';
-import { getProfile, updateProfile, listSessions, revokeSessions, revokeOtherSessions, setup2fa, enable2fa, disable2fa, regenerateRecoveryCodes, changePassword, requestAddEmail, confirmEmail, removeEmail, logout, Profile } from '../../services/api.ts';
+import { getProfile, updateProfile, listSessions, revokeSessions, revokeOtherSessions, setup2fa, enable2fa, disable2fa, regenerateRecoveryCodes, changePassword, requestAddEmail, confirmEmail, removeEmail, logout, listReports, resolveReport, Profile, UserReport } from '../../services/api.ts';
 import { APP_VERSION } from '../../version.ts';
 import { safeSet, purgeUserStorage } from '../../utils/storage.ts';
 import { isProfileDirty, profileDraftOf, ProfileDraft } from '../../utils/settings-dirty.ts';
 import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { applyTheme as applyThemeShared, getTheme, onThemeChange } from '../../utils/theme.ts';
 
-type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password' | 'email';
+type SettingsSection = 'menu' | 'account' | 'privacy' | 'chat' | 'sessions' | '2fa' | 'password' | 'email' | 'reports';
 
 /** Telegram Desktop style Settings modal with categorized sub-screens. */
-export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+export const SettingsPanel: React.FC<{ onClose: () => void; initialSection?: SettingsSection }> = ({ onClose, initialSection }) => {
   const trapRef = useFocusTrap<HTMLDivElement>();
-  const [section, setSection] = useState<SettingsSection>('menu');
+  const [section, setSection] = useState<SettingsSection>(initialSection || 'menu');
   const [profile, setProfile] = useState<Profile | null>(null);
   const profileRef = useRef<Profile | null>(null);
   profileRef.current = profile;
@@ -29,6 +29,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [emailInput, setEmailInput] = useState('');
   const [emailCode, setEmailCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [reports, setReports] = useState<UserReport[] | null>(null);
   const [savedCodes, setSavedCodes] = useState(false);
   const [note, setNote] = useState('');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -149,6 +150,7 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     '2fa': 'Two-step verification',
     password: 'Change password',
     email: 'Email OTP login',
+    reports: 'Report queue (admin)',
   };
 
   const menuRow = (icon: React.ReactNode, label: string, sub: string | undefined, onClick: () => void) => (
@@ -216,6 +218,10 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 {menuRow(<ShieldCheck className="w-5 h-5" />, 'Two-step verification', profile.totpEnabled ? 'On' : 'Off', () => setSection('2fa'))}
                 {menuRow(<Lock className="w-5 h-5" />, 'Change password', undefined, () => setSection('password'))}
                 {menuRow(<Mail className="w-5 h-5" />, 'Email OTP login', profile.email ? 'On' : 'Optional', () => setSection('email'))}
+                {profile.isAdmin && menuRow(<ShieldCheck className="w-5 h-5" />, 'Report queue', reports ? String(reports.filter((r) => r.status === 'open').length) : undefined, () => {
+                  setSection('reports');
+                  listReports().then(setReports).catch(() => setNote('Report queue could not load.'));
+                })}
                 <div className="w-full flex items-center gap-3.5 px-5 py-3 text-[15px] text-white">
                   <span className="text-[#8B9BAB]"><Globe className="w-5 h-5" /></span>
                   <span className="flex-1">Language</span>
@@ -342,6 +348,32 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 Change password
               </button>
               {newPw && newPw2 && newPw !== newPw2 && <p className="text-xs text-rose-400">New passwords do not match.</p>}
+              {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
+            </div>
+          ) : section === 'reports' ? (
+            <div className="p-5 space-y-3">
+              <p className="text-xs text-[#8B9BAB]">Open reports first. Resolving or dismissing never notifies the reporter or the reported user.</p>
+              {reports === null && <p className="text-sm text-[#8B9BAB]">Loading…</p>}
+              {reports !== null && reports.length === 0 && <p className="text-sm text-[#8B9BAB]">No reports. Queue is clear.</p>}
+              {(reports || []).map((r) => (
+                <div key={r.id} className="rounded-xl bg-[#242F3D] p-3 text-sm space-y-1">
+                  <div className="flex items-baseline gap-2 flex-wrap">
+                    <b>@{r.target}</b>
+                    <span className="text-xs px-1.5 py-0.5 rounded bg-[#17212B] text-[#6AB3F3]">{r.reason}</span>
+                    <span className={`text-xs ${r.status === 'open' ? 'text-amber-300' : 'text-[#8B9BAB]'}`}>{r.status}</span>
+                  </div>
+                  <p className="text-xs text-[#8B9BAB]">by @{r.reporter} · {new Date(r.createdAt).toLocaleString()}{r.roomCode ? ` · chat ${r.roomCode}` : ''}{r.messageId ? ` · message ${r.messageId}` : ''}</p>
+                  {r.detail && <p className="text-sm">{r.detail}</p>}
+                  {r.status === 'open' && (
+                    <div className="flex gap-2 pt-1">
+                      <button type="button" className="px-3 py-1 rounded-full bg-[#3390EC] text-xs font-medium cursor-pointer"
+                        onClick={() => resolveReport(r.id, 'resolved').then(() => listReports().then(setReports)).catch(() => setNote('Could not resolve — try again.'))}>Resolve</button>
+                      <button type="button" className="px-3 py-1 rounded-full bg-[#17212B] text-xs cursor-pointer"
+                        onClick={() => resolveReport(r.id, 'dismissed').then(() => listReports().then(setReports)).catch(() => setNote('Could not dismiss — try again.'))}>Dismiss</button>
+                    </div>
+                  )}
+                </div>
+              ))}
               {note && <p className="text-sm text-[#6AB3F3]">{note}</p>}
             </div>
           ) : section === 'email' ? (

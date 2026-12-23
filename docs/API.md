@@ -1,0 +1,358 @@
+# VoidChat Bot / Agent API
+
+Version 1.2.63 · Base URL: `https://voidchat.bholu12.workers.dev`
+
+A bot token lets an agent or script work inside **approved conversations
+only**. The token acts as its owner account, but every call is checked
+against the bot's approved conversation list first, and then against live
+membership / can-post / block rules — exactly like a normal user post.
+Removing the owner from a group also cuts the bot off, immediately.
+
+Conversation ids are the room codes you already see in VoidChat
+(personal, group, channel, Saved Messages, or an existing ad-hoc room).
+Cloud (stored) chats are the supported surface: encrypted ad-hoc rooms
+have no server-side plaintext, so their messages read as
+`type: "encrypted"` with `text: null` and they emit no webhooks.
+
+## Security model
+
+- Only the SHA-256 **hash** of a bot token is stored. The plain token is
+  returned **once**, at creation and at rotation. Store it in a secret
+  manager; it can never be shown again. Lost it? Rotate.
+- The webhook signing secret is also shown once (creation, first webhook
+  set, or secret rotation). It is stored server-side only so payloads can
+  be signed; it never appears in logs or later API responses.
+- **Revoke is immediate**: the token hash index is deleted, pending
+  webhook deliveries for the bot are dropped, and the next call is `401`.
+- Rate limits per bot: **120 requests/minute** overall, **30 sends/minute**
+  (text/file/approval). `429` carries `Retry-After: 60`.
+- Every bot action (API calls, scope denials, webhook delivered/failed,
+  create/rotate/revoke/update) is written to the bot's **audit log**
+  (newest 200 kept). Audit entries never contain token values or message
+  bodies.
+- At most **10 active bots** per account, **50 approved conversations**
+  per bot.
+- The same content rules as the app apply: text **2,000 characters max**,
+  files **3 MB max** with the same extension + MIME + signature checks.
+
+## Managing bots (owner session)
+
+These endpoints use your normal login (session cookie or
+`Authorization: Bearer <session token>`). Conversation ids you approve
+are verified against your own access at create/update time — you cannot
+approve a conversation you are not a member of.
+
+### Create a bot
+
+```http
+POST /api/bots
+Content-Type: application/json
+
+{
+  "name": "Manager agent",
+  "conversations": ["P0123456789A", "G0123456789B"],
+  "webhookUrl": "https://hooks.example.com/voidchat",
+  "events": ["message.created", "approval.decided"]
+}
+```
+
+`webhookUrl` and `events` are optional (`events: null`/omitted = all).
+Webhook URLs must be `https`, without credentials, and not a
+private/loopback host.
+
+```json
+201
+{
+  "bot": {
+    "id": "bot_…", "name": "Manager agent", "owner": "alice",
+    "tokenPrefix": "vcbot_…", "conversations": ["P0123456789A", "G0123456789B"],
+    "webhookUrl": "https://hooks.example.com/voidchat",
+    "webhookConfigured": true, "events": ["message.created", "approval.decided"],
+    "createdAt": 1766500000000, "revokedAt": null
+  },
+  "token": "vcbot_…",
+  "webhookSecret": "vcwhsec_…"
+}
+```
+
+`token` and `webhookSecret` appear **only in this response**.
+
+### List / get / update / rotate / revoke / audit
+
+```http
+GET  /api/bots                      -> { "bots": [ … ] }   (never any secret)
+GET  /api/bots/{id}                 -> { "bot": { … } }
+POST /api/bots/{id}/update          { "name"?, "conversations"?, "events"?,
+                                      "webhookUrl"? (null clears it),
+                                      "rotateWebhookSecret"?: true }
+                                    -> { "bot": …, "webhookSecret"? }  (secret only when newly issued)
+POST /api/bots/{id}/rotate          -> { "bot": …, "token": "vcbot_…" }  (old token dies now)
+POST /api/bots/{id}/revoke          -> { "bot": … }                     (token dies now)
+GET  /api/bots/{id}/audit?limit=100 -> { "audit": [ { "at", "action",
+                                      "conversationId"?, "status", "detail"? } ] }
+```
+
+Another account's bot reads as `404` (no existence leak).
+
+## Bot API (`/api/v1`)
+
+Authenticate every call with the bot token:
+
+```http
+Authorization: Bearer vcbot_…
+```
+
+Errors are `{ "error": { "code": "…", "message": "…" } }` — see the
+error table below.
+
+### List approved conversations
+
+```http
+GET /api/v1/conversations
+-> { "conversations": [
+     { "id": "P0123456789A", "kind": "personal", "name": null },
+     { "id": "G0123456789B", "kind": "group", "name": "Team" },
+     { "id": "S0123456789C", "kind": "saved", "name": "Saved Messages" } ] }
+```
+
+### Read messages
+
+```http
+GET /api/v1/conversations/{id}/messages?limit=50
+GET /api/v1/conversations/{id}/messages?after={messageId}&limit=50
+GET /api/v1/conversations/{id}/messages?before={messageId}&limit=50
+```
+
+Without a cursor you get the newest page. `after` (alias `cursor`) pages
+forward from a message id — the polling pattern for agents. `before`
+pages backward. `limit` is 1–200, default 50. Response:
+
+```json
+{
+  "conversationId": "P0123456789A",
+  "messages": [
+    {
+      "id": "msg-…", "conversationId": "P0123456789A", "type": "text",
+      "sender": "bob", "text": "Report ready", "timestamp": 1766500000000,
+      "edited": false, "deleted": false, "forwardedFrom": null,
+      "replyTo": null, "attachment": null,
+      "state": "received", "deliveredBy": null, "readBy": null
+    }
+  ],
+  "hasMore": true, "nextCursor": "msg-…"
+}
+```
+
+`type` is one of `text`, `file`, `voice`, `approval` (with `approvalId`),
+`poll`, `encrypted`. Deleted messages keep their id with
+`deleted: true, text: null`. For messages the **owner sent**, `state` is
+the tick state (`sent` / `delivered` / `read`) and `deliveredBy` /
+`readBy` map username → timestamp. For other people's messages receipts
+are sender-only (same rule as the app), so `state: "received"` and the
+maps are `null`.
+
+### Send a text message
+
+Sends **require** an `Idempotency-Key` header (8–200 chars, unique per
+logical send, e.g. a UUID). Replaying the same key with the same body
+returns the original response with `Idempotent-Replay: true` and posts
+nothing new — the stored message id is derived from the key, so even a
+crash mid-send cannot double-post. Same key with a different body is
+`422 idempotency_key_reuse`; a concurrent in-flight send is
+`409 idempotency_in_progress` (retry shortly). Keys are remembered for
+7 days.
+
+```http
+POST /api/v1/conversations/{id}/messages
+Idempotency-Key: 9b1d…-uuid
+{ "text": "Build green ✅", "replyToId": "msg-…" }
+
+201 { "message": { "id": "bot-…", "conversationId": "…", "sender": "alice",
+                   "text": "Build green ✅", "timestamp": 1766500000000,
+                   "attachment": null, "state": "sent", "duplicate": false } }
+```
+
+Text over 2,000 characters is `413 message_too_long` — send long reports
+as a `.md` file instead (below), exactly like the app.
+
+### Send a file
+
+Same rules as the app: 3 MB max, extension + declared MIME + file
+signature must agree (a renamed executable is rejected with the reason).
+
+```http
+POST /api/v1/conversations/{id}/files
+Idempotency-Key: 9b1d…-uuid
+{
+  "name": "report.md", "type": "text/markdown", "size": 1234,
+  "dataBase64": "IyBSZXBvcnQK…",
+  "caption": "Full report attached"
+}
+```
+
+`dataUrl` (`data:<mime>;base64,…`) is accepted instead of
+`dataBase64` + `type`. `caption` is optional, 2,000 chars max.
+Response is the same `201 { "message": { …, "attachment":
+{ "name", "size", "type" } } }` shape.
+
+### Mark delivered / read
+
+```http
+POST /api/v1/conversations/{id}/delivered   { "messageId": "msg-…" }
+POST /api/v1/conversations/{id}/read        { "messageId": "msg-…" }
+-> { "ok": true, "conversationId": "…", "messageId": "msg-…",
+     "kind": "read", "updated": 3 }
+```
+
+Cursor semantics like the app: naming the newest message covers older
+ones too. Read implies delivered. Read-receipt privacy is reciprocal —
+if the owner or the sender has read receipts off, only delivered is
+recorded.
+
+### Delivery / read state of one message
+
+```http
+GET /api/v1/conversations/{id}/messages/{messageId}/state
+-> { "conversationId": "…", "messageId": "bot-…", "sender": "alice",
+     "state": "read",
+     "deliveredBy": { "bob": 1766500001000 },
+     "readBy": { "bob": 1766500002000 } }
+```
+
+### Approval cards
+
+```http
+POST /api/v1/conversations/{id}/approvals
+Idempotency-Key: 9b1d…-uuid
+{ "title": "Deploy v2?", "detail": "Tests green", "link": "https://…" }
+201 { "approval": { "id": "appr-…", "title": "Deploy v2?", "detail": "…",
+                    "link": "…", "createdBy": "alice",
+                    "createdAt": 1766500000000, "decision": null, "version": 0 },
+      "conversationId": "…" }
+
+GET /api/v1/conversations/{id}/approvals            -> { "approvals": [ … ] }
+GET /api/v1/conversations/{id}/approvals/{approvalId}
+-> { "approval": { …, "decision": { "action": "approve", "by": "bob",
+                    "at": 1766500003000, "note": "" } }, "conversationId": "…" }
+```
+
+The card appears in chat like any approval card: someone other than the
+creator taps Approve / Reject / Request changes, first decision is
+final. Poll the GET (or use the `approval.decided` webhook) for the
+decision state.
+
+## Webhooks
+
+If a bot has a `webhookUrl`, events from its approved conversations are
+POSTed there, normally within seconds. Delivery is retried with backoff
+(5s, 30s, 2m, 10m, 1h — 6 attempts total) on any non-2xx or network
+error, then dropped and audit-logged as `webhook.failed`. Redirects are
+not followed. Respond `2xx` quickly; do slow work after responding.
+
+Event types: `message.created`, `message.edited`, `message.deleted`,
+`message.delivered`, `message.read`, `approval.created`,
+`approval.decided`.
+
+```http
+POST /your/endpoint
+Content-Type: application/json
+User-Agent: VoidChat-Webhook/1.2.62
+X-VoidChat-Event-Id: evt_…
+X-VoidChat-Event-Type: message.created
+X-VoidChat-Timestamp: 1766500000
+X-VoidChat-Signature: sha256=<hex>
+
+{
+  "id": "evt_…",
+  "type": "message.created",
+  "createdAt": 1766500000000,
+  "conversationId": "P0123456789A",
+  "data": { "message": { "id": "msg-…", "sender": "bob",
+                         "text": "Report ready", "timestamp": 1766500000000,
+                         "attachment": null } }
+}
+```
+
+Payload `data` by type:
+
+| Type | `data` |
+| --- | --- |
+| `message.created` | `{ message: { id, sender, text, timestamp, attachment, … } }` |
+| `message.edited` | `{ messageId, sender, text }` |
+| `message.deleted` | `{ messageId, sender }` |
+| `message.delivered` / `message.read` | `{ actor, updates: [{ messageId, delivered, read }] }` |
+| `approval.created` | `{ approval, messageId }` |
+| `approval.decided` | `{ approval }` (decision included) |
+
+Notes:
+
+- The **event id is stable across retries** — dedupe on it.
+- Events include messages the owner sent (from the app or this bot);
+  filter on `data.message.sender` if you only want other people.
+- Membership is re-checked at event time for groups/channels: once the
+  owner leaves or is removed, that conversation's events stop.
+- Attachment bytes are never in the payload, only name/size/type.
+
+### Verifying the signature (required)
+
+Signature = HMAC-SHA256 hex of `"<timestamp>.<raw body>"` with your
+webhook secret. Verify against the **raw** body, compare in constant
+time, and reject stale timestamps (5 minutes) to stop replays:
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+function verify(secret, timestampHeader, rawBody, signatureHeader) {
+  const ts = Number(timestampHeader);
+  if (!Number.isInteger(ts) || Math.abs(Date.now() / 1000 - ts) > 300) return false;
+  const expected = createHmac('sha256', secret)
+    .update(`${ts}.${rawBody}`).digest('hex');
+  const given = signatureHeader.replace(/^sha256=/, '');
+  return given.length === expected.length &&
+    timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+}
+```
+
+A payload whose signature does not verify must be rejected (respond
+non-2xx or just drop it) — never act on it.
+
+## Error codes
+
+Bot API (`/api/v1`) errors: `{ "error": { "code", "message" } }`.
+Management errors use the same shape from the worker gate; validation
+errors from the account service are `{ "error": "message" }`.
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 400 | `invalid_json` / `invalid_request` / `invalid_conversation` | Malformed body or id |
+| 400 | `idempotency_key_required` | Send without a valid `Idempotency-Key` |
+| 401 | `unauthorized` | Missing/invalid/revoked bot token, or no login (management) |
+| 403 | `conversation_not_approved` | Conversation is outside this bot's approved scope |
+| 403 | `not_a_member` | Owner is no longer a member of that conversation |
+| 403 | `cannot_post` | Only admins/the channel owner can post here |
+| 403 | `chat_unavailable` | Personal chat is blocked (either direction) |
+| 403 | `conversation_not_accessible` | Management: you cannot approve a conversation you cannot access |
+| 404 | `not_found` / `conversation_not_found` / `message_not_found` / `approval_not_found` / `unknown_cursor` | Named thing does not exist (in that conversation) |
+| 405 | `method_not_allowed` | Wrong HTTP method for the endpoint |
+| 409 | `idempotency_in_progress` | Same key is mid-send; retry shortly |
+| 413 | `message_too_long` | Text/caption over 2,000 characters |
+| 413 | `body_too_large` | Request body over the cap (file sends: 6 MB incl. base64) |
+| 422 | `idempotency_key_reuse` | Same key, different body |
+| 429 | `rate_limited` | Per-bot budget exhausted; see `Retry-After` |
+| 503 | `unavailable` | Transient server problem; safe to retry (same Idempotency-Key) |
+
+File validation failures are `400`/`413` with the specific reason in
+`message` (unsupported type, type mismatch, signature check, over 3 MB).
+
+## Changelog
+
+- **1.2.63** — No bot API change: bot file sends stay inline at
+  3 MB. Big files (video 50 MB / other 25 MB, chunked resumable
+  upload) are a cloud-chat app feature; see docs/UPLOADS.md.
+
+- **1.2.62** — Bot/agent API released: scoped bot tokens
+  (create/list/update/rotate/revoke/audit), `/api/v1` REST (conversations,
+  messages with cursor/after, text + file sends, mark delivered/read,
+  delivery/read state, approval cards + decision state), idempotency
+  keys on sends, HMAC-signed webhooks with stable event ids and backoff
+  retries, per-bot rate limits and audit log.

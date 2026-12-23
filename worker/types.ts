@@ -62,6 +62,11 @@ export interface Env {
   RESEND_API_KEY?: string;
   OTP_FROM_EMAIL?: string;
   OTP_FETCH?: typeof fetch; // test seam only
+  WEBHOOK_FETCH?: typeof fetch; // test seam only (bot webhook delivery)
   INACTIVITY_TIMEOUT_MS?: string;
+  // Report-queue admins (comma-separated usernames). Set as a Worker
+  // var/secret in Cloudflare; unset = reports are stored, queue is
+  // visible to nobody until an admin is configured.
+  ADMIN_USERNAMES?: string;
 }
 

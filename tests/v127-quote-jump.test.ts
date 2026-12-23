@@ -6,17 +6,17 @@ describe('v1.2.16 reply-quote / pinned jump feedback', () => {
     expect(c).toContain('page < 5');
     expect(c).toContain('Loading the original message');
     expect(c).toContain('Original message could not be found');
-    expect(c).toContain('scroll up to load more history, then tap the quote again');
+    expect(c).toContain('scroll up to load more history, then select the quote again');
     expect(c).toContain('jumpingRef');
   });
   it('pinned jump is never a silent dead click', () => {
     const r = readFileSync('src/client/pages/ChatRoomPage.tsx', 'utf8');
     expect(r).toContain('Pinned message could not be found in the loaded history');
   });
-  it('version is 1.2.60 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.60'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.60"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.60');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.60'");
+  it('version is 1.2.69 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.69'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.69"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.69');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.69'");
   });
 });

@@ -9,7 +9,7 @@
   ╚═══╝   ╚═════╝ ╚═╝╚═════╝  ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝   
 ```
 
-### **VoidChat v1.2.60**
+### **VoidChat v1.2.69**
 ### **CLOUD CHATS • GROUPS • CHANNELS • ENCRYPTED ROOMS**
 
 [![Live Deployment](https://img.shields.io/badge/Live-voidchat.bholu12.workers.dev-38BDF8?style=for-the-badge&logo=cloudflare&logoColor=white)](https://voidchat.bholu12.workers.dev)
@@ -255,6 +255,12 @@ npx cap sync android
 # Compile debug APK
 ./build-apk.ps1
 ```
+
+---
+
+## 🤖 Bot / Agent API
+
+Scoped bot tokens (approved conversations only), a REST API for messages/files/approval cards, and HMAC-signed webhooks with retries — see [`docs/API.md`](docs/API.md).
 
 ---
 

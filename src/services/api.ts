@@ -2,7 +2,7 @@
  * VoidChat Client API Service
  */
 
-import { RoomInfoResponse, RoomMode } from '../types/protocol.ts';
+import { RoomInfoResponse, RoomMode, type StoredAttachmentMeta } from '../types/protocol.ts';
 import { normalizeRoomCode } from '../utils/room-code.ts';
 import { normalizeForwardedFrom } from '../utils/message-text.ts';
 import { purgeUserStorage, safeGet, safeSet } from '../utils/storage.ts';
@@ -238,12 +238,32 @@ export function sanitizeReactions(raw: unknown): Record<string, string[]> {
   }
   return out;
 }
-export interface HistoryEntry { receipts?: ReceiptMap; messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean; isPinned?: boolean; reactions?: Record<string, string[]>; historyEpoch?: number; forwardedFrom?: string | null; replyTo?: { id: string; messageId?: string; senderName: string; snippet?: string; isFile?: boolean; fileName?: string } | null }
+export interface HistoryEntry { receipts?: ReceiptMap; messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: StoredAttachmentMeta | null; attachments?: StoredAttachmentMeta[]; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean; isPinned?: boolean; reactions?: Record<string, string[]>; historyEpoch?: number; forwardedFrom?: string | null; replyTo?: { id: string; messageId?: string; senderName: string; snippet?: string; isFile?: boolean; fileName?: string } | null }
 export interface HistoryPage { messages: HistoryEntry[]; hasMore: boolean; nextCursor: string | null; historyEpoch?: number; members?: string[]; readReceiptsOn?: boolean }
 
 /** Stored chat history (word-to-word), newest page first via cursor:
  *  pass limit for the latest page, then before=nextCursor to walk
  *  older. Without limit the server returns the full stored history. */
+export interface SearchHit { messageId: string; senderName: string; timestamp: number; snippet: string; attachmentNames: string[] }
+/** Server-side full-history + attachment search (cloud chats).
+ *  Spoiler-safe on the server; encrypted rooms reject with 400. */
+export async function searchRoomMessages(code: string, q: string): Promise<{ results: SearchHit[]; total: number }> {
+  const normalized = normalizeRoomCode(code);
+  const base = getApiBaseUrl();
+  const res = await fetchWithTimeout(`${base}/api/rooms/${normalized}/search?q=${encodeURIComponent(q)}&limit=30`, {
+    method: 'GET', credentials: 'include', headers: { ...authHeaders() },
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({})) as { error?: string };
+    throw new ApiError(data.error || 'Search failed', res.status);
+  }
+  const data = await res.json().catch(() => null) as { results?: unknown[]; total?: unknown } | null;
+  const results = (Array.isArray(data?.results) ? data.results : [])
+    .filter((r): r is SearchHit => Boolean(r) && typeof r === 'object'
+      && typeof (r as SearchHit).messageId === 'string'
+      && typeof (r as SearchHit).snippet === 'string');
+  return { results, total: isFiniteNumber(data?.total) ? data.total : results.length };
+}
 export async function getRoomHistory(code: string, opts?: { limit?: number; before?: string }): Promise<HistoryPage> {
   const normalized = normalizeRoomCode(code);
   const base = getApiBaseUrl();
@@ -527,11 +547,14 @@ export async function markChatRead(key: string, ts: number): Promise<void> {
   await apiJson('/api/read-marker', { method: 'POST', body: JSON.stringify({ key, ts }) });
 }
 /** Stored post: channel post/comment or Saved Messages note (no peer needed). */
-export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: { name: string; size: number; type: string; dataUrl: string }; isVoiceNote?: boolean; voiceDurationSec?: number; replyToId?: string }): Promise<{ duplicate: boolean; timestamp?: number }> {
-  const { messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec, replyToId } = body;
+export type PostAttachment =
+  | { name: string; size: number; type: string; dataUrl: string }
+  | { uploadId: string };
+export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: PostAttachment; attachments?: PostAttachment[]; isVoiceNote?: boolean; voiceDurationSec?: number; replyToId?: string }): Promise<{ duplicate: boolean; timestamp?: number }> {
+  const { messageId, text, timestamp, attachment, attachments, isVoiceNote, voiceDurationSec, replyToId } = body;
   const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/post`, {
     method: 'POST',
-    body: JSON.stringify({ messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec, replyToId }),
+    body: JSON.stringify({ messageId, text, timestamp, attachment, attachments, isVoiceNote, voiceDurationSec, replyToId }),
   }) as { duplicate?: unknown; timestamp?: unknown };
   return {
     duplicate: data.duplicate === true,
@@ -655,6 +678,39 @@ export async function removePersonalChat(username: string, peer: string): Promis
     }
   } catch { /* device list is a cache; server row is already gone */ }
   try { window.dispatchEvent(new CustomEvent('voidchat-personal-removed', { detail: peer.toLowerCase() })); } catch { /* non-browser */ }
+}
+
+/** Same-origin streaming URL for a binary attachment (Range playback
+ *  + download). The session cookie rides along; native uses the
+ *  production origin. */
+export function attachmentStreamUrl(roomCode: string, ref: string, download = false): string {
+  return `${getApiBaseUrl()}/api/rooms/${normalizeRoomCode(roomCode)}/attachment-stream?ref=${encodeURIComponent(ref)}${download ? '&download=1' : ''}`;
+}
+
+/** Raw fetch for chunked uploads: longer timeout than apiJson (a
+ *  1 MiB chunk on a slow link), auth headers included. Throws
+ *  ApiError with the server's message on non-2xx. */
+export async function uploadFetch(path: string, init: RequestInit, timeoutMs = 120_000): Promise<Record<string, unknown>> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(`${getApiBaseUrl()}${path}`, {
+      ...init,
+      signal: controller.signal,
+      credentials: 'include',
+      headers: { ...authHeaders(), ...(init.headers as Record<string, string> || {}) },
+    });
+  } catch {
+    throw new ApiError('Network error during upload. Check connection.');
+  } finally {
+    clearTimeout(timer);
+  }
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new ApiError(typeof data.error === 'string' ? data.error : `Upload failed (${res.status})`, res.status);
+  }
+  return data;
 }
 
 export async function getStoredAttachment(roomCode: string, ref: string, chunks: number): Promise<string> {
@@ -791,7 +847,26 @@ function invalidateApprovals(roomCode: string): void { approvalsCache.delete(nor
 
 
 /** Phase 4: profile / privacy / blocked / sessions / 2FA. */
-export interface Profile { username: string; displayName: string; bio: string; photo: string; emojiStatus: string; privacy: { lastSeen: string; photo: string; readReceipts: boolean }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number; email: string; emailPending: string }
+export interface Profile { username: string; displayName: string; bio: string; photo: string; emojiStatus: string; privacy: { lastSeen: string; photo: string; readReceipts: boolean }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number; email: string; emailPending: string; isAdmin?: boolean }
+export type ReportReason = 'spam' | 'harassment' | 'inappropriate' | 'scam' | 'other';
+export interface UserReport {
+  id: string; reporter: string; target: string; reason: ReportReason;
+  detail: string; roomCode: string; messageId: string;
+  status: 'open' | 'resolved' | 'dismissed'; createdAt: number;
+  resolvedBy?: string; resolvedAt?: number;
+}
+export async function reportUser(body: { target: string; reason: ReportReason; detail?: string; roomCode?: string; messageId?: string }): Promise<{ ok: boolean; duplicate?: boolean }> {
+  const data = await apiJson('/api/reports', { method: 'POST', body: JSON.stringify(body) });
+  return { ok: isRecord(data) && data.ok === true, duplicate: isRecord(data) && data.duplicate === true };
+}
+export async function listReports(): Promise<UserReport[]> {
+  const data = await apiJson('/api/reports');
+  const reports = isRecord(data) && Array.isArray(data.reports) ? data.reports : [];
+  return reports.filter((r): r is UserReport => isRecord(r) && typeof r.id === 'string');
+}
+export async function resolveReport(id: string, status: 'resolved' | 'dismissed'): Promise<void> {
+  await apiJson('/api/reports/resolve', { method: 'POST', body: JSON.stringify({ id, status }) });
+}
 export async function getProfile(): Promise<Profile> {
   return apiGetCoalesced('profile', async () => {
     const data = await apiJson('/api/profile');
@@ -817,6 +892,7 @@ export async function getProfile(): Promise<Profile> {
       recoveryCodesRemaining: isFiniteNumber(p.recoveryCodesRemaining) ? p.recoveryCodesRemaining : 0,
       email: typeof p.email === 'string' ? p.email : '',
       emailPending: typeof p.emailPending === 'string' ? p.emailPending : '',
+      isAdmin: p.isAdmin === true,
     };
   });
 }

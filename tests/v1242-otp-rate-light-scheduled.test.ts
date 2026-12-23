@@ -7,12 +7,12 @@ import { fakeState } from './do-fake.ts';
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
 describe('v1.2.50 OTP rate race + light scheduled text', () => {
-  it('version is 1.2.60 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.60'");
-    expect(read('package.json')).toContain('"version": "1.2.60"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.60');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.60'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.60"');
+  it('version is 1.2.69 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.69'");
+    expect(read('package.json')).toContain('"version": "1.2.69"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.69');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.69'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.69"');
   });
 
   it('parallel signups naming one email send exactly one OTP code', async () => {

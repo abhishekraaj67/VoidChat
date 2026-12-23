@@ -66,16 +66,18 @@ describe('v1.2.58 file-type validation (Top-50 P0)', () => {
     const fake = validateFileType('movie.mp4', 'video/mp4', exe);
     expect(fake.ok).toBe(false);
     if (!fake.ok) expect(fake.error).toContain('signature');
-    expect(SUPPORTED_FORMATS_LABEL).toContain('Max 3 MB');
+    expect(SUPPORTED_FORMATS_LABEL).toContain('video up to 50 MB');
   });
 
   it('client shows limit before upload and plays video/audio in chat', () => {
     const input = readFileSync('src/client/components/MessageInput.tsx', 'utf8');
-    expect(input).toContain('maximum 3 MB');
+    expect(input).toContain('maximum 3 MB in encrypted rooms');
+    expect(input).toContain('video up to 50 MB, other files up to 25 MB');
     expect(input).toContain('.mp4');
     expect(input).toContain('.md');
     expect(input).not.toContain('Unsupported file type. Allowed formats: JPG');
-    const chat = readFileSync('src/client/components/ChatArea.tsx', 'utf8');
+    // v1.2.69: previews moved to AttachmentPreview (same players).
+    const chat = readFileSync('src/client/components/AttachmentPreview.tsx', 'utf8');
     expect(chat).toContain('<video controls');
     expect(chat).toContain('<audio controls');
   });

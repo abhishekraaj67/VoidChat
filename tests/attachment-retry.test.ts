@@ -34,7 +34,7 @@ describe('stored attachment download state', () => {
     const loader = hook.slice(hook.indexOf('const loadStoredAttachment'), hook.indexOf('const retryAttachmentLoad'));
     expect(loader).not.toContain('.catch(() => undefined)');
     expect(hook).toContain('attachmentLoadFailed: true');
-    expect(hook).toContain('pendingAttachment: att');
+    expect(hook).toContain('pendingAttachments: metas');
   });
 
   it('both entry points (live frame + history) go through the loader', () => {

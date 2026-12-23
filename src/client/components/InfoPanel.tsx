@@ -61,7 +61,9 @@ const FEATURES: { title: string; items: string[] }[] = [
 
 const FAQ: { q: string; a: string }[] = [
   { q: 'Will messages deliver if the recipient is offline?', a: 'Yes. Personal, group, channel, and Saved Messages store messages, files, photos, and voice notes on the server so they are waiting when the recipient returns.' },
-  { q: 'What is the maximum file size?', a: 'Each attachment has a 3 MB limit.' },
+  { q: 'What is the maximum file size?', a: 'In cloud chats (personal, group, channel, Saved) video can be up to 50 MB and other files up to 25 MB, uploaded in resumable chunks with progress. Encrypted code rooms keep a 3 MB limit so files stay end-to-end encrypted. Each account can store 1 GB of files and upload 500 MB per day.' },
+  { q: 'Can a bot or agent use VoidChat?', a: 'Yes — the owner of an account can create a scoped bot token for approved conversations only (REST API + signed webhooks for new/edited/deleted messages, delivery/read receipts and approval decisions). The token is shown once, only its hash is stored, and revoking it stops it immediately. See docs/API.md in the repo.' },
+  { q: 'How do I send a long report?', a: 'Messages are up to 2,000 characters. Paste anything longer and tap "Send as .md file" above the message box \u2014 the full text goes as a Markdown file (exact copy, nothing cut) with a short summary caption you can edit first. It previews in chat and downloads as a .md file.' },
   { q: 'What do the ticks mean?', a: 'Clock: still sending, or queued because you are offline — it sends automatically when the connection returns, never twice. Single tick: stored on the server. Double tick: delivered to every other member\'s app. Blue double tick: read by every other member. In groups, Message info (long-press the message) shows who has delivered/read and when. Saved Messages only ever shows a single tick.' },
   { q: 'Can I turn off read receipts?', a: 'Yes — Settings, Privacy and Security, Read receipts. Like WhatsApp it works both ways: with it off, others do not see blue ticks when you read, and you do not see blue ticks on your own messages. Delivered (grey double) ticks still work.' },
   { q: 'What is the difference between private and public groups?', a: 'Private groups require an invite link to join and keep history restricted to members. Public groups appear in search Discovery and allow anyone to join. New groups are private by default — uncheck Private during creation to make a group public.' },
@@ -69,7 +71,7 @@ const FAQ: { q: string; a: string }[] = [
   { q: 'What if I forget my password?', a: 'Email-based password reset is not supported right now. While logged in, you can change your password in Settings. If 2FA is enabled, you can recover access using an unused single-use recovery code.' },
   { q: 'Do scheduled messages send if I close the tab?', a: 'In cloud chats (personal, group, channel, Saved) yes — the server holds the message and sends it at the chosen time, and you can cancel it from the list above the message box. In encrypted code rooms the queue stays on your device and sends while that chat is open.' },
   { q: 'What is a safety number?', a: 'Live encrypted sessions generate a session safety number. Comparing it with your peer over a trusted channel confirms there is no interception; VoidChat alerts you if a key changes.' },
-  { q: 'Why does search miss older messages?', a: 'In-chat search currently scans messages loaded in memory. Click "Load older" (or scroll up) to fetch earlier pages and search across them.' },
+  { q: 'How does search work?', a: 'In cloud chats, search covers the full stored history and file names on the server — select a result to jump to it. Spoiler content never matches or appears in previews. In encrypted code rooms, search stays on your device over loaded messages only; load older pages to widen it.' },
 ];
 
 const PRIVACY: string[] = [
@@ -82,9 +84,84 @@ const PRIVACY: string[] = [
   'Chat list preview: the last message of each joined cloud chat is fetched from the server (where the chat is already stored) so the list is right on every device. The server also stores which personal chats you have opened and how far you have read each chat, so personal rows and unread badges sync across your devices; a device-local preview copy is cleared on logout.',
   'Read receipts: delivered/read times are stored on the server with the message and shown only to its sender (Message info). Turning read receipts off in Settings stops your read times being recorded and hides blue ticks on your own messages.',
   'Last seen / profile photo settings in Settings are saved preferences that are not enforced yet: people in a chat with you can see when you are online in that chat, and your photo and bio are currently visible only to you.',
+  'Bot tokens: a bot acts as its owner only inside conversations the owner approved. Only the token hash is stored; the plain token and the webhook signing secret are shown once. If you set a webhook, message events from approved conversations are sent to that https endpoint, signed so the receiver can verify them. Every bot action is audit-logged for the owner.',
   'Ads & tracking: VoidChat runs zero ads and never sells user data.',];
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
+  {
+    version: '1.2.69',
+    date: '23 December 2026',
+    notes: [
+      'Report flow: any message menu now has Report \u2014 pick a reason, add detail if you like, and it lands in the admin queue without notifying the other person. Blocking still works instantly in the same menu. Admins see the queue in Settings (open reports first, Resolve/Dismiss)',
+    ],
+  },
+  {
+    version: '1.2.68',
+    date: '23 December 2026',
+    notes: [
+      'Search now covers the full history: in cloud chats it searches every stored message and file name on the server, results list under the search bar and selecting one jumps to the message. Spoiler content never matches and never shows in previews; encrypted rooms keep on-device search and say so',
+    ],
+  },
+  {
+    version: '1.2.67',
+    date: '23 December 2026',
+    notes: [
+      'Long messages collapse automatically: anything over 700 characters or 10 lines shows a preview with "Show more" \u2014 select it to read the full message, "Show less" folds it back. Short messages look exactly as before, search jumps open the match, and Markdown file previews (code blocks, tables) are untouched',
+    ],
+  },
+  {
+    version: '1.2.66',
+    date: '23 December 2026',
+    notes: [
+      'Recovery reminder: accounts with no recovery email (or an unverified one, or recovery codes running low) now see a dismissible banner on the chat list before lockout can happen \u2014 it opens the right Settings screen and snoozes for a week. Email stays optional, never forced',
+    ],
+  },
+  {
+    version: '1.2.65',
+    date: '23 December 2026',
+    notes: [
+      'Multi-file bundle: in cloud chats pick or drop up to 10 files at once \u2014 they send as ONE message with one caption, each file keeps its own preview and Download, and big files in the bundle upload resumably with one combined progress bar',
+      'Encrypted code rooms still send one file per message so files stay end-to-end encrypted; the composer says so plainly instead of silently dropping extras',
+    ],
+  },
+  {
+    version: '1.2.64',
+    date: '23 December 2026',
+    notes: [
+      'No more false "another tab or device" banner: the same account can stay connected from browser and installed app at once in cloud chats \u2014 one login no longer kicks itself out',
+      'Ticks tell the truth: a reply now marks earlier messages delivered and read, opening a chat marks them delivered, and returning to the tab stamps read \u2014 old messages stuck on a single tick correct themselves',
+      'Honest title: the app no longer calls itself "Private Encrypted Chat" \u2014 cloud chats are stored on the server (not end-to-end encrypted), encrypted code rooms are end-to-end encrypted, and the title and description now say exactly that',
+      'Videos count in the Media tab and are labelled Video/Audio instead of generic File; search shows "Searching\u2026" while history loads instead of a false empty result',
+    ],
+  },
+  {
+    version: '1.2.63',
+    date: '23 December 2026',
+    notes: [
+      'Big video: in cloud chats (personal, group, channel, Saved) video now sends up to 50 MB and other files up to 25 MB \u2014 long videos go straight in chat, no compression dance. Encrypted code rooms keep the 3 MB limit so files stay end-to-end encrypted, and the attach button shows the limit before you pick',
+      'Resumable upload: big files upload in chunks with a progress bar on the bubble \u2014 Pause, Resume and Cancel included. If the network drops, Retry (or picking the same file again) resumes from where it stopped instead of starting from zero',
+      'Streaming playback: big videos play while they download and seeking only fetches the needed part. The bubble shows a poster frame and duration before you press play, and Download still saves the exact original file',
+      'Fair limits: each account can store 1 GB of files and upload 500 MB per day; deleting a big file gives the space back. Over-limit files are refused with their real size and the real limit, never a vague error',
+    ],
+  },
+  {
+    version: '1.2.62',
+    date: '23 December 2026',
+    notes: [
+      'Bot/agent API: an account owner can create a scoped bot token for approved conversations only — list conversations, read messages (cursor/after message id), send text and files (same 3 MB and file-type rules), mark read, check delivery/read state, and send approval cards and read their decision. Sends need an Idempotency-Key, so a retry never posts twice',
+      'Webhooks: new/edited/deleted messages, delivery and read receipts, and approval decisions can be pushed to an https endpoint as HMAC-signed payloads with a stable event id for dedupe and automatic retries with backoff',
+      'Token safety: only the token hash is stored, the plain token and webhook secret are shown once at creation/rotation, revoke stops a token immediately, and every bot action lands in an audit log. Full reference: docs/API.md in the repo',
+    ],
+  },
+  {
+    version: '1.2.61',
+    date: '23 December 2026',
+    notes: [
+      'Long reports: messages stay up to 2,000 characters, but longer text is no longer cut off \u2014 paste a full report and one tap on "Send as .md file" sends the complete text as a Markdown file with a short summary caption (suggested from the first line, editable before sending)',
+      'Markdown files preview right in chat \u2014 headings, lists, tables, code blocks and links render readably, and the full filename shows before you download. Raw HTML or script inside a .md file is shown as plain text and can never run',
+      'File previews: TXT, CSV, JSON and code files preview as text, PDF gets a Preview button, and formats this browser cannot show (DOCX, XLSX, PPTX, ZIP, HEIC, MKV\u2026) now say so plainly instead of a dead card \u2014 download opens them',
+    ],
+  },
   {
     version: '1.2.60',
     date: '23 December 2026',

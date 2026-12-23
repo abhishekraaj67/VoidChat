@@ -71,7 +71,7 @@ describe('Loaded-only honesty + dead voice rows', () => {
   it('GroupInfoPanel banners loaded-only, voice plays, view-once excluded', () => {
     const panel = read('src/client/components/GroupInfoPanel.tsx');
     expect(panel).toContain('Showing loaded messages only');
-    expect(panel).toContain('No shared photos in loaded messages yet.');
+    expect(panel).toContain('No shared photos or videos in loaded messages yet.');
     expect(panel).toContain('m.isVoiceNote && !m.isViewOnce');
     expect(panel).toContain('<VoiceNotePlayer');
   });

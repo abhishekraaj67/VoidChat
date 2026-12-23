@@ -2,15 +2,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { displayParts, firstVisibleUrl } from '../../utils/message-text.ts';
 import { TimelineItem, ChatMessage } from '../../types/protocol.ts';
-import { formatTimestamp, formatFileSize } from '../../utils/format.ts';
+import { formatTimestamp, formatFileSize, formatCallDuration } from '../../utils/format.ts';
 import { MessageActionMenu } from './MessageActionMenu.tsx';
 import { VoiceNotePlayer } from './VoiceNotePlayer.tsx';
 import { PollCard } from './PollCard.tsx';
 import { ApprovalCard } from './ApprovalCard.tsx';
+import { AttachmentPreview } from './AttachmentPreview.tsx';
 import { renderFormattedMessageText } from '../../utils/textFormatter.tsx';
 import { useLongPress } from '../../hooks/useLongPress.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
 import { receiptInfoRows } from '../../utils/receipts.ts';
+import { shouldCollapse } from '../../utils/collapse.ts';
 import {
   Lock,
   ShieldCheck,
@@ -53,7 +55,9 @@ interface ChatAreaProps {
   onOpenViewOnce: (imageUrl: string, senderName: string, messageId: string) => void;
   onRetry?: (messageId: string) => void;
   onRetryAttachment?: (messageId: string) => void;
+  onControlUpload?: (messageId: string, action: 'pause' | 'resume' | 'cancel') => void;
   onBlockSender?: (senderId: string) => void;
+  onReportSender?: (senderName: string, messageId: string) => void;
   suppressEmptyState?: boolean;
   /** First history page still loading: show a loading row, never the false empty state. */
   historyLoading?: boolean;
@@ -178,7 +182,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onOpenViewOnce,
   onRetry,
   onRetryAttachment,
+  onControlUpload,
   onBlockSender,
+  onReportSender,
   suppressEmptyState,
   historyLoading,
   roomCode = '',
@@ -193,6 +199,33 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 }) => {
   const [activeActionMenuId, setActiveActionMenuId] = React.useState<string | null>(null);
   const [hoveredId, setHoveredId] = React.useState<string | null>(null);
+  // Long messages collapse automatically (v1.2.67); per-message
+  // expand state, search match auto-expands so the highlight shows.
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const collapsible = (msg: ChatMessage, node: React.ReactNode, forceExpand = false): React.ReactNode => {
+    if (!shouldCollapse(msg.text)) return node;
+    const expanded = forceExpand || expandedIds.has(msg.id);
+    return (
+      <span className="block">
+        <span className={expanded ? 'block' : 'block max-h-40 overflow-hidden relative'}>
+          {node}
+          {!expanded && <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#182533]/90 to-transparent pointer-events-none" />}
+        </span>
+        <button type="button" aria-expanded={expanded}
+          onClick={(e) => {
+            e.stopPropagation();
+            setExpandedIds((prev) => {
+              const next = new Set(prev);
+              if (next.has(msg.id)) next.delete(msg.id); else next.add(msg.id);
+              return next;
+            });
+          }}
+          className="mt-1 text-xs font-medium text-[#6AB3F3] hover:underline cursor-pointer">
+          {expanded ? 'Show less' : 'Show more'}
+        </button>
+      </span>
+    );
+  };
   // Touch path to message actions: press-and-hold any bubble (text,
   // file, voice, poll, view-once). Interactive children are ignored so
   // long-pressing Download / vote / play does not open the menu; the
@@ -343,7 +376,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       }, 1500);
     } else {
       showJumpNote(hasMoreRef.current
-        ? 'Original message is further up — scroll up to load more history, then tap the quote again.'
+        ? 'Original message is further up — scroll up to load more history, then select the quote again.'
         : 'Original message could not be found — it may have been deleted.');
     }
   };
@@ -471,6 +504,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         const isFile = Boolean(msg.attachment);
         const attachment = msg.attachment;
         const isImage = attachment?.type.startsWith('image/');
+        const fileKindLabel = isImage ? 'Photo'
+          : attachment?.type.startsWith('video/') ? 'Video'
+          : attachment?.type.startsWith('audio/') ? 'Audio' : 'File';
         const ext = attachment?.name.split('.').pop()?.toUpperCase() || 'FILE';
         const isSearchMatch = activeMatchMessageId === msg.id;
 
@@ -605,7 +641,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   />
                   {msg.text && (
                     <div className="mt-1.5 text-xs text-[#FFFFFF] [overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap">
-                      {renderSpecialText(msg, roomCode, currentUserName, searchQuery)}
+                      {collapsible(msg, renderSpecialText(msg, roomCode, currentUserName, searchQuery), isSearchMatch)}
                     </div>
                   )}
                   <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-[#8B9BAB] select-none pr-1">
@@ -622,7 +658,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   id={`chat-viewonce-${msg.id}`}
                   role={!isOwn && !msg.isViewed ? 'button' : undefined}
                   tabIndex={!isOwn && !msg.isViewed ? 0 : undefined}
-                  aria-label={!isOwn && !msg.isViewed ? 'View once photo, tap to view' : undefined}
+                  aria-label={!isOwn && !msg.isViewed ? 'View once photo, select to view' : undefined}
                   onKeyDown={(e) => {
                     if ((e.key === 'Enter' || e.key === ' ') && !isOwn && !msg.isViewed && attachment?.dataUrl) {
                       e.preventDefault();
@@ -662,14 +698,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             : 'Opened'
                           : isOwn
                           ? 'Photo sent'
-                          : 'Tap to view'}
+                          : 'Select to view'}
                       </div>
                     </div>
                   </div>
 
                   {msg.text && (
                     <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs text-[#FFFFFF] font-sans [overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap">
-                      {renderSpecialText(msg, roomCode, currentUserName, searchQuery)}
+                      {collapsible(msg, renderSpecialText(msg, roomCode, currentUserName, searchQuery), isSearchMatch)}
                     </div>
                   )}
 
@@ -695,7 +731,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       {getFileIcon(msg.pendingAttachment.name, msg.pendingAttachment.type)}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs sm:text-sm font-semibold truncate" title={msg.pendingAttachment.name}>{msg.pendingAttachment.name}</div>
+                      <div className="text-xs sm:text-sm font-semibold [overflow-wrap:anywhere]" title={msg.pendingAttachment.name}>{msg.pendingAttachment.name}</div>
                       <div className="text-[11px] text-[#8B9BAB]">{formatFileSize(msg.pendingAttachment.size)}</div>
                     </div>
                   </div>
@@ -707,7 +743,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   ) : (
                     <div className="mt-2 text-xs text-[#8B9BAB]" aria-live="polite">Loading attachment…</div>
                   )}
-                  {msg.text && <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs sm:text-sm whitespace-pre-wrap">{renderSpecialText(msg, roomCode, currentUserName, searchQuery)}</div>}
+                  {msg.text && <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs sm:text-sm whitespace-pre-wrap">{collapsible(msg, renderSpecialText(msg, roomCode, currentUserName, searchQuery), isSearchMatch)}</div>}
                   <div className="flex items-center justify-end gap-1 mt-2 text-[10px] text-[#8B9BAB] select-none">
                     <span>{formatTimestamp(msg.timestamp)}</span>
                     {isOwn && <span className="inline-flex items-center ml-0.5"><DeliveryStatus msg={msg} onRetry={onRetry} /></span>}
@@ -730,11 +766,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs sm:text-sm font-semibold text-[#FFFFFF] truncate" title={attachment.name}>
+                      <div className="text-xs sm:text-sm font-semibold text-[#FFFFFF] [overflow-wrap:anywhere]" title={attachment.name}>
                         {attachment.name}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[11px] text-[#8B9BAB]">
                         <span>{formatFileSize(attachment.size)}</span>
+                        {attachment.durationSec ? <><span>·</span><span>{formatCallDuration(attachment.durationSec)}</span></> : null}
                         <span>·</span>
                         <span className="uppercase text-[9px] px-1 py-0.2 rounded bg-[#242F3D] text-[#3390EC] border border-[#242F3D]">
                           {ext}
@@ -745,7 +782,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     {/* Download Button */}
                     <a
                       id={`download-attachment-${msg.id}`}
-                      href={attachment.dataUrl}
+                      href={attachment.streamUrl ? `${attachment.streamUrl}${attachment.streamUrl.includes('?') ? '&' : '?'}download=1` : attachment.dataUrl}
                       download={attachment.name.replace(/[\\/]/g, '_')}
                       className="px-2.5 py-1.5 rounded-lg bg-[#242F3D] hover:bg-[#2B3A4D] border border-[#3390EC]/30 hover:border-[#3390EC]/60 text-xs text-[#3390EC] flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer shadow-xs"
                       title="Download"
@@ -756,34 +793,72 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     </a>
                   </div>
 
-                  {/* Image Preview */}
-                  {isImage && (
-                    <div className="mt-2.5 rounded-lg overflow-hidden border border-[#242F3D] bg-[#0E1621] max-h-64 flex items-center justify-center">
-                      <img
-                        loading="lazy"
-                        src={attachment.dataUrl}
-                        alt={attachment.name}
-                        referrerPolicy="no-referrer"
-                        className="max-h-64 max-w-full object-contain rounded-md"
-                      />
-                    </div>
-                  )}
+                  {/* In-chat preview: image/video/audio, safe Markdown,
+                      plain-text/code, PDF open; office/archive files
+                      say plainly that they download to open. */}
+                  <AttachmentPreview attachment={attachment} />
 
-                  {/* Video / audio playback (MP4, WEBM, MP3...) */}
-                  {attachment.type.startsWith('video/') && (
-                    <video controls preload="metadata" src={attachment.dataUrl}
-                      aria-label={`Play video ${attachment.name}`}
-                      className="mt-2.5 w-full max-h-72 rounded-lg border border-[#242F3D] bg-black" />
-                  )}
-                  {attachment.type.startsWith('audio/') && (
-                    <audio controls preload="metadata" src={attachment.dataUrl}
-                      aria-label={`Play audio ${attachment.name}`} className="mt-2.5 w-full" />
+                  {/* Bundle: remaining files, same message + caption */}
+                  {(msg.attachments?.length ?? 0) > 1 && msg.attachments!.slice(1).map((extra, extraIdx) => (
+                    <div key={`${extra.name}-${extraIdx}`} className="mt-3 pt-3 border-t border-[#242F3D]">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-lg bg-[#242F3D] border border-[#242F3D] flex items-center justify-center shrink-0">
+                          {getFileIcon(extra.name, extra.type)}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs sm:text-sm font-semibold text-[#FFFFFF] [overflow-wrap:anywhere]" title={extra.name}>{extra.name}</div>
+                          <div className="mt-0.5 text-[11px] text-[#8B9BAB]">
+                            {formatFileSize(extra.size)}{extra.durationSec ? ` \u00b7 ${formatCallDuration(extra.durationSec)}` : ''}
+                          </div>
+                        </div>
+                        <a href={extra.streamUrl ? `${extra.streamUrl}${extra.streamUrl.includes('?') ? '&' : '?'}download=1` : extra.dataUrl}
+                          download={extra.name.replace(/[\\/]/g, '_')}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#242F3D] hover:bg-[#2B3A4D] border border-[#3390EC]/30 text-xs text-[#3390EC] flex items-center gap-1.5 shrink-0 cursor-pointer"
+                          title="Download" aria-label={`Download ${extra.name}`}>
+                          <Download className="w-3.5 h-3.5" />
+                          <span className="hidden md:inline">Download</span>
+                        </a>
+                      </div>
+                      <AttachmentPreview attachment={extra} />
+                    </div>
+                  ))}
+
+                  {msg.uploadProgress && msg.status !== 'sent' && msg.status !== 'delivered' && msg.status !== 'read' && (
+                    <div className="mt-2.5" aria-live="polite">
+                      <div className="h-1.5 rounded-full bg-[#242F3D] overflow-hidden" role="progressbar"
+                        aria-valuemin={0} aria-valuemax={100}
+                        aria-valuenow={msg.uploadProgress.totalBytes ? Math.round((msg.uploadProgress.sentBytes / msg.uploadProgress.totalBytes) * 100) : 0}
+                        aria-label={`Uploading ${attachment.name}`}>
+                        <div className="h-full bg-[#3390EC] transition-all"
+                          style={{ width: `${msg.uploadProgress.totalBytes ? Math.min(100, (msg.uploadProgress.sentBytes / msg.uploadProgress.totalBytes) * 100) : 0}%` }} />
+                      </div>
+                      <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[#8B9BAB]">
+                        <span>
+                          {msg.uploadProgress.state === 'paused' ? 'Paused'
+                            : msg.uploadProgress.state === 'failed' ? 'Upload failed \u2014 Retry resumes it'
+                            : 'Uploading'} {formatFileSize(msg.uploadProgress.sentBytes)} / {formatFileSize(msg.uploadProgress.totalBytes)}
+                          {msg.uploadProgress.totalBytes ? ` (${Math.round((msg.uploadProgress.sentBytes / msg.uploadProgress.totalBytes) * 100)}%)` : ''}
+                        </span>
+                        {onControlUpload && msg.uploadProgress.state === 'uploading' && (
+                          <button type="button" onClick={() => onControlUpload(msg.id, 'pause')}
+                            className="text-[#6AB3F3] hover:underline cursor-pointer">Pause</button>
+                        )}
+                        {onControlUpload && msg.uploadProgress.state === 'paused' && (
+                          <button type="button" onClick={() => onControlUpload(msg.id, 'resume')}
+                            className="text-[#6AB3F3] hover:underline cursor-pointer">Resume</button>
+                        )}
+                        {onControlUpload && (
+                          <button type="button" onClick={() => onControlUpload(msg.id, 'cancel')}
+                            className="text-rose-400 hover:underline cursor-pointer">Cancel</button>
+                        )}
+                      </div>
+                    </div>
                   )}
 
                   {/* Caption */}
                   {msg.text && (
                     <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs sm:text-sm text-[#FFFFFF] [overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap selection:bg-[#3390EC]/30">
-                      {renderSpecialText(msg, roomCode, currentUserName, searchQuery)}
+                      {collapsible(msg, renderSpecialText(msg, roomCode, currentUserName, searchQuery), isSearchMatch)}
                     </div>
                   )}
 
@@ -791,9 +866,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   <div className="mt-2.5 pt-1.5 border-t border-[#242F3D]/60 flex items-center justify-between text-[10px] text-[#8B9BAB]">
                     <span className="flex items-center gap-1">
                       {isEncrypted ? (
-                        <><Lock className="w-3 h-3 text-[#3390EC]" /><span>{isImage ? 'Encrypted photo' : 'Encrypted file'}</span></>
+                        <><Lock className="w-3 h-3 text-[#3390EC]" /><span>{`Encrypted ${fileKindLabel.toLowerCase()}`}</span></>
                       ) : (
-                        <span>{isImage ? 'Photo' : 'File'}</span>
+                        <span>{(msg.attachments?.length ?? 0) > 1 ? `${msg.attachments!.length} files` : fileKindLabel}</span>
                       )}
                     </span>
                     <div className="flex items-center gap-1">
@@ -826,7 +901,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   )}
                   {/* Message Text: word-break:normal prevents breaking short words character-by-character; overflow-wrap:anywhere safely wraps long URLs */}
                   <div className={`[overflow-wrap:anywhere] [word-break:normal] whitespace-pre-wrap selection:bg-[#3390EC]/30 font-sans ${emojiOnly ? 'text-[44px] leading-[1.15]' : ''}`}>
-                    {renderSpecialText(msg, roomCode, currentUserName, searchQuery)}
+                    {collapsible(msg, renderSpecialText(msg, roomCode, currentUserName, searchQuery), isSearchMatch)}
                   </div>
                   {(() => { const url = firstVisibleUrl(msg.text || '', msg.forwardedFrom); if (!url) return null; let host = url; try { host = new URL(url).hostname; } catch { /* keep */ }
                     return (<a href={url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
@@ -912,6 +987,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   onBlockSender={onBlockSender ? () => {
                     setActiveActionMenuId(null);
                     onBlockSender(msg.senderId);
+                  } : undefined}
+                  onReportSender={onReportSender ? () => {
+                    setActiveActionMenuId(null);
+                    onReportSender(msg.senderName, msg.id);
                   } : undefined}
                 />
               </div>

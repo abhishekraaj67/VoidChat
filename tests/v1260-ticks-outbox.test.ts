@@ -9,7 +9,7 @@ import {
   dueOutboxItems, isRetryableSendError, MAX_OUTBOX_ATTEMPTS, type OutboxItem,
 } from '../src/utils/outbox.ts';
 
-// v1.2.60: WhatsApp-style ticks + offline outbox + room-full P0 fix.
+// v1.2.69: WhatsApp-style ticks + offline outbox + room-full P0 fix.
 // Semantics: single = server stored, double = EVERY other member
 // delivered, blue = EVERY other member read. Read receipts are
 // reciprocal (off = no blue either way).
@@ -57,7 +57,7 @@ const tickOf = async (room: Room, sender: string, messageId: string, readReceipt
   return computeTickStatus({ base: 'sent', others, receipts: msg?.receipts, readReceiptsOn });
 };
 
-describe('v1.2.60 ticks: 1:1 acceptance', () => {
+describe('v1.2.69 ticks: 1:1 acceptance', () => {
   it('B offline = single, B delivered = double, B reads = blue; reload keeps state', async () => {
     const { makeRoom } = await setup();
     const room = await makeRoom('TICKROOM01', ['alice', 'bob']);
@@ -155,7 +155,7 @@ describe('v1.2.60 ticks: 1:1 acceptance', () => {
   });
 });
 
-describe('v1.2.60 offline outbox', () => {
+describe('v1.2.69 offline outbox', () => {
   const item = (over: Partial<OutboxItem> = {}): OutboxItem => ({
     id: 'msg-outbox-01', roomCode: 'ROOM1', owner: 'alice', text: 'hi',
     timestamp: 1000, attempts: 0, state: 'pending', nextRetryAt: 0, ...over,
@@ -206,8 +206,8 @@ describe('v1.2.60 offline outbox', () => {
   });
 });
 
-describe('v1.2.60 room-full P0: own sockets never fill the room', () => {
-  it('reconnect/new tab of same account replaces zombie, peer stays, live flows', async () => {
+describe('v1.2.69 room-full P0: own sockets never fill the room', () => {
+  it('reconnect/new tab of same account coexists (no false banner), peer stays, live flows', async () => {
     const { auth, alice, bob, env } = await setup();
     const room = new RoomDurableObject(fakeState().state as never, env);
     await room.fetch(req('/init', {
@@ -228,14 +228,15 @@ describe('v1.2.60 room-full P0: own sockets never fill the room', () => {
     const frames = aliceNew.sent.map((f) => JSON.parse(f) as { type: string; code?: string });
     expect(frames.some((f) => f.type === 'room-state')).toBe(true);
     expect(frames.some((f) => f.code === 'ROOM_FULL')).toBe(false);
-    // Old socket replaced with 4009 (no auto-reconnect ping-pong),
-    // bob untouched.
-    expect(aliceOld.closes.map((c) => c.code)).toContain(4009);
+    // v1.2.69: own sockets coexist in cloud chats — eviction made a
+    // single login (browser + PWA) show a false "another tab" banner.
+    // Nobody is closed; identity limit still guards the room.
+    expect(aliceOld.closes).toHaveLength(0);
     expect(bobWs.closes).toHaveLength(0);
-    // Live message reaches the new socket (and bob), not the zombie.
+    // Live message reaches both of alice's sockets (and bob).
     await post(room, 'bob', 'msg-live-0001', 'live!');
     expect(aliceNew.sent.some((f) => f.includes('msg-live-0001'))).toBe(true);
-    expect(aliceOld.sent.some((f) => f.includes('msg-live-0001'))).toBe(false);
+    expect(aliceOld.sent.some((f) => f.includes('msg-live-0001'))).toBe(true);
     void auth;
   });
 
@@ -268,11 +269,11 @@ describe('v1.2.60 room-full P0: own sockets never fill the room', () => {
   });
 });
 
-describe('v1.2.60 honest labels + version', () => {
+describe('v1.2.69 honest labels + version', () => {
   it('cloud files do not claim encryption; stored chat info is honest', () => {
     const chatArea = readFileSync('src/client/components/ChatArea.tsx', 'utf8');
     expect(chatArea).toContain("isEncrypted ? (");
-    expect(chatArea).toContain("<span>{isImage ? 'Photo' : 'File'}</span>");
+    expect(chatArea).toContain('fileKindLabel}</span>');
     const page = readFileSync('src/client/pages/ChatRoomPage.tsx', 'utf8');
     expect(page).toContain('isEncrypted={crypto.isEncrypted && !storedChat}');
     const info = readFileSync('src/client/components/GroupInfoPanel.tsx', 'utf8');
@@ -281,10 +282,10 @@ describe('v1.2.60 honest labels + version', () => {
     expect(settings).toContain('Read receipts');
   });
 
-  it('version is 1.2.60 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.60'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.60"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.60');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.60'");
+  it('version is 1.2.69 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.69'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.69"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.69');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.69'");
   });
 });

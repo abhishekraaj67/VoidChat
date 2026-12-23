@@ -10,6 +10,7 @@ import {
   MoreHorizontal,
   X,
   UserX,
+  Flag,
   Forward,
   Info,
   Check,
@@ -39,6 +40,7 @@ export interface MessageActionMenuProps {
   onDeleteForMe: () => void;
   onDeleteForEveryone?: () => void;
   onBlockSender?: () => void;
+  onReportSender?: () => void;
   onForward?: () => void;
   onEngage?: () => void;
   /** Own messages: per-member delivered/read times (v1.2.60). */
@@ -65,6 +67,7 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
   onDeleteForMe,
   onDeleteForEveryone,
   onBlockSender,
+  onReportSender,
   onForward,
   onEngage,
   sentAt,
@@ -250,6 +253,19 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
           )}
 
           {/* Block Participant (for incoming peer messages) */}
+          {!isOwn && onReportSender && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowMore(false);
+                onReportSender();
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-rose-950/40 text-rose-400 hover:text-rose-300 text-left transition-colors cursor-pointer"
+            >
+              <Flag className="w-3.5 h-3.5" />
+              <span>Report</span>
+            </button>
+          )}
           {!isOwn && onBlockSender && (
             <button
               type="button"
