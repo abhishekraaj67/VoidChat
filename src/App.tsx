@@ -243,6 +243,14 @@ export default function App() {
     return (
       <ToastProvider>
         <AuthPage onAuth={(name) => {
+          // OAuth consent (v1.2.84): login was a detour from
+          // /oauth/authorize — go straight back to approve/deny.
+          // Only same-origin authorize paths are honoured.
+          const oauthReturn = new URLSearchParams(window.location.search).get('oauth_return') || '';
+          if (oauthReturn.startsWith('/oauth/authorize?')) {
+            window.location.assign(oauthReturn);
+            return;
+          }
           newParticipantId();
           setDisplayName(name); setAuthed(true);
           const invite = safeGet('session', 'voidchat-pending-invite');

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-// v1.2.83: light-mode collapse fade. The long-message fade
+// v1.2.84: light-mode collapse fade. The long-message fade
 // (ChatArea from-[#182533]/90) and the long file-preview fade
 // (AttachmentPreview from-[#0E1621], added v1.2.77) kept their dark
 // gradient start in light mode while the bubble/preview surface
@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 const read = (f: string) => readFileSync(f, 'utf8');
 const css = read('src/index.css');
 
-describe('light collapse fade v1.2.83', () => {
+describe('light collapse fade v1.2.84', () => {
   it('both fade gradients flip light in light mode', () => {
     expect(css).toContain('html[data-theme="light"] [class~="from-[#182533]/90"]');
     expect(css).toContain('html[data-theme="light"] [class~="from-[#0E1621]"]');

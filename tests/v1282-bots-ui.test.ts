@@ -5,7 +5,7 @@ import { AuthDurableObject } from '../worker/auth-do.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 import worker from '../worker/index.ts';
 
-// v1.2.83: Bots / API management UI in Settings (create with chat
+// v1.2.84: Bots / API management UI in Settings (create with chat
 // picker + event checkboxes, one-time token modal with explicit
 // save confirmation, edit/rotate/revoke/audit, limits shown),
 // stable Developer/API docs link in Help & About, and password
@@ -13,7 +13,7 @@ import worker from '../worker/index.ts';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
-describe('v1.2.83 bots UI wiring', () => {
+describe('v1.2.84 bots UI wiring', () => {
   const bots = read('src/client/components/BotsSection.tsx');
   const settings = read('src/client/components/SettingsPanel.tsx');
   const info = read('src/client/components/InfoPanel.tsx');
@@ -71,10 +71,10 @@ describe('v1.2.83 bots UI wiring', () => {
     expect(info).toContain('https://github.com/abhishekraaj67/VoidChat/blob/main/docs/API.md');
   });
 
-  it('version is 1.2.83 everywhere it is displayed', () => {
-    expect(read('src/version.ts')).toContain('1.2.83');
-    expect(info).toContain("version: '1.2.83'");
-    expect(read('docs/API.md')).toContain('Version 1.2.83');
+  it('version is 1.2.84 everywhere it is displayed', () => {
+    expect(read('src/version.ts')).toContain('1.2.84');
+    expect(info).toContain("version: '1.2.84'");
+    expect(read('docs/API.md')).toContain('Version 1.2.84');
   });
 });
 
@@ -127,7 +127,7 @@ function harness() {
   return { call, signup, ageSessions };
 }
 
-describe('v1.2.83 bot re-auth on old sessions', () => {
+describe('v1.2.84 bot re-auth on old sessions', () => {
   it('fresh session creates without password; old session needs it for create/rotate/revoke', async () => {
     const h = harness();
     const me = await h.signup('agent');

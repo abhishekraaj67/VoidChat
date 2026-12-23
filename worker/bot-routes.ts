@@ -67,7 +67,7 @@ function stableStringify(value: unknown): string {
 /** Owner may approve a conversation for a bot only if the owner can
  *  actually access it right now (known group/channel membership, or
  *  personal/Saved allowedUsers, or an existing ad-hoc room). */
-async function ownerCanApprove(
+export async function ownerCanApprove(
   deps: BotRouteDeps, env: Env, owner: string, roomCode: string,
 ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
   const access = await deps.roomAccess(env, roomCode, owner);

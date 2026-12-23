@@ -12,6 +12,7 @@ import { roomCreationLimiter, joinAttemptLimiter, roomInfoLimiter, authLimiter, 
 import { getLinkPreview, fetchPreviewImage } from './link-preview.ts';
 import { isRoomMode, maxParticipantsForMode, RoomMode } from '../src/types/protocol.ts';
 import { handleBotApi, handleBotManagement, BotRouteDeps } from './bot-routes.ts';
+import { handleOAuth } from './oauth.ts';
 
 export { RoomDurableObject, AuthDurableObject };
 
@@ -812,6 +813,20 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const postHeaders = new Headers(postRes.headers);
       applySecurityHeaders(postHeaders, effectiveCorsOrigin);
       return new Response(postRes.body, { status: postRes.status, headers: postHeaders });
+    }
+
+    // "Connect to Muse" OAuth provider (v1.2.84): discovery,
+    // dynamic registration, consent page, token exchange. The
+    // token lands in the client's vault — no copy-paste. docs/API.md.
+    if (url.pathname.startsWith('/oauth/')
+        || url.pathname === '/.well-known/oauth-authorization-server') {
+      const oauthRes = await handleOAuth(request, url, env, {
+        accountsStub: (e) => accountsNs(e).get(accountsNs(e).idFromName('accounts')),
+        roomStub: (e, code) => roomsNs(e).get(roomsNs(e).idFromName(code)),
+        verifyAuth, roomAccess, readBodyCapped, readBinaryCapped, applySecurityHeaders,
+        corsOrigin: null, clientIp,
+      });
+      if (oauthRes) return oauthRes;
     }
 
     // Bot/agent API (v1.2.62): /api/bots* owner management and

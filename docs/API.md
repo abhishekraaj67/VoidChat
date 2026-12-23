@@ -1,6 +1,6 @@
 # VoidChat Bot / Agent API
 
-Version 1.2.83 · Base URL: `https://voidchat.bholu12.workers.dev`
+Version 1.2.84 · Base URL: `https://voidchat.bholu12.workers.dev`
 
 A bot token lets an agent or script work inside **approved conversations
 only**. The token acts as its owner account, but every call is checked
@@ -429,7 +429,79 @@ errors from the account service are `{ "error": "message" }`.
 File validation failures are `400`/`413` with the specific reason in
 `message` (unsupported type, type mismatch, signature check, over the limit).
 
+## Connect to Muse (OAuth 2.0)
+
+Copy-paste is gone: VoidChat is an OAuth 2.0 provider, so a client
+(Muse's custom connector) can receive a scoped bot token directly
+into its secure vault. The token issued is the ordinary `vcbot_…`
+token above — same scope rules, same Settings → Bots / API
+list/rotate/revoke/audit, revoke kills it immediately. There is no
+refresh token: the bot token is long-lived until revoked/rotated.
+
+Endpoints (issuer `https://voidchat.bholu12.workers.dev`):
+
+| Step | Endpoint |
+| --- | --- |
+| Discovery | `GET /.well-known/oauth-authorization-server` |
+| Dynamic client registration (RFC 7591) | `POST /oauth/register` |
+| Authorize (consent page) | `GET /oauth/authorize` |
+| Token | `POST /oauth/token` |
+
+Rules, all enforced server-side:
+
+- `response_type=code`, **PKCE `S256` mandatory** for every client,
+  **`state` mandatory** and echoed back unchanged.
+- `redirect_uri` must **exactly match** a URI registered for that
+  client (the allowlist — no prefix/wildcard). Registration accepts
+  https URIs only (http only for `localhost` dev), no fragment, no
+  credentials in the URI, max 5 URIs per client.
+- Consent requires a VoidChat login. The owner sees the client name
+  and the redirect host, names the bot, and ticks which chats the
+  bot may touch (only chats the owner is in right now; approving a
+  chat the owner cannot access is refused). Deny redirects back
+  with `error=access_denied` and the same `state`.
+- The authorization code is hash-stored, **one-time** (consumed on
+  the first exchange attempt, success or failure) and expires in
+  **5 minutes**. It is bound to owner + client + redirect_uri +
+  PKCE challenge + the approved conversations.
+- Token exchange: `grant_type=authorization_code`, `code`,
+  `client_id`, `redirect_uri` (must match), `code_verifier`.
+  Confidential clients (`client_secret_post` / `client_secret_basic`
+  at registration) must also present the secret; public clients
+  (`none`) rely on PKCE. Response:
+  `{ access_token: "vcbot_…", token_type: "Bearer", scope: "voidchat.bot", bot_id, owner }`.
+- Only scope `voidchat.bot` exists. Secrets (client secret, code,
+  bot token) are hash-stored and never logged; the bot audit log
+  records `oauth.connected` with the client id, no secret material.
+
+Muse custom-connector parameters:
+
+- `provider`: `voidchat`
+- `api_hosts`: `["voidchat.bholu12.workers.dev"]`
+- `auth_scheme`: `oauth2_code`
+- `issuer_domain`: `voidchat.bholu12.workers.dev`
+- `authorization_url`: `https://voidchat.bholu12.workers.dev/oauth/authorize`
+- `token_url`: `https://voidchat.bholu12.workers.dev/oauth/token`
+- `registration_url`: `https://voidchat.bholu12.workers.dev/oauth/register`
+- `token_endpoint_auth_method`: `none` (public client + PKCE), or
+  register as `client_secret_post` if Muse prefers a secret
+- `scopes`: `voidchat.bot`
+
+**Confirm karna hai (Muse ki taraf se):** Muse connector ka exact
+redirect URI abhi confirm nahi hai — andaza nahi lagaya gaya.
+Dynamic registration isiliye diya hai: Muse apna asal redirect URI
+register karega aur wahi exact-match allowlist ban jayega. Agar Muse
+dynamic registration use nahi karta, to uska pakka redirect URI
+milte hi ek client pehle se register karke `client_id` dena hoga —
+tab tak ye hissa confirm karna hai.
+
 ## Changelog
+
+- **1.2.84** — "Connect to Muse" OAuth 2.0 provider: discovery,
+  dynamic client registration, consent page (login + chat picker +
+  Approve/Deny), one-time 5-minute code, PKCE S256 + state
+  mandatory, exact-match redirect allowlist, token exchange returns
+  the ordinary scoped `vcbot_` token. No copy-paste into a vault.
 
 - **1.2.83** — The one-time token dialog in Settings → Bots / API
   gained an "API test message bhejo" button: while the token is

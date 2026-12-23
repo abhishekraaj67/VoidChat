@@ -89,6 +89,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.84',
+    date: '23 December 2026',
+    notes: [
+      'Connect to Muse: VoidChat is now an OAuth provider, so an agent client can receive a bot token straight into its secure vault — no copy-paste by hand. You log in, pick which chats the bot may use, and Approve or Deny on a VoidChat page; the token never shows on screen, and Settings → Bots / API can revoke it any time, which kills it immediately',
+    ],
+  },
+  {
     version: '1.2.83',
     date: '23 December 2026',
     notes: [

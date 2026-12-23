@@ -9,7 +9,8 @@ import {
   BOT_EVENT_TYPES, BotEventType, BotRecord, MAX_BOTS_PER_OWNER, MAX_BOT_CONVERSATIONS,
   appendBotAudit, botPublic, botTokenHash, claimIdempotency, completeIdempotency,
   enqueueBotEvent, generateBotToken, generateWebhookSecret, idempotencyKey,
-  listBotAudit, processDueWebhooks, validateEventTypes, validateWebhookUrl,
+  listBotAudit, processDueWebhooks, sha256Hex, timingSafeEqualStr,
+  validateEventTypes, validateWebhookUrl,
 } from './bot-api.ts';
 
 function safeDecode(v: string): string { try { return decodeURIComponent(v); } catch { return v; } }
@@ -1948,6 +1949,189 @@ export class AuthDurableObject {
         else conversations.push({ id: code, kind: 'room', name: null });
       }
       return json({ conversations });
+    }
+
+    // --- OAuth provider internals (v1.2.84, worker/oauth.ts) ---
+    // Dynamic client registration. Redirect URIs are stored exact
+    // and matched byte-for-byte at authorize time (the allowlist);
+    // https only (http only for localhost dev), no fragment, no
+    // credentials in the URI. Client secret hash-only, shown once.
+    if (path === '/oauth-register' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const clientName = typeof b.client_name === 'string' ? b.client_name.trim().slice(0, 80) : '';
+      if (!clientName) return json({ error: 'invalid_client_metadata', error_description: 'client_name required' }, 400);
+      const uris = Array.isArray(b.redirect_uris) ? b.redirect_uris : [];
+      if (!uris.length || uris.length > 5) {
+        return json({ error: 'invalid_redirect_uri', error_description: 'redirect_uris must list 1-5 URIs' }, 400);
+      }
+      const redirectUris: string[] = [];
+      for (const item of uris) {
+        if (typeof item !== 'string' || item.length > 500) {
+          return json({ error: 'invalid_redirect_uri', error_description: 'Bad redirect URI' }, 400);
+        }
+        let u: URL;
+        try { u = new URL(item); } catch {
+          return json({ error: 'invalid_redirect_uri', error_description: 'redirect_uri is not a valid URL' }, 400);
+        }
+        const localDev = u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
+        if ((u.protocol !== 'https:' && !localDev) || u.hash || u.username || u.password) {
+          return json({ error: 'invalid_redirect_uri', error_description: 'redirect_uri must be https (http only for localhost), without fragment or credentials' }, 400);
+        }
+        if (!redirectUris.includes(item)) redirectUris.push(item);
+      }
+      const method = typeof b.token_endpoint_auth_method === 'string'
+        ? b.token_endpoint_auth_method : 'none';
+      if (!['none', 'client_secret_post', 'client_secret_basic'].includes(method)) {
+        return json({ error: 'invalid_client_metadata', error_description: 'Unsupported token_endpoint_auth_method' }, 400);
+      }
+      const clients = await storage.list({ prefix: 'oauthclient:' });
+      if (clients.size >= 200) {
+        return json({ error: 'invalid_client_metadata', error_description: 'Client registry is full' }, 429);
+      }
+      const clientId = `vcclient_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
+      const secret = method === 'none' ? null : generateWebhookSecret().replace('vcwhsec_', 'vcsecret_');
+      await storage.put(`oauthclient:${clientId}`, {
+        clientId, clientName, redirectUris, tokenEndpointAuthMethod: method,
+        secretHash: secret ? await sha256Hex(`voidchat-oauth-secret:${secret}`) : null,
+        createdAt: Date.now(),
+      });
+      return json({
+        client_id: clientId, client_name: clientName, redirect_uris: redirectUris,
+        grant_types: ['authorization_code'], response_types: ['code'],
+        token_endpoint_auth_method: method,
+        ...(secret ? { client_secret: secret } : {}),
+      }, 201);
+    }
+    if (path === '/oauth-client' && request.method === 'GET') {
+      const id = url.searchParams.get('id') || '';
+      const client = id ? await storage.get<Record<string, unknown>>(`oauthclient:${id}`) : undefined;
+      if (!client) return json({ error: 'Unknown client' }, 404);
+      return json({ client: {
+        clientId: client.clientId, clientName: client.clientName,
+        redirectUris: client.redirectUris,
+        tokenEndpointAuthMethod: client.tokenEndpointAuthMethod,
+      } });
+    }
+    // Chat options for the consent page: only chats the owner is in
+    // right now (personal registry, joined groups, subscribed
+    // channels, Saved Messages). Internal only — the worker calls
+    // this after verifying the session, it is never routed publicly.
+    if (path === '/oauth-chats' && request.method === 'GET') {
+      const username = (url.searchParams.get('username') || '').toLowerCase();
+      const me = username ? await storage.get<Account>(`user:${username}`) : undefined;
+      if (!me) return json({ error: 'Unknown user' }, 404);
+      const chats: Array<{ id: string; label: string; kind: string }> = [];
+      const roomCodeFor = async (prefix: string, seed: string) =>
+        `${prefix}${(await sha256Hex(seed)).slice(0, 11).toUpperCase()}`;
+      chats.push({ id: await roomCodeFor('S', `saved:${username}`), label: 'Saved Messages', kind: 'saved' });
+      const personal = await storage.list<{ peer?: unknown }>({ prefix: `personal:${username}:`, limit: 100 });
+      for (const row of personal.values()) {
+        if (typeof row?.peer !== 'string' || !/^[A-Za-z0-9_]{3,24}$/.test(row.peer)) continue;
+        const pair = [username, row.peer.toLowerCase()].sort().join(':');
+        chats.push({ id: await roomCodeFor('P', `personal:${pair}`), label: `@${row.peer}`, kind: 'personal' });
+      }
+      const groups = await storage.list<GroupRecord>({ prefix: 'group:' });
+      for (const g of groups.values()) {
+        if (g && g.roomCode && !isBanned(g, me.username)
+          && (g.members.includes(me.username) || g.createdBy === me.username)) {
+          chats.push({ id: g.roomCode, label: g.name, kind: 'group' });
+        }
+      }
+      const channels = await storage.list<ChannelRecord>({ prefix: 'channel:' });
+      for (const c of channels.values()) {
+        if (c && c.roomCode && (c.subscribers.includes(me.username) || c.owner === me.username)) {
+          chats.push({ id: c.roomCode, label: c.name, kind: 'channel' });
+        }
+      }
+      return json({ chats: chats.slice(0, 100) });
+    }
+    // One-time authorization code: hash-stored, 5-minute expiry,
+    // bound to owner + client + redirect + PKCE challenge + the exact
+    // conversations approved on the consent page.
+    if (path === '/oauth-code-create' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const ownerName = typeof b.owner === 'string' ? b.owner : '';
+      const owner = ownerName ? await storage.get<Account>(`user:${ownerName.toLowerCase()}`) : undefined;
+      if (!owner) return json({ error: 'Unknown user' }, 404);
+      const conv = this.parseBotConversations(b.conversations);
+      if (!conv.ok) return json({ error: conv.error }, 400);
+      const code = `vccode_${crypto.randomUUID().replace(/-/g, '')}${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+      await storage.put(`oauthcode:${await sha256Hex(`voidchat-oauth-code:${code}`)}`, {
+        owner: owner.username,
+        clientId: typeof b.clientId === 'string' ? b.clientId : '',
+        redirectUri: typeof b.redirectUri === 'string' ? b.redirectUri : '',
+        codeChallenge: typeof b.codeChallenge === 'string' ? b.codeChallenge : '',
+        conversations: conv.conversations,
+        botName: typeof b.botName === 'string' ? b.botName.trim().slice(0, 60) : 'Connected bot',
+        scope: typeof b.scope === 'string' ? b.scope : 'voidchat.bot',
+        expiresAt: Date.now() + 5 * 60_000,
+      });
+      return json({ code });
+    }
+    // Code -> scoped bot token. The code record is deleted on the
+    // first exchange attempt whatever the outcome (replay and
+    // verifier brute-force both die with it); this handler runs on
+    // the global write queue, so two parallel exchanges cannot both
+    // read the record. The bot created here is an ordinary bot:
+    // Settings list/rotate/revoke/audit all apply unchanged.
+    if (path === '/oauth-token-exchange' && request.method === 'POST') {
+      const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const code = typeof b.code === 'string' ? b.code : '';
+      const invalid = (desc: string) => json({ error: 'invalid_grant', error_description: desc }, 400);
+      if (!/^vccode_[A-Za-z0-9]{20,80}$/.test(code)) return invalid('Unknown or expired code');
+      const key = `oauthcode:${await sha256Hex(`voidchat-oauth-code:${code}`)}`;
+      const record = await storage.get<{
+        owner: string; clientId: string; redirectUri: string; codeChallenge: string;
+        conversations: string[]; botName: string; scope: string; expiresAt: number;
+      }>(key);
+      await storage.delete(key); // one-time, consumed now
+      if (!record) return invalid('Unknown or expired code');
+      if (Date.now() > record.expiresAt) return invalid('Code expired; start the connect flow again');
+      const clientId = typeof b.clientId === 'string' ? b.clientId : '';
+      if (!clientId || clientId !== record.clientId) return invalid('client_id does not match the code');
+      const client = await storage.get<{ secretHash: string | null; tokenEndpointAuthMethod: string }>(
+        `oauthclient:${clientId}`);
+      if (!client) return invalid('Unknown client');
+      if (client.secretHash) {
+        const supplied = typeof b.clientSecret === 'string' ? b.clientSecret : '';
+        const suppliedHash = supplied ? await sha256Hex(`voidchat-oauth-secret:${supplied}`) : '';
+        if (!suppliedHash || !timingSafeEqualStr(suppliedHash, client.secretHash)) {
+          return json({ error: 'invalid_client', error_description: 'Bad client secret' }, 401);
+        }
+      }
+      if (typeof b.redirectUri !== 'string' || b.redirectUri !== record.redirectUri) {
+        return invalid('redirect_uri does not match the code');
+      }
+      const verifier = typeof b.codeVerifier === 'string' ? b.codeVerifier : '';
+      if (!/^[A-Za-z0-9\-._~]{43,128}$/.test(verifier)) return invalid('code_verifier required (PKCE)');
+      const digest = await crypto.subtle.digest('SHA-256', enc.encode(verifier));
+      const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      if (!timingSafeEqualStr(challenge, record.codeChallenge)) return invalid('PKCE verification failed');
+      const owner = await storage.get<Account>(`user:${record.owner.toLowerCase()}`);
+      if (!owner) return invalid('Account no longer exists');
+      const bots = await storage.list<BotRecord>({ prefix: 'bot:' });
+      const mineActive = [...bots.values()]
+        .filter((bot) => bot && !bot.revokedAt && bot.owner.toLowerCase() === owner.username.toLowerCase());
+      if (mineActive.length >= MAX_BOTS_PER_OWNER) {
+        return json({ error: 'invalid_grant', error_description: `At most ${MAX_BOTS_PER_OWNER} active bots per account; revoke one in Settings → Bots / API` }, 429);
+      }
+      const token = generateBotToken();
+      const bot: BotRecord = {
+        id: `bot_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`,
+        owner: owner.username, name: record.botName || 'Connected bot',
+        tokenHash: await botTokenHash(token), tokenPrefix: token.slice(0, 12),
+        conversations: record.conversations, webhookUrl: null, webhookSecret: null,
+        events: null, createdAt: Date.now(), revokedAt: null,
+      };
+      await storage.put(`bot:${bot.id}`, bot);
+      await storage.put(`botidx:${bot.tokenHash}`, bot.id);
+      await appendBotAudit(storage, { at: Date.now(), botId: bot.id, action: 'bot.created', status: 201, detail: 'oauth' });
+      await appendBotAudit(storage, { at: Date.now(), botId: bot.id, action: 'oauth.connected', status: 200, detail: clientId.slice(0, 40) });
+      return json({
+        access_token: token, token_type: 'Bearer', scope: record.scope,
+        bot_id: bot.id, owner: owner.username,
+      });
     }
 
     // --- Management (owner session) ---

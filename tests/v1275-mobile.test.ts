@@ -145,10 +145,10 @@ describe('mobile foundation', () => {
     expect(read('src/client/pages/JoinRoomPage.tsx')).toContain('max-h-[var(--app-height,100dvh)] overflow-y-auto');
   });
 
-  it('version is 1.2.83 everywhere it is asserted', () => {
-    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.83'");
-    expect(read('package.json')).toContain('"version": "1.2.83"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.83');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.83'");
+  it('version is 1.2.84 everywhere it is asserted', () => {
+    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.84'");
+    expect(read('package.json')).toContain('"version": "1.2.84"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.84');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.84'");
   });
 });

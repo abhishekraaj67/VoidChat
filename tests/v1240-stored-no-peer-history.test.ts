@@ -48,11 +48,11 @@ describe('v1.2.50 stored chats: no peer history, no presence noise', () => {
     expect(hook).not.toContain('${fresh.length} messages, sender names unverified');
   });
 
-  it('version is 1.2.83 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.83'");
-    expect(read('package.json')).toContain('"version": "1.2.83"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.83');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.83'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.83"');
+  it('version is 1.2.84 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.84'");
+    expect(read('package.json')).toContain('"version": "1.2.84"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.84');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.84'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.84"');
   });
 });
