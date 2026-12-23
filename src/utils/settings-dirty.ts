@@ -13,7 +13,7 @@ export interface ProfileDraft {
   displayName: string;
   bio: string;
   photo: string;
-  privacy: { lastSeen: string; photo: string };
+  privacy: { lastSeen: string; photo: string; readReceipts?: boolean };
 }
 
 export function isProfileDirty(
@@ -28,7 +28,8 @@ export function isProfileDirty(
     || baseline.bio !== current.bio
     || baseline.photo !== current.photo
     || baseline.privacy.lastSeen !== current.privacy.lastSeen
-    || baseline.privacy.photo !== current.privacy.photo;
+    || baseline.privacy.photo !== current.privacy.photo
+    || (baseline.privacy.readReceipts !== false) !== (current.privacy.readReceipts !== false);
 }
 
 /** Snapshot only the save-payload fields, detached from later edits. */
@@ -37,6 +38,6 @@ export function profileDraftOf(p: ProfileDraft): ProfileDraft {
     displayName: p.displayName,
     bio: p.bio,
     photo: p.photo,
-    privacy: { lastSeen: p.privacy.lastSeen, photo: p.privacy.photo },
+    privacy: { lastSeen: p.privacy.lastSeen, photo: p.privacy.photo, readReceipts: p.privacy.readReceipts !== false },
   };
 }

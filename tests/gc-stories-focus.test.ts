@@ -105,7 +105,7 @@ describe('stream C small fixes', () => {
     await auth.fetch(req('/profile', { token, body: { privacy: { lastSeen: 'x'.repeat(5000), photo: 'nobody' }, block: 'Alice' } }));
     await auth.fetch(req('/profile', { token, body: { block: 'alice' } }));
     const me = map.get('user:privuser') as { privacy: { lastSeen: string; photo: string }; blocked: string[] };
-    expect(me.privacy).toEqual({ lastSeen: 'everyone', photo: 'nobody' });
+    expect(me.privacy).toEqual({ lastSeen: 'everyone', photo: 'nobody', readReceipts: true });
     expect(me.blocked).toEqual(['alice']);
   });
 

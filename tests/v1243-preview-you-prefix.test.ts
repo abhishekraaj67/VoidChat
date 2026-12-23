@@ -47,8 +47,8 @@ describe('v1.2.50 preview You-prefix', () => {
   });
 
   it('version 1.2.50 synced with update log entry', () => {
-    expect(read('src/version.ts')).toContain("'1.2.59'");
-    expect(read('package.json')).toContain('"version": "1.2.59"');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.59'");
+    expect(read('src/version.ts')).toContain("'1.2.60'");
+    expect(read('package.json')).toContain('"version": "1.2.60"');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.60'");
   });
 });

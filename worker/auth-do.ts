@@ -9,7 +9,7 @@ function safeDecode(v: string): string { try { return decodeURIComponent(v); } c
 interface Account { username: string; salt: string; hash: string; createdAt: number;
   iterations?: number; lastTotpCounter?: number;
   displayName?: string; bio?: string; photo?: string; emojiStatus?: string;
-  privacy?: { lastSeen: string; photo: string }; blocked?: string[];
+  privacy?: { lastSeen: string; photo: string; readReceipts?: boolean }; blocked?: string[];
   totpSecret?: string; totpEnabled?: boolean;
   pendingTotpSecret?: string; pendingTotpExpiresAt?: number;
   recoveryCodeHashes?: string[]; recoveryCodesCreatedAt?: number;
@@ -555,7 +555,7 @@ export class AuthDurableObject {
     if (url.pathname === '/exists') {
       const u = (url.searchParams.get('u') || '').toLowerCase();
       const acc = u ? await this.state.storage.get<Account>(`user:${u}`) : null;
-      return json({ exists: Boolean(acc), blocked: acc?.blocked || [] });
+      return json({ exists: Boolean(acc), blocked: acc?.blocked || [], readReceipts: acc?.privacy?.readReceipts !== false });
     }
     // Internal only (worker/room DO via binding, never routed publicly):
     // may this user open/post in this group/channel room? `u` is the
@@ -590,6 +590,32 @@ export class AuthDurableObject {
           canPost: channel.owner === username, isAdmin: channel.owner === username });
       }
       return json({ allowed: false, canPost: false, known: false, username });
+    }
+    // Internal only (room DO via binding): member usernames of a
+    // group/channel room, the denominator for delivery/read ticks
+    // (v1.2.60). Never routed publicly; the room DO only surfaces it
+    // to verified members of that room. Banned users are excluded.
+    if (url.pathname === '/room-members') {
+      const roomCode = url.searchParams.get('roomCode') || '';
+      const idx = await this.state.storage.get<{ kind: 'group' | 'channel'; id: string }>(`roomidx:${roomCode}`);
+      const group = idx?.kind === 'group'
+        ? await this.state.storage.get<GroupRecord>(`group:${idx.id}`)
+        : await this.state.storage.get<GroupRecord>(`group:${roomCode}`);
+      if (group && group.roomCode === roomCode) {
+        const banned = new Set((group.banned || []).map((u) => u.toLowerCase()));
+        const members = [...new Set([...(group.members || []), group.createdBy, ...(group.admins || [])]
+          .map((u) => u.toLowerCase()).filter((u) => u && !banned.has(u)))].slice(0, 1000);
+        return json({ known: true, kind: 'group', members });
+      }
+      const channel = idx?.kind === 'channel'
+        ? await this.state.storage.get<ChannelRecord>(`channel:${idx.id}`)
+        : await this.state.storage.get<ChannelRecord>(`channel:${roomCode}`);
+      if (channel && channel.roomCode === roomCode) {
+        const members = [...new Set([...(channel.subscribers || []), channel.owner]
+          .map((u) => u.toLowerCase()).filter(Boolean))].slice(0, 1000);
+        return json({ known: true, kind: 'channel', members });
+      }
+      return json({ known: false, members: [] });
     }
     // Server personal registry + read markers (v1.2.30): personal
     // chats used to exist only in one device's localStorage, so a new
@@ -708,7 +734,7 @@ export class AuthDurableObject {
       const me = sessInfo.me;
       const key = `user:${me.username.toLowerCase()}`;
       if (url.pathname === '/profile' && request.method === 'GET') {
-        return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', emojiStatus: me.emojiStatus || '', privacy: me.privacy || { lastSeen: 'everyone', photo: 'everyone' }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled), recoveryCodesRemaining: me.recoveryCodeHashes?.length ?? 0, email: me.email || '', emailPending: me.pendingEmail || '' } });
+        return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', emojiStatus: me.emojiStatus || '', privacy: { lastSeen: me.privacy?.lastSeen || 'everyone', photo: me.privacy?.photo || 'everyone', readReceipts: me.privacy?.readReceipts !== false }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled), recoveryCodesRemaining: me.recoveryCodeHashes?.length ?? 0, email: me.email || '', emailPending: me.pendingEmail || '' } });
       }
       if (url.pathname === '/profile' && request.method === 'POST') {
         const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
@@ -729,6 +755,12 @@ export class AuthDurableObject {
           me.privacy = {
             lastSeen: PRIVACY.includes(pv.lastSeen as string) ? (pv.lastSeen as string) : 'everyone',
             photo: PRIVACY.includes(pv.photo as string) ? (pv.photo as string) : 'everyone',
+            // Read receipts (v1.2.60): boolean only; absent = keep the
+            // current value so an old client saving lastSeen/photo
+            // cannot silently re-enable receipts.
+            readReceipts: typeof pv.readReceipts === 'boolean'
+              ? pv.readReceipts
+              : me.privacy?.readReceipts !== false,
           };
         }
         if (typeof b.block === 'string' && /^[A-Za-z0-9_]{3,24}$/.test(b.block.trim())) {

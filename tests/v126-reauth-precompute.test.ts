@@ -25,6 +25,6 @@ describe('v1.2.16 re-auth precompute + search bar', () => {
     expect(a).toContain('snapshotIterations');
     const s = readFileSync('src/client/components/SearchBar.tsx','utf8');
     expect(s).toContain('whitespace-nowrap'); expect(s).toContain('>Load older</span>');
-    expect(readFileSync('src/version.ts','utf8')).toContain('1.2.59');
+    expect(readFileSync('src/version.ts','utf8')).toContain('1.2.60');
   });
 });

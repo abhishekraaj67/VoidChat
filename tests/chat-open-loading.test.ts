@@ -41,10 +41,10 @@ describe('chat-open loading state', () => {
     expect(page).not.toContain("status !== 'connected' || !isReadyToSend");
   });
 
-  it('version is 1.2.59 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.59'");
-    expect(read('package.json')).toContain('"version": "1.2.59"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.59');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.59'");
+  it('version is 1.2.60 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.60'");
+    expect(read('package.json')).toContain('"version": "1.2.60"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.60');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.60'");
   });
 });

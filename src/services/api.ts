@@ -6,6 +6,7 @@ import { RoomInfoResponse, RoomMode } from '../types/protocol.ts';
 import { normalizeRoomCode } from '../utils/room-code.ts';
 import { normalizeForwardedFrom } from '../utils/message-text.ts';
 import { purgeUserStorage, safeGet, safeSet } from '../utils/storage.ts';
+import { sanitizeReceipts, type ReceiptMap } from '../utils/receipts.ts';
 
 export interface CreateRoomResponse {
   roomCode: string;
@@ -237,8 +238,8 @@ export function sanitizeReactions(raw: unknown): Record<string, string[]> {
   }
   return out;
 }
-export interface HistoryEntry { messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean; isPinned?: boolean; reactions?: Record<string, string[]>; historyEpoch?: number; forwardedFrom?: string | null; replyTo?: { id: string; messageId?: string; senderName: string; snippet?: string; isFile?: boolean; fileName?: string } | null }
-export interface HistoryPage { messages: HistoryEntry[]; hasMore: boolean; nextCursor: string | null; historyEpoch?: number }
+export interface HistoryEntry { receipts?: ReceiptMap; messageId: string; senderId: string; senderName: string; plainText: string | null; timestamp: number; storedAt?: number; attachment?: { name: string; size: number; type: string; ref: string; chunks: number } | null; isVoiceNote?: boolean; voiceDurationSec?: number; isEdited?: boolean; deleted?: boolean; isPinned?: boolean; reactions?: Record<string, string[]>; historyEpoch?: number; forwardedFrom?: string | null; replyTo?: { id: string; messageId?: string; senderName: string; snippet?: string; isFile?: boolean; fileName?: string } | null }
+export interface HistoryPage { messages: HistoryEntry[]; hasMore: boolean; nextCursor: string | null; historyEpoch?: number; members?: string[]; readReceiptsOn?: boolean }
 
 /** Stored chat history (word-to-word), newest page first via cursor:
  *  pass limit for the latest page, then before=nextCursor to walk
@@ -260,7 +261,7 @@ export async function getRoomHistory(code: string, opts?: { limit?: number; befo
     const data = await res.json().catch(() => ({})) as { error?: string };
     throw new ApiError(data.error || 'Could not load chat history', res.status);
   }
-  const data = await res.json().catch(() => null) as { messages?: unknown[]; hasMore?: unknown; nextCursor?: unknown; historyEpoch?: unknown } | null;
+  const data = await res.json().catch(() => null) as { messages?: unknown[]; hasMore?: unknown; nextCursor?: unknown; historyEpoch?: unknown; members?: unknown; readReceiptsOn?: unknown } | null;
   if (!data || !Array.isArray(data.messages)) {
     throw new ApiError('History server returned an invalid response.', res.status);
   }
@@ -278,12 +279,18 @@ export async function getRoomHistory(code: string, opts?: { limit?: number; befo
       reactions: sanitizeReactions(m.reactions),
       // Tri-state preserved: string origin / null new-era / undefined legacy.
       forwardedFrom: normalizeForwardedFrom(m.forwardedFrom),
+      // Receipts ride only on own messages (server strips the rest).
+      receipts: m.receipts !== undefined ? sanitizeReceipts(m.receipts) : undefined,
     }));
   return {
     messages,
     hasMore: data.hasMore === true,
     nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
     historyEpoch: typeof data.historyEpoch === 'number' && Number.isInteger(data.historyEpoch) && data.historyEpoch >= 0 ? data.historyEpoch : undefined,
+    members: Array.isArray(data.members)
+      ? data.members.filter((u): u is string => typeof u === 'string').map((u) => u.toLowerCase()).slice(0, 1000)
+      : undefined,
+    readReceiptsOn: typeof data.readReceiptsOn === 'boolean' ? data.readReceiptsOn : undefined,
   };
 }
 
@@ -520,11 +527,25 @@ export async function markChatRead(key: string, ts: number): Promise<void> {
   await apiJson('/api/read-marker', { method: 'POST', body: JSON.stringify({ key, ts }) });
 }
 /** Stored post: channel post/comment or Saved Messages note (no peer needed). */
-export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: { name: string; size: number; type: string; dataUrl: string }; isVoiceNote?: boolean; voiceDurationSec?: number; replyToId?: string }): Promise<void> {
+export async function postStoredMessage(roomCode: string, body: { messageId: string; senderId: string; senderName: string; text: string; timestamp: number; attachment?: { name: string; size: number; type: string; dataUrl: string }; isVoiceNote?: boolean; voiceDurationSec?: number; replyToId?: string }): Promise<{ duplicate: boolean; timestamp?: number }> {
   const { messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec, replyToId } = body;
-  await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/post`, {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/post`, {
     method: 'POST',
     body: JSON.stringify({ messageId, text, timestamp, attachment, isVoiceNote, voiceDurationSec, replyToId }),
+  }) as { duplicate?: unknown; timestamp?: unknown };
+  return {
+    duplicate: data.duplicate === true,
+    timestamp: typeof data.timestamp === 'number' ? data.timestamp : undefined,
+  };
+}
+
+/** Delivery/read receipt over HTTP (v1.2.60) — fallback when the
+ *  socket is down; the WS stored-receipt frame is the fast path.
+ *  Cursor semantics: covers messageId and everything older. */
+export async function postReceipt(roomCode: string, kind: 'delivered' | 'read', messageId: string): Promise<void> {
+  await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/receipts`, {
+    method: 'POST',
+    body: JSON.stringify({ kind, messageId }),
   });
 }
 
@@ -770,7 +791,7 @@ function invalidateApprovals(roomCode: string): void { approvalsCache.delete(nor
 
 
 /** Phase 4: profile / privacy / blocked / sessions / 2FA. */
-export interface Profile { username: string; displayName: string; bio: string; photo: string; emojiStatus: string; privacy: { lastSeen: string; photo: string }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number; email: string; emailPending: string }
+export interface Profile { username: string; displayName: string; bio: string; photo: string; emojiStatus: string; privacy: { lastSeen: string; photo: string; readReceipts: boolean }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number; email: string; emailPending: string }
 export async function getProfile(): Promise<Profile> {
   return apiGetCoalesced('profile', async () => {
     const data = await apiJson('/api/profile');
@@ -788,8 +809,9 @@ export async function getProfile(): Promise<Profile> {
         ? {
             lastSeen: typeof p.privacy.lastSeen === 'string' ? p.privacy.lastSeen : 'everyone',
             photo: typeof p.privacy.photo === 'string' ? p.privacy.photo : 'everyone',
+            readReceipts: p.privacy.readReceipts !== false,
           }
-        : { lastSeen: 'everyone', photo: 'everyone' },
+        : { lastSeen: 'everyone', photo: 'everyone', readReceipts: true },
       blocked: stringArray(p.blocked),
       totpEnabled: Boolean(p.totpEnabled),
       recoveryCodesRemaining: isFiniteNumber(p.recoveryCodesRemaining) ? p.recoveryCodesRemaining : 0,

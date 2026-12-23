@@ -65,6 +65,18 @@ export type ClientMessage =
       plainText?: string;
     }
   | {
+      /** Stored-chat receipt (v1.2.60): my client received/read up to
+          this message. Server stamps the verified username + time;
+          read receipts are dropped server-side when either side has
+          them off (reciprocal privacy). */
+      type: 'stored-receipt';
+      roomCode: string;
+      senderId: string;
+      kind: 'delivered' | 'read';
+      /** Newest message id covered (receipts apply to it and older). */
+      messageId: string;
+    }
+  | {
       type: 'typing';
       roomCode: string;
       senderId: string;
@@ -91,6 +103,11 @@ export type ServerMessage =
       expiresAt: number;
       /** Clear-history generation; bigger = history was cleared. */
       historyEpoch?: number;
+      /** Stored chats: every member username (tick denominator).
+          Absent in ad-hoc rooms / when membership is unknown. */
+      members?: string[];
+      /** My read-receipt privacy as the server enforces it. */
+      readReceiptsOn?: boolean;
     }
   | {
       type: 'peer-joined';
@@ -176,6 +193,18 @@ export type ServerMessage =
       senderName: string;
       isPinned: boolean;
       reactions: Record<string, string[]>;
+      expiresAt?: number;
+    }
+  | {
+      /** Stored-chat receipts changed (v1.2.60), broadcast live so
+          ticks update without reload. One entry per message whose
+          receipts moved; sender filters to own messages. */
+      type: 'stored-receipts';
+      updates: Array<{
+        messageId: string;
+        delivered: Record<string, number>;
+        read: Record<string, number>;
+      }>;
       expiresAt?: number;
     }
   | {
@@ -269,6 +298,12 @@ export interface ChatMessage {
   deliveredBy?: string[];
   readBy?: string[];
   failedRecipientIds?: string[];
+  /** Stored-chat receipts (v1.2.60): username -> server timestamp.
+      Read implies delivered. Encrypted rooms fill the same maps from
+      pairwise acks (participant id -> ack time) for Message info. */
+  receipts?: { delivered: Record<string, number>; read: Record<string, number> };
+  /** Tick denominator: other members (usernames / participant ids). */
+  receiptOthers?: string[];
 }
 
 export type EncryptedV2Payload =

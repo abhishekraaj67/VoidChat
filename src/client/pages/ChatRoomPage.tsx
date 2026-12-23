@@ -828,6 +828,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
               username={displayName}
               chatTitle={chatTitle}
               chatKind={chatKind}
+              storedChat={storedChat}
               messages={filteredTimeline}
               peers={participants.filter((pt) => pt.id !== participantId).map((pt) => ({
                 id: pt.id,
@@ -847,7 +848,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
           <ChatArea
             timeline={filteredTimeline}
             currentUserId={participantId}
-            isEncrypted={crypto.isEncrypted}
+            isEncrypted={crypto.isEncrypted && !storedChat}
             peerTyping={peerTyping}
             searchQuery={searchQuery}
             activeMatchMessageId={activeMatchMessageId}
@@ -871,6 +872,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             hasMoreHistory={hasMoreHistory}
             loadingOlderHistory={loadingOlderHistory}
             onLoadOlder={loadOlderHistory}
+            participantNames={Object.fromEntries(participants.map((pt) => [pt.id, pt.displayName]))}
           />
 
           {forwardNote && !forwardMsg && <p role="status" className="px-4 py-1 text-xs text-[#6AB3F3] bg-[#17212B]">{forwardNote}</p>}

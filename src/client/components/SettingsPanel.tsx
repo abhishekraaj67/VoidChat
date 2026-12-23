@@ -262,7 +262,20 @@ export const SettingsPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   </select>
                 </label>
               </div>
-              <p className="text-xs text-[#8B9BAB]">Saved preference — not enforced yet. People in a chat with you can still see when you are online in that chat. Your photo and bio are currently visible only to you.</p>
+              <label className="flex items-start justify-between gap-3 cursor-pointer">
+                <span>
+                  <span className="block text-sm text-white">Read receipts</span>
+                  <span className="block text-xs text-[#8B9BAB] mt-0.5">Blue ticks when you read a message. Turn off and you also stop seeing blue ticks on your own messages (WhatsApp rule). Delivered ticks still work.</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={profile.privacy.readReceipts}
+                  onChange={(e) => editProfile({ ...profile, privacy: { ...profile.privacy, readReceipts: e.target.checked } })}
+                  className="mt-1 w-5 h-5 accent-[#3390EC] cursor-pointer shrink-0"
+                  aria-label="Read receipts"
+                />
+              </label>
+              <p className="text-xs text-[#8B9BAB]">Last seen / profile photo above are saved preferences — not enforced yet. People in a chat with you can still see when you are online in that chat. Your photo and bio are currently visible only to you.</p>
               <button type="button" onClick={save} disabled={saving} className="w-full bg-[#3390EC] hover:brightness-95 rounded-xl py-2.5 text-sm font-medium cursor-pointer disabled:opacity-60">{saving ? 'Saving…' : 'Save privacy'}</button>
               <div className="pt-2 border-t border-black/30">
                 <h3 className="text-sm font-medium mb-1">Blocked users</h3>

@@ -61,6 +61,7 @@ export function safeRemove(kind: StoreKind, key: string): void {
 const USER_PREFIXES = [
   'voidchat-draft:',
   'voidchat-scheduled',
+  'voidchat-outbox',
   'voidchat-secure:',
   'voidchat-muted-',
   'voidchat-list-',

@@ -874,7 +874,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     }
 
     // Match /api/rooms/:code or /api/rooms/:code/(ws|info)
-    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|approval|approval-decide|approvals|attachment|delete-message|edit-message|clear-history|pin|pinned|react|delete-for-me|schedule|scheduled|schedule-cancel))?$/);
+    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|approval|approval-decide|approvals|attachment|delete-message|edit-message|clear-history|pin|pinned|react|delete-for-me|schedule|scheduled|schedule-cancel|receipts))?$/);
     if (match) {
       const rawCode = match[1];
       const action = match[2] || 'info';
@@ -945,7 +945,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         return new Response(JSON.stringify({ error: 'Could not create room. Please retry.' }), { status: 503, headers });
       }
 
-      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'approval' || action === 'approval-decide' || action === 'approvals' || action === 'attachment' || action === 'delete-message' || action === 'edit-message' || action === 'clear-history' || action === 'pin' || action === 'pinned' || action === 'react' || action === 'delete-for-me' || action === 'schedule' || action === 'scheduled' || action === 'schedule-cancel') {
+      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'approval' || action === 'approval-decide' || action === 'approvals' || action === 'attachment' || action === 'delete-message' || action === 'edit-message' || action === 'clear-history' || action === 'pin' || action === 'pinned' || action === 'react' || action === 'delete-for-me' || action === 'schedule' || action === 'scheduled' || action === 'schedule-cancel' || action === 'receipts') {
         const auth = await verifyAuth(request, env);
         if (!auth) {
           const headers = new Headers({ 'Content-Type': 'application/json' });

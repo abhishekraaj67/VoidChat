@@ -11,6 +11,9 @@ import {
   X,
   UserX,
   Forward,
+  Info,
+  Check,
+  CheckCheck,
 } from 'lucide-react';
 import { copyToClipboard } from '../../utils/format.ts';
 import { useToast } from './Toast.tsx';
@@ -38,6 +41,9 @@ export interface MessageActionMenuProps {
   onBlockSender?: () => void;
   onForward?: () => void;
   onEngage?: () => void;
+  /** Own messages: per-member delivered/read times (v1.2.60). */
+  sentAt?: number;
+  infoRows?: Array<{ user: string; deliveredAt?: number; readAt?: number }>;
 }
 
 export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
@@ -61,11 +67,14 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
   onBlockSender,
   onForward,
   onEngage,
+  sentAt,
+  infoRows,
 }) => {
   const { showToast } = useToast();
   void messageId; void senderId; void senderName; void isFile; void fileName; void isPinned;
   const [showMore, setShowMore] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
   const [openUp, setOpenUp] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const computeOpenUp = () => {
@@ -80,15 +89,17 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setShowMore(false);
         setShowDeleteConfirm(false);
+        setShowInfo(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShowMore(false);
         setShowDeleteConfirm(false);
+        setShowInfo(false);
       }
     };
-    if (showMore || showDeleteConfirm) {
+    if (showMore || showDeleteConfirm || showInfo) {
       document.addEventListener('mousedown', handleOutsideClick);
       document.addEventListener('keydown', handleKeyDown);
       return () => {
@@ -96,7 +107,7 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
         document.removeEventListener('keydown', handleKeyDown);
       };
     }
-  }, [showMore, showDeleteConfirm]);
+  }, [showMore, showDeleteConfirm, showInfo]);
 
   if (isDeleted) {
     return null;
@@ -253,6 +264,21 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
             </button>
           )}
 
+          {infoRows && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpenUp(computeOpenUp());
+                setShowMore(false);
+                setShowInfo(true);
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#242F3D] text-left transition-colors cursor-pointer"
+            >
+              <Info className="w-3.5 h-3.5 text-[#8B9BAB]" />
+              <span>Message info</span>
+            </button>
+          )}
+
           {/* Delete Submenu */}
           <button
             type="button"
@@ -309,6 +335,53 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
             >
               Delete for everyone
             </button>
+          )}
+        </div>
+      )}
+
+      {/* Message info: delivered/read times per member (v1.2.60) */}
+      {showInfo && infoRows && (
+        <div
+          className={`absolute z-50 ${openUp ? 'bottom-full mb-1' : 'top-full mt-1'} ${
+            isOwn ? 'right-0' : 'left-0'
+          } w-64 max-h-72 overflow-y-auto bg-[#0E1621] border border-[#242F3D] rounded-xl shadow-2xl p-2 text-xs text-[#FFFFFF] animate-in fade-in duration-100`}
+          role="dialog" aria-label="Message info"
+        >
+          <div className="flex items-center justify-between px-1 pb-1.5 border-b border-[#242F3D] mb-1.5 text-[11px] text-[#8B9BAB]">
+            <span>MESSAGE INFO</span>
+            <button type="button" onClick={() => setShowInfo(false)} className="hover:text-[#FFFFFF]" aria-label="Close message info">
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+          {sentAt ? (
+            <div className="flex items-center gap-2 px-1 py-1 text-[#8B9BAB]">
+              <Check className="w-3.5 h-3.5 shrink-0" />
+              <span>Sent {new Date(sentAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+            </div>
+          ) : null}
+          {infoRows.length === 0 && (
+            <p className="px-1 py-1 text-[#8B9BAB]">No other members yet — a single tick means it is stored on the server.</p>
+          )}
+          {infoRows.slice(0, 100).map((row) => (
+            <div key={row.user} className="px-1 py-1 border-t border-[#242F3D]/60 first:border-t-0">
+              <div className="font-medium truncate">{row.user}</div>
+              {row.readAt ? (
+                <div className="flex items-center gap-1.5 text-[#3390EC]">
+                  <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Read {new Date(row.readAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                </div>
+              ) : row.deliveredAt ? (
+                <div className="flex items-center gap-1.5 text-[#A9BCCB]">
+                  <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Delivered {new Date(row.deliveredAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                </div>
+              ) : (
+                <div className="text-[#8B9BAB]">Not delivered yet</div>
+              )}
+            </div>
+          ))}
+          {infoRows.length > 100 && (
+            <p className="px-1 py-1 text-[#8B9BAB]">+{infoRows.length - 100} more members</p>
           )}
         </div>
       )}

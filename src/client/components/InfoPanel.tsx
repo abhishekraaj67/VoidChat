@@ -28,6 +28,7 @@ const FEATURES: { title: string; items: string[] }[] = [
       'Personal, group, channel, and Saved Messages work like cloud chats: send a message anytime and it is stored on the server until the recipient comes online.',
       'Files, photos, and voice notes also sync via cloud storage — available when recipients reconnect, in Saved Messages, and after reload.',
       'Older history loads page-by-page via "Load older"; search covers currently loaded messages (noted clearly in chat).',
+      'WhatsApp-style ticks: clock = sending/queued offline, single tick = on the server, double tick = delivered to every other member, blue double tick = read by everyone. Long-press a message and open Message info for delivered/read times per person.',
     ],
   },
   {
@@ -61,6 +62,8 @@ const FEATURES: { title: string; items: string[] }[] = [
 const FAQ: { q: string; a: string }[] = [
   { q: 'Will messages deliver if the recipient is offline?', a: 'Yes. Personal, group, channel, and Saved Messages store messages, files, photos, and voice notes on the server so they are waiting when the recipient returns.' },
   { q: 'What is the maximum file size?', a: 'Each attachment has a 3 MB limit.' },
+  { q: 'What do the ticks mean?', a: 'Clock: still sending, or queued because you are offline — it sends automatically when the connection returns, never twice. Single tick: stored on the server. Double tick: delivered to every other member\'s app. Blue double tick: read by every other member. In groups, Message info (long-press the message) shows who has delivered/read and when. Saved Messages only ever shows a single tick.' },
+  { q: 'Can I turn off read receipts?', a: 'Yes — Settings, Privacy and Security, Read receipts. Like WhatsApp it works both ways: with it off, others do not see blue ticks when you read, and you do not see blue ticks on your own messages. Delivered (grey double) ticks still work.' },
   { q: 'What is the difference between private and public groups?', a: 'Private groups require an invite link to join and keep history restricted to members. Public groups appear in search Discovery and allow anyone to join. New groups are private by default — uncheck Private during creation to make a group public.' },
   { q: 'What if an invite link leaks to the wrong person?', a: 'Admins can press "Reset link" in Group Info — the previous invite link stops working immediately.' },
   { q: 'What if I forget my password?', a: 'Email-based password reset is not supported right now. While logged in, you can change your password in Settings. If 2FA is enabled, you can recover access using an unused single-use recovery code.' },
@@ -77,10 +80,22 @@ const PRIVACY: string[] = [
   '2FA recovery codes: only hashes are stored on the server; plain codes are shown once for you to save offline.',
   'What is stored: account profile, group/channel membership, cloud chat history/attachments, pending scheduled messages (until they send or you cancel), and active sessions. Expired ad-hoc rooms purge their chatlogs automatically.',
   'Chat list preview: the last message of each joined cloud chat is fetched from the server (where the chat is already stored) so the list is right on every device. The server also stores which personal chats you have opened and how far you have read each chat, so personal rows and unread badges sync across your devices; a device-local preview copy is cleared on logout.',
+  'Read receipts: delivered/read times are stored on the server with the message and shown only to its sender (Message info). Turning read receipts off in Settings stops your read times being recorded and hides blue ticks on your own messages.',
   'Last seen / profile photo settings in Settings are saved preferences that are not enforced yet: people in a chat with you can see when you are online in that chat, and your photo and bio are currently visible only to you.',
   'Ads & tracking: VoidChat runs zero ads and never sells user data.',];
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
+  {
+    version: '1.2.60',
+    date: '23 December 2026',
+    notes: [
+      'Ticks: clock = sending or queued offline, single tick = stored on the server, double tick = delivered to every other member, blue double tick = read by everyone — live without reload, correct after reload, on text, photo, video, audio and files. Groups/channels wait for everyone; long-press a message, Message info shows delivered/read time per person. Saved Messages stays single-tick',
+      'Offline outbox: send with no network and the message queues with a clock, then sends automatically when the connection returns — same message id every retry, so it can never post twice. Failed sends show Retry',
+      'Read receipts setting (Settings, Privacy): off means no blue ticks either way, like WhatsApp; delivered ticks still work',
+      'Fixed: opening a 1:1 chat no longer shows "room already has 2 participants" when your own other tab/device or a stale connection held the slot — the newest connection replaces it, and any live message missed while reconnecting syncs in automatically',
+      'Honest labels: cloud-chat files no longer claim "Encrypted file/photo", and chat info now says plainly that cloud chats are stored on the server, not end-to-end encrypted',
+    ],
+  },
   {
     version: '1.2.59',
     date: '23 December 2026',

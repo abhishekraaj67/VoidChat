@@ -29,8 +29,13 @@ import {
   RoomMode,
 } from '../types/protocol.ts';
 import { AadMetadata } from '../crypto/types.ts';
-import { getWebSocketUrl, getRoomHistory, postStoredMessage, getStoredAttachment, deleteStoredMessage, editStoredMessage, pinStoredMessage, reactStoredMessage, deleteForMeStoredMessage, sanitizeReactions } from '../services/api.ts';
-import { safeGet } from '../utils/storage.ts';
+import { getWebSocketUrl, getRoomHistory, postStoredMessage, postReceipt, ApiError, getStoredAttachment, deleteStoredMessage, editStoredMessage, pinStoredMessage, reactStoredMessage, deleteForMeStoredMessage, sanitizeReactions } from '../services/api.ts';
+import { safeGet, safeSet } from '../utils/storage.ts';
+import { sanitizeReceipts, mergeReceipts, computeTickStatus, type ReceiptMap } from '../utils/receipts.ts';
+import {
+  normalizeOutbox, enqueueOutbox, removeOutbox, failOutboxItem, rearmOutboxItem,
+  dueOutboxItems, isRetryableSendError, type OutboxItem,
+} from '../utils/outbox.ts';
 import { displayParts, normalizeForwardedFrom } from '../utils/message-text.ts';
 import { useCryptoSession } from './useCryptoSession.ts';
 // Defined here (not imported from a UI component) to keep the hook layer
@@ -112,6 +117,10 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
         createdAt: isNum(raw.createdAt) ? raw.createdAt : 0,
         expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : 0,
         historyEpoch: epochField(raw.historyEpoch),
+        members: Array.isArray(raw.members)
+          ? raw.members.filter((u): u is string => isStr(u, 60)).map((u) => u.toLowerCase()).slice(0, 1000)
+          : undefined,
+        readReceiptsOn: typeof raw.readReceiptsOn === 'boolean' ? raw.readReceiptsOn : undefined,
       };
     }
     case 'peer-joined': {
@@ -229,6 +238,27 @@ function sanitizeServerFrame(raw: unknown): ServerMessage | null {
         totalVotes: isNum(raw.totalVotes) ? raw.totalVotes : 0,
         version: isNum(raw.version) ? raw.version : undefined,
       };
+    case 'stored-receipts': {
+      if (!Array.isArray(raw.updates)) return null;
+      const updates = raw.updates.slice(0, 250).flatMap((u) => {
+        if (!isRec(u) || !isStr(u.messageId, 128)) return [];
+        const clean = sanitizeReceipts(u);
+        return [{ messageId: u.messageId, delivered: clean.delivered, read: clean.read }];
+      });
+      return { type: 'stored-receipts', updates, expiresAt: isNum(raw.expiresAt) ? raw.expiresAt : undefined };
+    }
+    case 'approval-update': {
+      if (!isStr(raw.approvalId, 128)) return null;
+      const d = isRec(raw.decision) ? raw.decision : null;
+      return {
+        type: 'approval-update',
+        approvalId: raw.approvalId,
+        decision: d && isStr(d.action, 32) && isStr(d.by, 64)
+          ? { action: d.action, by: d.by, at: isNum(d.at) ? d.at : 0, note: isStr(d.note, 500) ? d.note : '' }
+          : null,
+        version: isNum(raw.version) ? raw.version : undefined,
+      };
+    }
     case 'room-expired':
       return { type: 'room-expired', message: isStr(raw.message, 500) ? raw.message : 'Room expired.' };
     default:
@@ -310,6 +340,15 @@ export function useRoomSocket({
   const roomCodeRef = useRef(roomCode);
   roomCodeRef.current = roomCode;
   const unverifiedWarnedRef = useRef<Set<string>>(new Set());
+  // Receipts + outbox (v1.2.60): members = tick denominator,
+  // readReceiptsOn = my reciprocal privacy as the server enforces it.
+  const membersRef = useRef<string[]>([]);
+  const readReceiptsOnRef = useRef(true);
+  const receiptCursorRef = useRef<{ delivered: string; read: string }>({ delivered: '', read: '' });
+  const outboxRef = useRef<OutboxItem[] | null>(null);
+  const outboxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const outboxFlushingRef = useRef(false);
+  const joinedOnceRef = useRef(false);
   const lastTypingSentAtRef = useRef(0);
   const typingSentRef = useRef(false);
 
@@ -393,6 +432,16 @@ export function useRoomSocket({
     pendingEncryptedRef.current.clear();
     pendingHistoryRef.current.clear();
     unreadReceivedRef.current.clear();
+    receiptCursorRef.current = { delivered: '', read: '' };
+    // Queued unsent messages die with a clear too: flushing them
+    // afterwards would resurrect the cleared chat.
+    try {
+      const owner = displayNameRef.current.toLowerCase();
+      const raw = JSON.parse(safeGet('local', 'voidchat-outbox') || '[]') as unknown;
+      const kept = normalizeOutbox(raw, owner).items.filter((i) => i.roomCode !== roomCodeRef.current);
+      outboxRef.current = kept;
+      safeSet('local', 'voidchat-outbox', JSON.stringify(kept));
+    } catch { /* storage unavailable: in-memory queue still drops below */ outboxRef.current = (outboxRef.current || []).filter((i) => i.roomCode !== roomCodeRef.current); }
   }, [setTimeline]);
 
   /** Epoch gate (v1.2.23): returns true when the incoming epoch is
@@ -461,6 +510,9 @@ export function useRoomSocket({
     setErrorBannerState(null);
     setDisappearingTtl(0);
     unverifiedWarnedRef.current.clear();
+    membersRef.current = [];
+    receiptCursorRef.current = { delivered: '', read: '' };
+    joinedOnceRef.current = false;
     cryptoRef.current.resetCrypto();
   }, [setDisappearingTtl, setParticipants, setTimeline]);
 
@@ -500,6 +552,182 @@ export function useRoomSocket({
       return false;
     }
   }, []);
+
+
+  // ---- Delivery/read ticks + offline outbox (v1.2.60) ----
+  const myUsername = useCallback(() => displayNameRef.current.toLowerCase(), []);
+  const receiptOthers = useCallback((): string[] =>
+    membersRef.current.filter((u) => u !== myUsername()), [myUsername]);
+
+  /** Recompute one own stored message's tick from its receipts. */
+  const applyStoredTick = useCallback(<T extends ChatMessage>(message: T): T => {
+    const others = receiptOthers().length ? receiptOthers() : (message.receiptOthers || []);
+    const base = message.status || 'sent';
+    const status = computeTickStatus({
+      base: base === 'partial' ? 'sent' : base,
+      others,
+      receipts: message.receipts,
+      readReceiptsOn: readReceiptsOnRef.current,
+    });
+    return { ...message, status, receiptOthers: others } as T;
+  }, [receiptOthers]);
+
+  /** Members/privacy arrived (room-state or history): retick own bubbles. */
+  const setReceiptContext = useCallback((members?: string[], readReceiptsOn?: boolean) => {
+    let changed = false;
+    if (members && members.length) { membersRef.current = members; changed = true; }
+    if (typeof readReceiptsOn === 'boolean') { readReceiptsOnRef.current = readReceiptsOn; changed = true; }
+    if (!changed || !storedChatRef.current) return;
+    updateTimeline((prev) => prev.map((item) =>
+      item.kind === 'message' && item.senderName.toLowerCase() === myUsername()
+        ? applyStoredTick(item) : item));
+  }, [applyStoredTick, myUsername, updateTimeline]);
+
+  const sendStoredReceipt = useCallback((kind: 'delivered' | 'read', messageId: string) => {
+    if (!storedChatRef.current || !messageId) return;
+    if (kind === 'read' && !readReceiptsOnRef.current) return; // reciprocal privacy
+    const cursor = receiptCursorRef.current;
+    if (cursor[kind] === messageId) return;
+    if (kind === 'delivered' && cursor.read === messageId) return;
+    cursor[kind] = messageId;
+    const frame: ClientMessage = {
+      type: 'stored-receipt', roomCode: roomCodeRef.current, senderId: participantId, kind, messageId,
+    };
+    if (joinedRef.current && sendFrame(frame)) return;
+    // Socket down: HTTP twin. Failure clears the cursor so the next
+    // visibility/timeline change retries instead of losing the stamp.
+    void postReceipt(roomCodeRef.current, kind, messageId).catch(() => {
+      if (receiptCursorRef.current[kind] === messageId) receiptCursorRef.current[kind] = '';
+    });
+  }, [participantId, sendFrame]);
+
+  /** Stamp delivered (and read, when actually looking) up to the
+   *  newest incoming message. Cursor semantics cover older ones. */
+  const maybeSendReceipts = useCallback(() => {
+    if (!storedChatRef.current) return;
+    const me = myUsername();
+    let latest: ChatMessage | undefined;
+    for (let i = timelineRef.current.length - 1; i >= 0; i -= 1) {
+      const item = timelineRef.current[i];
+      if (item.kind === 'message' && !item.isDeleted && item.senderName.toLowerCase() !== me) {
+        latest = item;
+        break;
+      }
+    }
+    if (!latest) return;
+    sendStoredReceipt('delivered', latest.id);
+    const active = typeof document === 'undefined'
+      || (!document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus()));
+    if (active) sendStoredReceipt('read', latest.id);
+  }, [myUsername, sendStoredReceipt]);
+
+  const loadOutbox = useCallback((): OutboxItem[] => {
+    const owner = myUsername();
+    if (outboxRef.current && outboxRef.current.every((i) => i.owner === owner)) return outboxRef.current;
+    let items: OutboxItem[] = [];
+    try {
+      items = normalizeOutbox(JSON.parse(safeGet('local', 'voidchat-outbox') || '[]') as unknown, owner).items;
+    } catch { items = []; }
+    outboxRef.current = items;
+    return items;
+  }, [myUsername]);
+
+  const persistOutbox = useCallback((items: OutboxItem[]) => {
+    outboxRef.current = items;
+    // Best effort: quota (big queued files) must not kill the queue —
+    // the in-memory copy still auto-retries this session.
+    safeSet('local', 'voidchat-outbox', JSON.stringify(items));
+  }, []);
+
+  const scheduleOutboxTimerRef = useRef<() => void>(() => undefined);
+  const flushOutbox = useCallback(async (): Promise<void> => {
+    if (!storedChatRef.current || outboxFlushingRef.current) return;
+    const code = roomCodeRef.current;
+    const due = dueOutboxItems(loadOutbox(), code, Date.now());
+    if (!due.length) { scheduleOutboxTimerRef.current(); return; }
+    outboxFlushingRef.current = true;
+    try {
+      for (const item of due) {
+        if (roomCodeRef.current !== code) break;
+        try {
+          await postStoredMessage(code, {
+            messageId: item.id, senderId: participantId, senderName: displayNameRef.current,
+            text: item.text, timestamp: item.timestamp, attachment: item.attachment,
+            isVoiceNote: item.isVoiceNote, voiceDurationSec: item.voiceDurationSec,
+            replyToId: item.replyToId,
+          });
+          persistOutbox(removeOutbox(loadOutbox(), item.id));
+          updateTimeline((prev) => prev.map((i) =>
+            i.kind === 'message' && i.id === item.id
+              ? applyStoredTick({ ...i, status: 'sent' as const, failedRecipientIds: [] }) : i));
+        } catch (err) {
+          const retryable = isRetryableSendError(err instanceof ApiError ? err.status : undefined);
+          const failed = failOutboxItem(item, Date.now(), retryable);
+          persistOutbox(loadOutbox().map((i) => (i.id === item.id ? failed : i)));
+          updateTimeline((prev) => prev.map((i) =>
+            i.kind === 'message' && i.id === item.id
+              ? { ...i, status: failed.state === 'failed' ? 'failed' as const : 'sending' as const } : i));
+          if (failed.state === 'failed') {
+            showError('A queued message could not be sent. Tap Retry on it to try again.');
+          }
+          break; // network likely down: stop, timer/online will resume
+        }
+      }
+    } finally {
+      outboxFlushingRef.current = false;
+      scheduleOutboxTimerRef.current();
+    }
+  }, [applyStoredTick, loadOutbox, participantId, persistOutbox, showError, updateTimeline]);
+
+  const scheduleOutboxTimer = useCallback(() => {
+    if (outboxTimerRef.current) clearTimeout(outboxTimerRef.current);
+    const pending = loadOutbox().filter(
+      (i) => i.roomCode === roomCodeRef.current && i.state === 'pending');
+    if (!pending.length) return;
+    const next = Math.min(...pending.map((i) => i.nextRetryAt));
+    const delay = Math.min(60_000, Math.max(500, next - Date.now()));
+    outboxTimerRef.current = setTimeout(() => { void flushOutbox(); }, delay);
+  }, [flushOutbox, loadOutbox]);
+  scheduleOutboxTimerRef.current = scheduleOutboxTimer;
+
+  /** Queue a failed stored send for auto-retry. False = queue full. */
+  const queueOutbox = useCallback((item: OutboxItem): boolean => {
+    const next = enqueueOutbox(loadOutbox(), item);
+    if (!next) return false;
+    persistOutbox(next);
+    scheduleOutboxTimer();
+    return true;
+  }, [loadOutbox, persistOutbox, scheduleOutboxTimer]);
+
+  /** Pending bubbles survive reload: restore this room's queue into
+   *  the timeline (clock, or failed+Retry), then try to flush. */
+  const restoreOutboxBubbles = useCallback(() => {
+    if (!storedChatRef.current) return;
+    const code = roomCodeRef.current;
+    const mine = loadOutbox().filter((i) => i.roomCode === code);
+    if (mine.length) {
+      updateTimeline((prev) => {
+        const have = new Set(prev.filter((i) => i.kind === 'message').map((i) => i.id));
+        const fresh: TimelineItem[] = mine.filter((i) => !have.has(i.id)).map((i) => ({
+          kind: 'message' as const, id: i.id, senderId: participantId,
+          senderName: displayNameRef.current, text: i.text || undefined,
+          attachment: i.attachment, messageType: i.attachment ? 'file' as const : 'text' as const,
+          timestamp: i.timestamp, isOwn: true,
+          status: i.state === 'failed' ? 'failed' as const : 'sending' as const,
+          forwardedFrom: null, replyTo: i.replyTo, reactions: {},
+          isVoiceNote: Boolean(i.isVoiceNote), voiceDurationSec: i.voiceDurationSec,
+          receiptOthers: receiptOthers(),
+        }));
+        return fresh.length ? [...prev, ...fresh].sort((a, b) => a.timestamp - b.timestamp) : prev;
+      });
+    }
+    void flushOutbox();
+  }, [flushOutbox, loadOutbox, participantId, receiptOthers, updateTimeline]);
+
+  // Assigned after ingestHistoryPage exists: reconnect resync so a
+  // live message missed while the socket was down (or room-full)
+  // still lands without reload.
+  const resyncHistoryRef = useRef<() => void>(() => undefined);
 
   const sendKeyExchange = useCallback(
     async (recipientId?: string): Promise<boolean> => {
@@ -634,6 +862,9 @@ export function useRoomSocket({
   const sendAck = useCallback(
     async (kind: 'delivery_ack' | 'read_ack', targetMessageId: string, recipientId: string) => {
       if (blockedRef.current.has(recipientId)) return;
+      // Reciprocal read-receipt privacy (v1.2.60): off = never send
+      // read acks (delivered acks still go, WhatsApp behaviour).
+      if (kind === 'read_ack' && !readReceiptsOnRef.current) return;
       const payload: EncryptedInnerPayload =
         kind === 'delivery_ack'
           ? {
@@ -1026,12 +1257,13 @@ export function useRoomSocket({
     const read = new Set(message.readBy || []);
     const failed = (message.failedRecipientIds || []).filter((id) => !delivered.has(id));
     let status: MessageDeliveryStatus = message.status || 'sent';
-    if (recipients.length > 0 && recipients.every((id) => read.has(id))) status = 'read';
+    // Reciprocal privacy: my receipts off => my own ticks never blue.
+    if (readReceiptsOnRef.current && recipients.length > 0 && recipients.every((id) => read.has(id))) status = 'read';
     else if (recipients.length > 0 && recipients.every((id) => delivered.has(id))) status = 'delivered';
     else if (failed.length > 0 && failed.length >= recipients.length && recipients.length > 0) status = 'failed';
     else if (failed.length > 0) status = 'partial';
     else if (status === 'sending' || status === 'failed' || status === 'partial') status = 'sent';
-    return { ...message, status, failedRecipientIds: failed } as T;
+    return { ...message, status, failedRecipientIds: failed, receiptOthers: recipients } as T;
   }, []);
 
   const processInnerPayload = useCallback(
@@ -1186,7 +1418,11 @@ export function useRoomSocket({
                 payload.kind === 'read_ack'
                   ? Array.from(new Set([...(item.readBy || []), senderId]))
                   : item.readBy || [];
-              return recomputeDeliveryStatus({ ...item, deliveredBy, readBy });
+              const at = payload.timestamp || Date.now();
+              const receipts = mergeReceipts(item.receipts, payload.kind === 'read_ack'
+                ? { read: { [senderId]: at } }
+                : { delivered: { [senderId]: at } }).receipts;
+              return recomputeDeliveryStatus({ ...item, deliveredBy, readBy, receipts });
             })
           );
           return;
@@ -1377,6 +1613,15 @@ export function useRoomSocket({
           reconnectAttemptsRef.current = 0;
           setStatus('connected');
           setErrorBannerState(null);
+          setReceiptContext(frame.members, frame.readReceiptsOn);
+          if (storedChatRef.current) {
+            // Reconnect: fill any live gap from history, flush the
+            // outbox, and stamp receipts for what we now hold.
+            if (joinedOnceRef.current) resyncHistoryRef.current();
+            joinedOnceRef.current = true;
+            void flushOutbox();
+            maybeSendReceipts();
+          }
           const others = (frame.participants || []).filter((p) => p.id !== participantId);
           cryptoRef.current.retainPeers(others.map((p) => p.id));
           for (const typingId of Array.from(typingUsersRef.current.keys())) {
@@ -1464,7 +1709,17 @@ export function useRoomSocket({
           if (applyHistoryEpoch(frame.historyEpoch)) return; // pre-clear frame
           updateExpiresAt(frame.expiresAt);
           if (frame.senderId === participantId) return;
-          if (timelineRef.current.some((i) => i.kind === 'message' && i.id === frame.messageId)) return;
+          // Own message echoed back (or sent from another device):
+          // it is on the server, so any queued copy is done.
+          if (loadOutbox().some((i) => i.id === frame.messageId)) {
+            persistOutbox(removeOutbox(loadOutbox(), frame.messageId));
+          }
+          if (timelineRef.current.some((i) => i.kind === 'message' && i.id === frame.messageId)) {
+            updateTimeline((prev) => prev.map((i) =>
+              i.kind === 'message' && i.id === frame.messageId && i.status === 'sending'
+                ? applyStoredTick({ ...i, status: 'sent' as const }) : i));
+            return;
+          }
           const baseItem = {
             kind: 'message' as const, id: frame.messageId, senderId: frame.senderId,
             senderName: frame.senderName || 'Unknown', text: frame.text || undefined,
@@ -1478,6 +1733,19 @@ export function useRoomSocket({
           };
           updateTimeline((prev) => [...prev, baseItem].sort((a, b) => a.timestamp - b.timestamp));
           if (frame.attachment) loadStoredAttachment(frame.messageId, frame.attachment, roomCode);
+          maybeSendReceipts();
+          return;
+        }
+        case 'stored-receipts': {
+          updateExpiresAt(frame.expiresAt);
+          const byId = new Map(frame.updates.map((u) => [u.messageId, u]));
+          updateTimeline((prev) => prev.map((item) => {
+            if (item.kind !== 'message') return item;
+            const update = byId.get(item.id);
+            if (!update || item.senderName.toLowerCase() !== myUsername()) return item;
+            const receipts = mergeReceipts(item.receipts, update).receipts;
+            return applyStoredTick({ ...item, receipts });
+          }));
           return;
         }
         case 'history-cleared': {
@@ -1559,16 +1827,29 @@ export function useRoomSocket({
             if (frame.code === 'RATE_LIMITED') showError(frame.message);
             return;
           }
+          if (frame.code === 'ROOM_FULL') {
+            // Not terminal (v1.2.60): a slot may free up, and stored
+            // chats keep working over HTTP meanwhile. Close so the
+            // reconnect backoff runs; history resync on rejoin fills
+            // any live gap. Own-account sockets never land here —
+            // the server replaces them instead.
+            joinedRef.current = false;
+            setStatus('reconnecting');
+            showError(storedChatRef.current
+              ? 'Live connection is busy — reconnecting automatically. Messages will sync.'
+              : frame.message);
+            try { socketRef.current?.close(); } catch { /* ignore */ }
+            return;
+          }
           if (
             frame.code === 'ROOM_NOT_FOUND' ||
-            frame.code === 'ROOM_EXPIRED' ||
-            frame.code === 'ROOM_FULL'
+            frame.code === 'ROOM_EXPIRED'
           ) {
             terminalRef.current = true;
             joinedRef.current = false;
             setStatus('disconnected');
             showError(frame.message, true);
-            if (frame.code !== 'ROOM_FULL') onExpiredRef.current?.();
+            onExpiredRef.current?.();
             try {
               socketRef.current?.close();
             } catch {
@@ -1602,15 +1883,22 @@ export function useRoomSocket({
     },
     [
       addSystem,
+      applyStoredTick,
       cleanupCall,
       clearTypingUser,
+      flushOutbox,
+      loadOutbox,
+      maybeSendReceipts,
+      myUsername,
       participantId,
+      persistOutbox,
       processMessageFrame,
       recomputeDeliveryStatus,
       refreshTypingLabel,
       sendHistoryTo,
       sendKeyExchange,
       setParticipants,
+      setReceiptContext,
       setRoomMode,
       setStatus,
       showError,
@@ -1730,6 +2018,15 @@ export function useRoomSocket({
         setStatus('disconnected');
         return;
       }
+      if (event.code === 4009) {
+        // Replaced by a newer connection of the same account (other
+        // tab/device/reconnect). Auto-reconnecting would evict that
+        // socket and ping-pong forever; Retry here takes it back.
+        terminalRef.current = true;
+        setStatus('disconnected');
+        showError('This chat was opened in another tab or device. Tap Retry connection to use it here.', true);
+        return;
+      }
       if (event.code === 4003 || event.code === 4004) {
         terminalRef.current = true;
         setStatus('disconnected');
@@ -1815,9 +2112,18 @@ export function useRoomSocket({
 
   // Merge one stored-history page into the timeline (dedupe by id,
   // timestamp sort). Returns how many visible messages were added.
-  const ingestHistoryPage = useCallback((history: Awaited<ReturnType<typeof getRoomHistory>>['messages'], code: string, pageEpoch?: number): number => {
+  const ingestHistoryPage = useCallback((history: Awaited<ReturnType<typeof getRoomHistory>>['messages'], code: string, pageEpoch?: number, meta?: { members?: string[]; readReceiptsOn?: boolean }): number => {
     // In-flight fetch that started before a clear: stale page drops.
     if (applyHistoryEpoch(pageEpoch)) return -1;
+    if (meta) setReceiptContext(meta.members, meta.readReceiptsOn);
+    // Anything the server already holds is out of the outbox (sent
+    // from another device, or our retry landed while we were away).
+    const queued = loadOutbox();
+    if (queued.length) {
+      const held = new Set(history.map((m) => m.messageId));
+      const kept = queued.filter((i) => !held.has(i.id));
+      if (kept.length !== queued.length) persistOutbox(kept);
+    }
     const existingIds = new Set(timelineRef.current.filter((i) => i.kind === 'message').map((i) => i.id));
     const fresh: TimelineItem[] = history
       .filter((m) => (m.plainText || m.attachment || m.deleted) && !existingIds.has(m.messageId)
@@ -1836,7 +2142,16 @@ export function useRoomSocket({
         // displayName here is the account username; also accept the
         // ephemeral participantId for same-tab stored posts.
         isOwn: Boolean(displayNameRef.current) && m.senderName.toLowerCase() === displayNameRef.current.toLowerCase(),
-        status: 'sent' as const,
+        // Reload keeps the true tick: receipts from the server +
+        // member denominator (v1.2.60).
+        status: computeTickStatus({
+          base: 'sent',
+          others: receiptOthers(),
+          receipts: m.receipts,
+          readReceiptsOn: readReceiptsOnRef.current,
+        }),
+        receipts: m.receipts,
+        receiptOthers: receiptOthers(),
         reactions: m.deleted ? {} : (m.reactions || {}),
         isPinned: m.deleted ? false : m.isPinned === true,
         historyEpoch: m.historyEpoch ?? pageEpoch,
@@ -1849,9 +2164,38 @@ export function useRoomSocket({
         if (!m.attachment || m.deleted || existingIds.has(m.messageId)) continue;
         loadStoredAttachment(m.messageId, m.attachment, code);
       }
+    } else if (history.length > 0) {
+      // Resync page with nothing new can still carry fresher
+      // receipts for own messages already on screen.
+      const byId = new Map(history.filter((m) => m.receipts).map((m) => [m.messageId, m.receipts]));
+      if (byId.size) {
+        updateTimeline((prev) => prev.map((item) => {
+          if (item.kind !== 'message' || !byId.has(item.id)) return item;
+          const receipts = mergeReceipts(item.receipts, byId.get(item.id) as ReceiptMap).receipts;
+          return applyStoredTick({ ...item, receipts });
+        }));
+      }
     }
+    if (fresh.length > 0) maybeSendReceipts();
     return fresh.length;
-  }, [participantId, updateTimeline, loadStoredAttachment, applyHistoryEpoch]);
+  }, [participantId, updateTimeline, loadStoredAttachment, applyHistoryEpoch, setReceiptContext, loadOutbox, persistOutbox, receiptOthers, applyStoredTick, maybeSendReceipts]);
+
+  // Reconnect resync (room-state calls this via ref): newest page
+  // merged in, so live messages missed while disconnected — or
+  // while a room-full retry was pending — land without reload.
+  resyncHistoryRef.current = () => {
+    if (!storedChatRef.current) return;
+    const code = roomCodeRef.current;
+    void getRoomHistory(code, { limit: HISTORY_PAGE_SIZE }).then((page) => {
+      if (roomCodeRef.current !== code) return;
+      ingestHistoryPage(page.messages, code, page.historyEpoch, page);
+      if (!historyCursorRef.current && page.hasMore && page.nextCursor) {
+        historyCursorRef.current = page.nextCursor;
+        setHasMoreHistory(true);
+      }
+      maybeSendReceipts();
+    }).catch(() => undefined);
+  };
 
   // Scroll-load: fetch the next older page. The cursor comes from the
   // server response (not visible messages), so pages of encrypted-only
@@ -1868,7 +2212,7 @@ export function useRoomSocket({
         if (!cursor) break;
         const page = await getRoomHistory(code, { limit: HISTORY_PAGE_SIZE, before: cursor });
         if (roomCodeRef.current !== code) return; // chat switched mid-load
-        const added = ingestHistoryPage(page.messages, code, page.historyEpoch);
+        const added = ingestHistoryPage(page.messages, code, page.historyEpoch, page);
         if (added < 0) { historyCursorRef.current = null; setHasMoreHistory(false); break; }
         historyCursorRef.current = page.hasMore ? page.nextCursor : null;
         setHasMoreHistory(page.hasMore && Boolean(page.nextCursor));
@@ -1897,7 +2241,7 @@ export function useRoomSocket({
         if (cancelled) return;
         historyCursorRef.current = page.hasMore ? page.nextCursor : null;
         setHasMoreHistory(page.hasMore && Boolean(page.nextCursor));
-        let added = ingestHistoryPage(page.messages, roomCode, page.historyEpoch);
+        let added = ingestHistoryPage(page.messages, roomCode, page.historyEpoch, page);
         // Newest page can be all encrypted-only entries: walk older
         // (bounded) until something renders or history ends.
         for (let chain = 0; added === 0 && page.hasMore && page.nextCursor && chain < 3; chain++) {
@@ -1905,7 +2249,7 @@ export function useRoomSocket({
           if (cancelled) return;
           historyCursorRef.current = page.hasMore ? page.nextCursor : null;
           setHasMoreHistory(page.hasMore && Boolean(page.nextCursor));
-          added = ingestHistoryPage(page.messages, roomCode, page.historyEpoch);
+          added = ingestHistoryPage(page.messages, roomCode, page.historyEpoch, page);
         }
       } catch { /* ad-hoc/private room without stored history */ }
       finally { if (!cancelled) setHistoryLoaded(true); }
@@ -1923,14 +2267,28 @@ export function useRoomSocket({
       for (const [messageId, senderId] of unread) {
         void sendAck('read_ack', messageId, senderId);
       }
+      // Stored chats: looking at the chat again = read stamp +
+      // outbox gets another chance.
+      maybeSendReceipts();
+      void flushOutbox();
     };
+    const onOnline = () => { void flushOutbox(); maybeSendReceipts(); };
     document.addEventListener('visibilitychange', flushReadAcks);
     window.addEventListener('focus', flushReadAcks);
+    window.addEventListener('online', onOnline);
     return () => {
       document.removeEventListener('visibilitychange', flushReadAcks);
       window.removeEventListener('focus', flushReadAcks);
+      window.removeEventListener('online', onOnline);
     };
-  }, [isDocumentActive, sendAck]);
+  }, [isDocumentActive, sendAck, maybeSendReceipts, flushOutbox]);
+
+  // Pending outbox bubbles survive reload/reopen (v1.2.60).
+  useEffect(() => {
+    if (storedChat) restoreOutboxBubbles();
+    // Room identity only, like the socket effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomCode, storedChat]);
 
   // Purge disappearing messages locally as they expire.
   useEffect(() => {
@@ -1996,14 +2354,35 @@ export function useRoomSocket({
           text: trimmed || undefined, attachment: file, messageType: file ? 'file' : 'text', timestamp, isOwn: true, status: 'sending', forwardedFrom: null,
           isVoiceNote: Boolean(isVoiceNote), voiceDurationSec,
           replyTo, reactions: {}, recipientIds: [], deliveredBy: [], readBy: [], failedRecipientIds: [],
+          receipts: { delivered: {}, read: {} }, receiptOthers: receiptOthers(),
         }]);
         try {
           await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: displayName, text: trimmed, timestamp, attachment: file, isVoiceNote: Boolean(isVoiceNote), voiceDurationSec, replyToId: replyTo?.messageId || replyTo?.id });
-          updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? { ...i, status: 'sent' as const } : i));
+          if (loadOutbox().some((i) => i.id === messageId)) {
+            persistOutbox(removeOutbox(loadOutbox(), messageId));
+          }
+          updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? applyStoredTick({ ...i, status: 'sent' as const }) : i));
           return true;
-        } catch {
+        } catch (err) {
+          // Offline outbox (v1.2.60): a network/5xx failure keeps the
+          // clock bubble and auto-retries with the SAME messageId —
+          // /post dedupes, so a lost response can never double-post.
+          // A 4xx refusal is permanent: failed + Retry, no queue.
+          const retryable = isRetryableSendError(err instanceof ApiError ? err.status : undefined);
+          if (retryable) {
+            const item = failOutboxItem({
+              id: messageId, roomCode, owner: myUsername(), text: trimmed,
+              attachment: file, isVoiceNote: Boolean(isVoiceNote), voiceDurationSec,
+              replyToId: replyTo?.messageId || replyTo?.id, replyTo,
+              timestamp, attempts: 0, state: 'pending', nextRetryAt: 0,
+            }, Date.now(), true);
+            if (queueOutbox(item)) {
+              showError('You appear to be offline — this message will send automatically when the connection returns.');
+              return true;
+            }
+          }
           updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? { ...i, status: 'failed' as const } : i));
-          showError('Could not post. Check the connection and try again.');
+          showError(err instanceof ApiError && err.message ? err.message : 'Could not post. Check the connection and try again.');
           return false;
         }
       }
@@ -2084,7 +2463,7 @@ export function useRoomSocket({
       }
       return result.ok;
     },
-    [displayName, participantId, recomputeDeliveryStatus, roomCode, sendEncryptedPayload, showError, storedChat, updateTimeline]
+    [displayName, participantId, recomputeDeliveryStatus, roomCode, sendEncryptedPayload, showError, storedChat, updateTimeline, applyStoredTick, loadOutbox, persistOutbox, queueOutbox, receiptOthers, myUsername]
   );
 
   const retrySendMessage = useCallback(
@@ -2100,13 +2479,31 @@ export function useRoomSocket({
       }
       if (storedChat) {
         // Stored posts have no peer recipients; retry = re-post with
-        // the same messageId (/post dedupes server-side).
+        // the same messageId (/post dedupes server-side). A queued
+        // outbox item just gets a fresh budget and an immediate flush.
+        const queued = loadOutbox().find((i) => i.id === messageId);
         updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? { ...i, status: 'sending' as const } : i));
+        if (queued) {
+          persistOutbox(loadOutbox().map((i) => (i.id === messageId ? rearmOutboxItem(i) : i)));
+          await flushOutbox();
+          return !loadOutbox().some((i) => i.id === messageId && i.state === 'failed');
+        }
         try {
           await postStoredMessage(roomCode, { messageId, senderId: participantId, senderName: message.senderName, text: message.text || '', timestamp: message.timestamp, attachment: message.attachment, isVoiceNote: message.isVoiceNote, voiceDurationSec: message.voiceDurationSec, replyToId: message.replyTo?.messageId || message.replyTo?.id });
-          updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? { ...i, status: 'sent' as const, failedRecipientIds: [] } : i));
+          updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? applyStoredTick({ ...i, status: 'sent' as const, failedRecipientIds: [] }) : i));
           return true;
-        } catch {
+        } catch (err) {
+          const retryable = isRetryableSendError(err instanceof ApiError ? err.status : undefined);
+          if (retryable && queueOutbox(failOutboxItem({
+            id: messageId, roomCode, owner: myUsername(), text: message.text || '',
+            attachment: message.attachment, isVoiceNote: message.isVoiceNote,
+            voiceDurationSec: message.voiceDurationSec,
+            replyToId: message.replyTo?.messageId || message.replyTo?.id, replyTo: message.replyTo,
+            timestamp: message.timestamp, attempts: 0, state: 'pending', nextRetryAt: 0,
+          }, Date.now(), true))) {
+            showError('You appear to be offline — this message will send automatically when the connection returns.');
+            return true;
+          }
           updateTimeline((prev) => prev.map((i) => i.kind === 'message' && i.id === messageId ? { ...i, status: 'failed' as const } : i));
           showError('Could not post. Check the connection and try again.');
           return false;
@@ -2158,7 +2555,7 @@ export function useRoomSocket({
       );
       return result.ok;
     },
-    [participantId, recomputeDeliveryStatus, roomCode, sendEncryptedPayload, showError, storedChat, updateTimeline]
+    [participantId, recomputeDeliveryStatus, roomCode, sendEncryptedPayload, showError, storedChat, updateTimeline, applyStoredTick, flushOutbox, loadOutbox, persistOutbox, queueOutbox, myUsername]
   );
 
   const sendReaction = useCallback(
@@ -2207,7 +2604,7 @@ export function useRoomSocket({
         rollbackReactions
       );
     },
-    [dispatchAction, participantId, roomCode, showError, storedChat, updateTimeline]
+    [dispatchAction, loadOutbox, participantId, persistOutbox, roomCode, showError, storedChat, updateTimeline]
   );
 
   const sendEdit = useCallback(
@@ -2249,6 +2646,14 @@ export function useRoomSocket({
 
   const sendDelete = useCallback(
     async (messageId: string, deleteType: 'me' | 'everyone') => {
+      // Still queued in the outbox = never reached the server:
+      // deleting just drops the queue item + bubble (a server
+      // tombstone call would 404 and roll the bubble back).
+      if (storedChat && loadOutbox().some((i) => i.id === messageId)) {
+        persistOutbox(removeOutbox(loadOutbox(), messageId));
+        updateTimeline((prev) => prev.filter((item) => !(item.kind === 'message' && item.id === messageId)));
+        return;
+      }
       if (deleteType === 'me') {
         const idx = timelineRef.current.findIndex((item) => item.kind === 'message' && item.id === messageId);
         const removed = idx >= 0 ? timelineRef.current[idx] : null;

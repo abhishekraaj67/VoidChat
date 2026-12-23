@@ -13,6 +13,8 @@ interface GroupInfoPanelProps {
   username: string;
   chatTitle?: string;
   chatKind?: 'chat' | 'channel' | 'saved';
+  /** Cloud chat: history is stored on the server, not end-to-end encrypted. */
+  storedChat?: boolean;
   messages?: TimelineItem[];
   /** Live-session peers with safety numbers (ephemeral keys). */
   peers?: Array<{ id: string; name: string; fingerprint?: string; verified: boolean }>;
@@ -33,6 +35,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   username,
   chatTitle,
   chatKind = 'chat',
+  storedChat = false,
   messages = [],
   peers = [],
   onSetVerified,
@@ -165,7 +168,11 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
             {chatKind !== 'saved' && (
               <div className="border border-black/30 rounded-xl p-3 space-y-2">
                 <h3 className="font-medium text-sm">Encryption — safety numbers</h3>
-                <p className="text-xs text-[#8B9BAB]">Safety numbers apply to this session only — they change on reconnect or in a new session, so compare again. Compare over another channel (call or in person) and mark verified only if they match.</p>
+                {storedChat ? (
+                  <p className="text-xs text-[#8B9BAB]">This is a cloud chat: messages and files are stored on the server so they reach the other person when they come online — this chat is not end-to-end encrypted. Safety numbers below cover only the live session (calls), not stored history.</p>
+                ) : (
+                  <p className="text-xs text-[#8B9BAB]">Safety numbers apply to this session only — they change on reconnect or in a new session, so compare again. Compare over another channel (call or in person) and mark verified only if they match.</p>
+                )}
                 {peers.length === 0 && <p className="text-xs text-[#8B9BAB]">No peers online right now — safety numbers are generated after live key exchange.</p>}
                 {peers.map((peer) => (
                   <div key={peer.id} className="bg-[#242F3D] rounded-xl p-2.5 space-y-1.5">
@@ -196,7 +203,9 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
               <div className="space-y-2 text-sm text-[#8B9BAB]">
                 <p className="text-white font-medium">{heading}</p>
                 <p>Room Code: <span className="text-[#6AB3F3] font-mono">{roomCode}</span></p>
-                <p>End-to-end encrypted in-browser session. Switch tabs above to browse shared Media, Files, Links, and Voice messages.</p>
+                <p>{storedChat
+                  ? 'Cloud chat — messages are stored on the server and delivered when the other person comes online. Switch tabs above to browse shared Media, Files, Links, and Voice messages.'
+                  : 'End-to-end encrypted in-browser session. Switch tabs above to browse shared Media, Files, Links, and Voice messages.'}</p>
               </div>
             ) : (
               <>

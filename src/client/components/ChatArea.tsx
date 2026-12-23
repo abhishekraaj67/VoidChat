@@ -10,6 +10,7 @@ import { ApprovalCard } from './ApprovalCard.tsx';
 import { renderFormattedMessageText } from '../../utils/textFormatter.tsx';
 import { useLongPress } from '../../hooks/useLongPress.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
+import { receiptInfoRows } from '../../utils/receipts.ts';
 import {
   Lock,
   ShieldCheck,
@@ -64,6 +65,8 @@ interface ChatAreaProps {
   hasMoreHistory?: boolean;
   loadingOlderHistory?: boolean;
   onLoadOlder?: () => Promise<void>;
+  /** participantId -> display name, for Message info in encrypted rooms. */
+  participantNames?: Record<string, string>;
 }
 
 function getFileIcon(filename: string, mimeType: string) {
@@ -129,7 +132,7 @@ const DeliveryStatus = React.memo(function DeliveryStatus({
   onRetry?: (messageId: string) => void;
 }) {
   if (msg.status === 'sending') {
-    return <Clock className="w-3 h-3 text-[#8B9BAB] animate-pulse" aria-label="Sending..." />;
+    return <Clock className="w-3 h-3 text-[#8B9BAB] animate-pulse" aria-label="Sending — queued, will send automatically when online" />;
   }
   if (msg.status === 'read') {
     return <CheckCheck className="w-3.5 h-3.5 text-[#3390EC]" aria-label="Read by everyone" />;
@@ -156,7 +159,7 @@ const DeliveryStatus = React.memo(function DeliveryStatus({
       <AlertCircle className="w-3 h-3 text-rose-400" aria-label={label} />
     );
   }
-  return <Check className="w-3.5 h-3.5 text-[#A9BCCB]" aria-label="Sent" />;
+  return <Check className="w-3.5 h-3.5 text-[#A9BCCB]" aria-label="Sent to server" />;
 });
 
 export const ChatArea: React.FC<ChatAreaProps> = ({
@@ -186,6 +189,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   hasMoreHistory = false,
   loadingOlderHistory = false,
   onLoadOlder,
+  participantNames = {},
 }) => {
   const [activeActionMenuId, setActiveActionMenuId] = React.useState<string | null>(null);
   const [hoveredId, setHoveredId] = React.useState<string | null>(null);
@@ -704,6 +708,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     <div className="mt-2 text-xs text-[#8B9BAB]" aria-live="polite">Loading attachment…</div>
                   )}
                   {msg.text && <div className="mt-2.5 pt-2 border-t border-[#242F3D] text-xs sm:text-sm whitespace-pre-wrap">{renderSpecialText(msg, roomCode, currentUserName, searchQuery)}</div>}
+                  <div className="flex items-center justify-end gap-1 mt-2 text-[10px] text-[#8B9BAB] select-none">
+                    <span>{formatTimestamp(msg.timestamp)}</span>
+                    {isOwn && <span className="inline-flex items-center ml-0.5"><DeliveryStatus msg={msg} onRetry={onRetry} /></span>}
+                  </div>
                 </div>
               ) : isFile && attachment ? (
                 /* Encrypted File Attachment Card */
@@ -782,8 +790,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   {/* Footer Pill */}
                   <div className="mt-2.5 pt-1.5 border-t border-[#242F3D]/60 flex items-center justify-between text-[10px] text-[#8B9BAB]">
                     <span className="flex items-center gap-1">
-                      <Lock className="w-3 h-3 text-[#3390EC]" />
-                      <span>{isImage ? 'Encrypted photo' : 'Encrypted file'}</span>
+                      {isEncrypted ? (
+                        <><Lock className="w-3 h-3 text-[#3390EC]" /><span>{isImage ? 'Encrypted photo' : 'Encrypted file'}</span></>
+                      ) : (
+                        <span>{isImage ? 'Photo' : 'File'}</span>
+                      )}
                     </span>
                     <div className="flex items-center gap-1">
                       <span>{formatTimestamp(msg.timestamp)}</span>
@@ -866,6 +877,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   isOwn={canManageOwn}
                   isDeleted={msg.isDeleted}
                   userReactions={userReactions}
+                  sentAt={msg.timestamp}
+                  infoRows={canManageOwn ? receiptInfoRows(msg.receiptOthers || [], msg.receipts).map((row) => ({
+                    user: participantNames[row.user] || row.user,
+                    deliveredAt: row.deliveredAt,
+                    readAt: row.readAt,
+                  })) : undefined}
                   onEngage={() => setActiveActionMenuId(msg.id)}
                   onReply={() => {
                     setActiveActionMenuId(null);

@@ -26,6 +26,7 @@ import { SlidingWindowRateLimiter } from './rate-limit.ts';
 import { DurableObjectState } from './types.ts';
 import { ensureDataEpoch } from './data-epoch.ts';
 import { toAttachment, fromAttachment } from './session-attachment.ts';
+import { sanitizeReceipts, mergeReceipts, type ReceiptMap } from '../src/utils/receipts.ts';
 
 function safeDecode(v: string): string { try { return decodeURIComponent(v); } catch { return v; } }
 
@@ -64,6 +65,7 @@ interface ParticipantSession {
   rateLimiter: SlidingWindowRateLimiter;
   lastTypingBroadcast: number;
   keyExchangeAt: number[];
+  receiptAt: number[];
   lastTypingStopBroadcast: number;
   lastSeenAt: number;
 }
@@ -165,6 +167,194 @@ export class RoomDurableObject {
     })();
     this.blockInflight = lookup;
     try { return await lookup; } finally { if (this.blockInflight === lookup) this.blockInflight = null; }
+  }
+
+  /** Delivery/read receipts (v1.2.60). Stored chats only: each stored
+   *  entry carries receipts {delivered:{user:at}, read:{user:at}}.
+   *  Semantics: double tick = EVERY other member delivered, blue =
+   *  EVERY other member read (Message info shows the per-member list).
+   *  Read receipts are reciprocal: if the reader OR the sender has
+   *  them off, the read stamp is never recorded (delivered still is).
+   *  Receipts are stripped from history for everyone except the
+   *  message's own sender. */
+  private membersCache: { members: string[]; at: number } | null = null;
+  private receiptsOnCache = new Map<string, { on: boolean; at: number }>();
+  private accountsStub(): { fetch(r: Request): Promise<Response> } | null {
+    const envNs = this.env as { ACCOUNTS?: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } }; AUTH_DO?: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } } };
+    const accounts = envNs.ACCOUNTS ?? envNs.AUTH_DO;
+    return accounts ? accounts.get(accounts.idFromName('accounts')) : null;
+  }
+  /** Every member username of this stored chat (tick denominator).
+   *  Personal/Saved: allowedUsers. Group/channel: accounts DO.
+   *  Ad-hoc rooms: [] (pairwise acks cover those). Cached 30s. */
+  private async roomMembers(): Promise<string[]> {
+    if (this.allowedUsers) return [...this.allowedUsers];
+    if (!this.persistent) return [];
+    if (this.membersCache && Date.now() - this.membersCache.at < 30_000) return this.membersCache.members;
+    try {
+      const stub = this.accountsStub();
+      if (!stub) return this.membersCache?.members || [];
+      const res = await stub.fetch(new Request(
+        `https://do/room-members?roomCode=${encodeURIComponent(this.roomCode)}`));
+      if (!res.ok) return this.membersCache?.members || [];
+      const data = (await res.json().catch(() => null)) as { known?: unknown; members?: unknown } | null;
+      const members = Array.isArray(data?.members)
+        ? data.members.filter((u): u is string => typeof u === 'string').map((u) => u.toLowerCase()).slice(0, 1000)
+        : [];
+      this.membersCache = { members, at: Date.now() };
+      return members;
+    } catch (err) {
+      console.error(JSON.stringify({ level: 'error', event: 'room_members_failed', error: String(err) }));
+      return this.membersCache?.members || [];
+    }
+  }
+  /** Read-receipt privacy for one user (default on), cached 30s.
+   *  Lookup failure assumes ON only for the sender-side check the
+   *  caller makes with a verified identity; see applyReceipts. */
+  private async readReceiptsOn(username: string): Promise<boolean> {
+    const key = username.toLowerCase();
+    const cached = this.receiptsOnCache.get(key);
+    if (cached && Date.now() - cached.at < 30_000) return cached.on;
+    try {
+      const stub = this.accountsStub();
+      if (!stub) return true;
+      const res = await stub.fetch(new Request(`https://do/exists?u=${encodeURIComponent(key)}`));
+      if (!res.ok) return cached?.on ?? true;
+      const data = (await res.json().catch(() => null)) as { readReceipts?: unknown } | null;
+      const on = data?.readReceipts !== false;
+      if (this.receiptsOnCache.size > 2000) this.receiptsOnCache.clear();
+      this.receiptsOnCache.set(key, { on, at: Date.now() });
+      return on;
+    } catch {
+      return cached?.on ?? true;
+    }
+  }
+  /** History entry as `username` may see it: no iv/ciphertext ever,
+   *  receipts only on own messages. */
+  private stripEntry(e: Record<string, unknown>, username: string): Record<string, unknown> {
+    const { iv: _iv, ciphertext: _ct, ...rest } = e;
+    const sender = (typeof e.senderName === 'string' && e.senderName ? e.senderName : String(e.senderId ?? '')).toLowerCase();
+    if (sender !== username.toLowerCase()) delete rest.receipts;
+    else if (rest.receipts !== undefined) rest.receipts = sanitizeReceipts(rest.receipts);
+    return rest;
+  }
+  /**
+   * Stamp `kind` receipts from `username` on every stored message up
+   * to and including `upToMessageId` (WhatsApp cursor semantics: the
+   * client names the newest message it received/saw; older ones are
+   * covered too). Own messages and deleted tombstones are skipped.
+   * Serialized in the write queue; broadcasts one stored-receipts
+   * frame with only the messages that actually moved.
+   */
+  private async applyReceipts(
+    username: string,
+    kind: 'delivered' | 'read',
+    upToMessageId: string,
+  ): Promise<{ status: number; updated: number }> {
+    if (!this.persistent) return { status: 400, updated: 0 };
+    const me = username.toLowerCase();
+    // Reciprocal privacy, reader side: receipts off => my reads are
+    // never recorded. Delivered still stamps (WhatsApp behaviour).
+    const readerOn = kind === 'read' ? await this.readReceiptsOn(me) : true;
+    const effectiveKind = kind === 'read' && !readerOn ? 'delivered' : kind;
+    // Sender side is checked per message (a group has many senders).
+    // Resolve privacy BEFORE the write queue so an accounts round-trip
+    // never stalls room writes; the queue re-reads the log itself.
+    const senderOnCache = new Map<string, boolean>();
+    if (effectiveKind === 'read') {
+      const peek = await this.readChatlog();
+      const idx = peek.findIndex((e) => String(e.messageId) === upToMessageId);
+      if (idx < 0) return { status: 404, updated: 0 };
+      const senders = new Set<string>();
+      for (const e of peek.slice(Math.max(0, idx - 199), idx + 1)) {
+        const sender = (typeof e.senderName === 'string' && e.senderName
+          ? e.senderName : String(e.senderId ?? '')).toLowerCase();
+        if (sender && sender !== me) senders.add(sender);
+      }
+      await Promise.all([...senders].map(async (sender) => {
+        senderOnCache.set(sender, await this.readReceiptsOn(sender));
+      }));
+    }
+    const senderOn = (sender: string): boolean =>
+      effectiveKind !== 'read' || senderOnCache.get(sender) !== false;
+    const now = Date.now();
+    const updates: Array<{ messageId: string; delivered: Record<string, number>; read: Record<string, number> }> = [];
+    const result = await this.enqueueWrite(async () => {
+      const log = await this.readChatlog();
+      const cursorIdx = log.findIndex((e) => String(e.messageId) === upToMessageId);
+      if (cursorIdx < 0) return { status: 404, updated: 0 };
+      // Newest 200 messages up to the cursor: a receipt frame must
+      // not rewrite unbounded history (older ticks stay as they were).
+      const window = log.slice(Math.max(0, cursorIdx - 199), cursorIdx + 1);
+      const index = await this.ensureMsgIndex();
+      const keysByMessageId = new Map<string, string[]>();
+      for (const [dedupe, key] of index.entries()) {
+        const id = dedupe.slice(dedupe.lastIndexOf(':') + 1);
+        const list = keysByMessageId.get(id) || [];
+        list.push(key);
+        keysByMessageId.set(id, list);
+      }
+      const legacy = await this.state.storage.get<Record<string, unknown>[]>('chatlog');
+      let legacyChanged = false;
+      let updated = 0;
+      for (const entry of window) {
+        if (entry.deleted === true) continue;
+        const sender = (typeof entry.senderName === 'string' && entry.senderName
+          ? entry.senderName : String(entry.senderId ?? '')).toLowerCase();
+        if (!sender || sender === me) continue;
+        const current = sanitizeReceipts(entry.receipts);
+        if (current[effectiveKind][me] !== undefined) continue;
+        if (!senderOn(sender)) {
+          // Sender has receipts off: record delivered only.
+          if (current.delivered[me] !== undefined) continue;
+          const merged = mergeReceipts(current, { delivered: { [me]: now } });
+          if (!merged.changed) continue;
+          legacyChanged = await this.persistReceipts(entry, merged.receipts, keysByMessageId, legacy || null) || legacyChanged;
+          updates.push({ messageId: String(entry.messageId), delivered: { [me]: now }, read: {} });
+          updated += 1;
+          continue;
+        }
+        const merged = mergeReceipts(current, { [effectiveKind]: { [me]: now } });
+        if (!merged.changed) continue;
+        legacyChanged = await this.persistReceipts(entry, merged.receipts, keysByMessageId, legacy || null) || legacyChanged;
+        updates.push({
+          messageId: String(entry.messageId),
+          delivered: { [me]: merged.receipts.delivered[me] },
+          read: effectiveKind === 'read' ? { [me]: now } : {},
+        });
+        updated += 1;
+      }
+      if (legacyChanged && legacy) await this.state.storage.put('chatlog', legacy);
+      return { status: 200, updated };
+    });
+    if (updates.length) {
+      this.broadcast({ type: 'stored-receipts', updates, expiresAt: this.expiresAt() });
+    }
+    return result;
+  }
+  /** Write receipts onto every stored copy of one entry (msg: keys +
+   *  legacy array), same fan-out rule as edit/delete/meta. */
+  private async persistReceipts(
+    entry: Record<string, unknown>,
+    receipts: ReceiptMap,
+    keysByMessageId: Map<string, string[]>,
+    legacy: Record<string, unknown>[] | null,
+  ): Promise<boolean> {
+    const messageId = String(entry.messageId);
+    entry.receipts = receipts;
+    for (const key of keysByMessageId.get(messageId) || []) {
+      const copy = await this.state.storage.get<Record<string, unknown>>(key);
+      if (!copy || String(copy.messageId) !== messageId) continue;
+      copy.receipts = receipts;
+      await this.state.storage.put(key, copy);
+    }
+    let legacyChanged = false;
+    if (legacy?.length) {
+      for (const e of legacy) {
+        if (String(e.messageId) === messageId) { e.receipts = receipts; legacyChanged = true; }
+      }
+    }
+    return legacyChanged;
   }
 
   /** Server-scheduled messages (v1.2.37): stored chats only. The item
@@ -479,6 +669,7 @@ export class RoomDurableObject {
           e.isVoiceNote = false;
           delete e.voiceDurationSec;
           e.isPinned = false;
+          delete e.receipts;
           delete e.pinnedBy;
           delete e.pinnedAt;
           e.reactions = {};
@@ -855,13 +1046,16 @@ export class RoomDurableObject {
         const limit = Math.min(limitRaw, 500);
         const keyed = await this.readChatlogPage(limit, url.searchParams.get('before') || '');
         if (keyed) {
-          const hidden = await this.hiddenForMe(request.headers.get('X-Username') || '');
-          const visible = hidden.size
+          const me = request.headers.get('X-Username') || '';
+          const hidden = await this.hiddenForMe(me);
+          const visible = (hidden.size
             ? keyed.messages.filter((m) => !hidden.has(String(m.messageId)))
-            : keyed.messages;
+            : keyed.messages).map((m) => this.stripEntry(m, me));
           return new Response(JSON.stringify({
             roomCode: this.roomCode, count: visible.length, messages: visible, historyEpoch: this.historyEpoch,
             hasMore: keyed.hasMore, nextCursor: keyed.nextCursor,
+            members: await this.roomMembers(),
+            readReceiptsOn: me ? await this.readReceiptsOn(me) : true,
           }), { headers: { 'Content-Type': 'application/json' } });
         }
       }
@@ -869,12 +1063,10 @@ export class RoomDurableObject {
       // Never ship iv/ciphertext: the client renders plainText only, and
       // ciphertext entries could add megabytes to every room open.
       const hiddenFull = await this.hiddenForMe(request.headers.get('X-Username') || '');
+      const meFull = request.headers.get('X-Username') || '';
       const stripped = log
         .filter((e) => !hiddenFull.has(String(e.messageId)))
-        .map((e) => {
-          const { iv: _iv, ciphertext: _ct, ...rest } = e;
-          return rest;
-        });
+        .map((e) => this.stripEntry(e, meFull));
       if (Number.isInteger(limitRaw) && limitRaw > 0) {
         const limit = Math.min(limitRaw, 500);
         const before = url.searchParams.get('before') || '';
@@ -890,11 +1082,36 @@ export class RoomDurableObject {
         return new Response(JSON.stringify({
           roomCode: this.roomCode, count: page.length, messages: page, historyEpoch: this.historyEpoch,
           hasMore, nextCursor: hasMore && page.length ? historyCursor(page[0]) : null,
+          members: await this.roomMembers(),
+          readReceiptsOn: meFull ? await this.readReceiptsOn(meFull) : true,
         }), { headers: { 'Content-Type': 'application/json' } });
       }
-      return new Response(JSON.stringify({ roomCode: this.roomCode, count: stripped.length, messages: stripped, historyEpoch: this.historyEpoch }), {
+      return new Response(JSON.stringify({ roomCode: this.roomCode, count: stripped.length, messages: stripped, historyEpoch: this.historyEpoch, members: await this.roomMembers(), readReceiptsOn: meFull ? await this.readReceiptsOn(meFull) : true }), {
         headers: { 'Content-Type': 'application/json' },
       });
+    }
+
+    if (url.pathname === '/receipts' && request.method === 'POST') {
+      // Delivery/read receipts (v1.2.60): HTTP twin of the WS
+      // stored-receipt frame, for clients whose socket is down.
+      // Worker gate verified login + membership; allowedUsers here.
+      if (!this.isInitialized() || this.isExpired() || !this.persistent) {
+        return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+      }
+      const username = (request.headers.get('X-Username') || '').slice(0, 60);
+      if (!username) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      if (!this.userAllowed(username)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      const b = (await request.json().catch(() => ({}))) as { kind?: unknown; messageId?: unknown };
+      if ((b.kind !== 'delivered' && b.kind !== 'read')
+        || typeof b.messageId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(b.messageId)) {
+        return new Response(JSON.stringify({ error: 'Invalid receipt' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (await this.personalBlockState(username) !== 'clear') {
+        return new Response(JSON.stringify({ error: 'Chat unavailable' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      }
+      const result = await this.applyReceipts(username, b.kind, b.messageId);
+      return new Response(JSON.stringify({ ok: result.status === 200, updated: result.updated }),
+        { status: result.status, headers: { 'Content-Type': 'application/json' } });
     }
 
     if (url.pathname === '/pinned' && request.method === 'GET') {
@@ -917,8 +1134,7 @@ export class RoomDurableObject {
         if (!id || seen.has(id)) continue;
         seen.add(id);
         if (e.isPinned !== true || e.deleted === true || hidden.has(id)) continue;
-        const { iv: _iv, ciphertext: _ct, ...rest } = e;
-        pinned.push(rest);
+        pinned.push(this.stripEntry(e, request.headers.get('X-Username') || ''));
       }
       pinned.sort((a, b) => Number(a.timestamp ?? 0) - Number(b.timestamp ?? 0));
       const capped = pinned.slice(-100);
@@ -1720,6 +1936,7 @@ export class RoomDurableObject {
         }),
         lastTypingBroadcast: 0,
         keyExchangeAt: [],
+        receiptAt: [],
         lastTypingStopBroadcast: 0,
         lastSeenAt: Math.max(att.lastSeenAt, autoTs),
       });
@@ -1926,6 +2143,9 @@ export class RoomDurableObject {
             createdAt: this.createdAt,
             expiresAt: this.expiresAt(),
             historyEpoch: this.historyEpoch,
+            members: alreadyJoined.verifiedUsername ? await this.roomMembers() : undefined,
+            readReceiptsOn: alreadyJoined.verifiedUsername
+              ? await this.readReceiptsOn(alreadyJoined.verifiedUsername) : undefined,
           });
           return false;
         }
@@ -2011,19 +2231,44 @@ export class RoomDurableObject {
           return false;
         }
         for (const [oldWs] of clash) {
-          try { oldWs.close(1000, 'Reconnected from new socket'); } catch { /* ignore */ }
+          // 4009 = replaced: the old client must NOT auto-reconnect
+          // (it would evict this socket right back, ping-ponging).
+          try { oldWs.close(4009, 'Replaced by a newer connection'); } catch { /* ignore */ }
           this.sessions.delete(oldWs);
+        }
+        // Same account, new tab/device/reconnect (participantId is
+        // fresh per tab): the newest socket replaces the account's
+        // older sockets instead of counting as another participant.
+        // Before this, own zombie + peer filled a 1:1 room and the
+        // real user got ROOM_FULL while history loaded fine (P0,
+        // 23 Dec). Verified identity only — an anonymous joiner can
+        // never evict anyone.
+        if (verifiedUsername) {
+          for (const [oldWs, old] of [...this.sessions.entries()]) {
+            if (oldWs === ws) continue;
+            if ((old.verifiedUsername || '').toLowerCase() !== verifiedUsername.toLowerCase()) continue;
+            try { oldWs.close(4009, 'Replaced by a newer connection'); } catch { /* ignore */ }
+            this.sessions.delete(oldWs);
+          }
         }
 
         // Enforce this room's participant limit (2 private / 10 group)
+        // on DISTINCT identities, not sockets: one account's tabs are
+        // one participant. A genuine extra identity still gets
+        // ROOM_FULL, with close 4008 so the client retries with
+        // backoff instead of dying terminally (a slot may free up).
         const maxParticipants = maxParticipantsForMode(this.mode);
-        if (this.sessions.size >= maxParticipants && !this.sessions.has(ws)) {
+        const identities = new Set([...this.sessions.values()].map((entry) =>
+          entry.verifiedUsername ? `u:${entry.verifiedUsername.toLowerCase()}` : `p:${entry.participant.id}`));
+        const myIdentity = verifiedUsername
+          ? `u:${verifiedUsername.toLowerCase()}` : `p:${msg.participantId}`;
+        if (!identities.has(myIdentity) && identities.size >= maxParticipants && !this.sessions.has(ws)) {
           this.sendTo(ws, {
             type: 'error',
             code: 'ROOM_FULL',
             message: `This ${this.mode} room already has ${maxParticipants} participants.`,
           });
-          ws.close(4003, 'Room full');
+          ws.close(4008, 'Room full');
           return false;
         }
 
@@ -2047,6 +2292,7 @@ export class RoomDurableObject {
           }),
           lastTypingBroadcast: 0,
           keyExchangeAt: [],
+          receiptAt: [],
           lastTypingStopBroadcast: 0,
           lastSeenAt: Date.now(),
         };
@@ -2069,6 +2315,10 @@ export class RoomDurableObject {
           createdAt: this.createdAt,
           expiresAt: this.expiresAt(),
           historyEpoch: this.historyEpoch,
+          // Tick denominator + my receipt privacy (v1.2.60), verified
+          // members only — ad-hoc joiners learn neither.
+          members: verifiedUsername ? await this.roomMembers() : undefined,
+          readReceiptsOn: verifiedUsername ? await this.readReceiptsOn(verifiedUsername) : undefined,
         });
 
         // Notify peer about the new participant
@@ -2282,6 +2532,26 @@ export class RoomDurableObject {
           }, frameEpoch);
         } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'chatlog_store_failed', error: String(err) })); }
         return true;
+      }
+
+      case 'stored-receipt': {
+        const session = this.sessions.get(ws);
+        if (!session || msg.senderId !== session.participant.id) return false;
+        // Stored chats only, verified members only: the stamp carries
+        // the verified username, never a client-claimed identity.
+        if (!this.persistent || !session.verifiedUsername) return false;
+        // Receipt frames write storage: cap like key-exchange so a
+        // member cannot flood the write queue (legit bursts are one
+        // delivered+read pair per incoming message).
+        const rcptNow = Date.now();
+        session.receiptAt = (session.receiptAt || []).filter((t) => rcptNow - t < 10_000);
+        if (session.receiptAt.length >= 60) return false;
+        session.receiptAt.push(rcptNow);
+        if (await this.personalBlockState(session.verifiedUsername) !== 'clear') return false;
+        // Receipts are not room activity (like typing): a read stamp
+        // must not keep an ephemeral room alive — persistent anyway.
+        await this.applyReceipts(session.verifiedUsername, msg.kind, msg.messageId);
+        return false;
       }
 
       case 'typing': {

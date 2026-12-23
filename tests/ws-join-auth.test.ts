@@ -61,7 +61,7 @@ describe('WS join authorization', () => {
     // Legit reconnect with the same participantId replaces the zombie.
     const reconnect = fakeWs();
     expect(await join(reconnect.ws, 'alice-id', aliceToken)).toBe(true);
-    expect(alice.closes).toContain(1000);
+    expect(alice.closes).toContain(4009); // replaced: old client must not auto-reconnect
   });
 
   it('ad-hoc ephemeral code room still joins without a token', async () => {

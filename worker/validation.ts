@@ -344,6 +344,29 @@ export function validateClientMessage(raw: unknown): ValidationResult<ClientMess
       };
     }
 
+    case 'stored-receipt': {
+      const roomCheck = validateRoomCode(msg.roomCode);
+      if (!roomCheck.valid) return { valid: false, error: roomCheck.error };
+      const senderCheck = validateParticipantId(msg.senderId);
+      if (!senderCheck.valid) return { valid: false, error: 'Invalid or missing senderId' };
+      if (msg.kind !== 'delivered' && msg.kind !== 'read') {
+        return { valid: false, error: 'Invalid receipt kind' };
+      }
+      if (typeof msg.messageId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(msg.messageId)) {
+        return { valid: false, error: 'Invalid messageId' };
+      }
+      return {
+        valid: true,
+        sanitized: {
+          type: 'stored-receipt',
+          roomCode: roomCheck.sanitized!,
+          senderId: senderCheck.sanitized!,
+          kind: msg.kind,
+          messageId: msg.messageId,
+        },
+      };
+    }
+
     case 'typing': {
       const roomCheck = validateRoomCode(msg.roomCode);
       if (!roomCheck.valid) return { valid: false, error: roomCheck.error };
