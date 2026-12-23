@@ -976,6 +976,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             allowViewOnce={!storedChat}
             serverScheduled={storedChat}
             storedChat={storedChat}
+            username={displayName}
           />
         </main>
 

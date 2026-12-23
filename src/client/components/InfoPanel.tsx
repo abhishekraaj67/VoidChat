@@ -89,6 +89,20 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.74',
+    date: '23 December 2026',
+    notes: [
+      'Telegram-style stickers: pill tabs (Emoji / GIFs / Stickers) at the bottom of the panel, favorites and recents on top, pack-wise grids. Make your own pack with a name and upload PNG/WEBP stickers (512 KB each) — they send big with no bubble background. Long-press a sticker to favorite it or save it to a pack. Packs stay on this device',
+    ],
+  },
+  {
+    version: '1.2.73',
+    date: '23 December 2026',
+    notes: [
+      'Cleaner chat bar: the timer is gone from the composer — Schedule message and Send silently now live in the chat\'s 3-dot menu. Type your message, open the menu, pick a delay and it schedules right away',
+    ],
+  },
+  {
     version: '1.2.72',
     date: '23 December 2026',
     notes: [

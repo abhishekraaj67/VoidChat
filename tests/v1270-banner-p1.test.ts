@@ -2,12 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { recoveryPrompt, recoveryDismissKey } from '../src/utils/recovery-prompt.ts';
 
-// v1.2.72: annoying-banner fix + P1 polish.
+// v1.2.74: annoying-banner fix + P1 polish.
 const base = { email: '', emailPending: '', totpEnabled: false, recoveryCodesRemaining: 0 };
 const now = 1_800_000_000_000;
 const read = (f: string) => readFileSync(f, 'utf8');
 
-describe('v1.2.72 recovery strip', () => {
+describe('v1.2.74 recovery strip', () => {
   it('email service off: offers recovery codes, never the dead-end email screen', () => {
     const p = recoveryPrompt({ ...base, emailServiceConfigured: false }, 0, now);
     expect(p?.section).toBe('2fa');
@@ -44,7 +44,7 @@ describe('v1.2.72 recovery strip', () => {
   });
 });
 
-describe('v1.2.72 P1 polish', () => {
+describe('v1.2.74 P1 polish', () => {
   it('closing a Settings sub-screen returns to the menu', () => {
     const settings = read('src/client/components/SettingsPanel.tsx');
     expect(settings).toContain("if (sectionRef.current !== 'menu')");
@@ -66,15 +66,15 @@ describe('v1.2.72 P1 polish', () => {
     expect(input).toContain('Attach: video up to 50 MB · other files up to 25 MB');
     expect(input).toContain('Attach: files up to 3 MB in encrypted rooms');
   });
-  it('version is 1.2.72 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.72'");
-    expect(read('package.json')).toContain('"version": "1.2.72"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.72');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.72'");
+  it('version is 1.2.74 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.74'");
+    expect(read('package.json')).toContain('"version": "1.2.74"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.74');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.74'");
   });
 });
 
-describe('v1.2.72 approval card collapsible', () => {
+describe('v1.2.74 approval card collapsible', () => {
   it('collapsed by default, detail behind Show details, result line always visible', () => {
     const card = read('src/client/components/ApprovalCard.tsx');
     expect(card).toContain('const [expanded, setExpanded] = useState(false)');

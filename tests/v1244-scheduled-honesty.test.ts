@@ -79,17 +79,17 @@ describe('v1.2.50 scheduled honesty', () => {
     expect(src).toContain('Attachments cannot be scheduled — schedule off, this will send now.');
     expect(src).toContain('Edits cannot be scheduled — schedule off.');
     expect(src).toContain('Scheduled messages cannot include a reply yet');
-    expect(src).toContain('Boolean(replyingTo)');
+    expect(src).toContain('Scheduled messages cannot include a reply yet — cancel the reply to schedule.'); // 3-dot menu guard (v1.2.74)
     const room = read('worker/room-do.ts');
     expect(room).toContain('claim re-reads inside write queue'.split(' ')[0]); // claim present
     expect(room).toContain('the cancel/clear won');
   });
 
   it('version 1.2.50 synced with update log entry', () => {
-    expect(read('src/version.ts')).toContain("'1.2.72'");
-    expect(read('package.json')).toContain('"version": "1.2.72"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.72');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.72'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.72"');
+    expect(read('src/version.ts')).toContain("'1.2.74'");
+    expect(read('package.json')).toContain('"version": "1.2.74"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.74');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.74'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.74"');
   });
 });

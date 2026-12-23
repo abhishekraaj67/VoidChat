@@ -18,8 +18,6 @@ import {
   Trash2,
   Smile,
   BarChart3,
-  BellOff,
-  Clock3,
   FileText,
 } from 'lucide-react';
 import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea.ts';
@@ -33,6 +31,9 @@ import {
   buildMarkdownAttachment,
 } from '../../utils/long-text.ts';
 import { scheduleServerMessage, listServerScheduled, cancelServerScheduled, ServerScheduled } from '../../services/api.ts';
+import { SCHEDULE_MESSAGE_EVENT, SILENT_STATE_EVENT, TOGGLE_SILENT_EVENT } from '../../utils/send-options.ts';
+import { StickerPanel } from './StickerPanel.tsx';
+import { STICKER_IMG_MARKER, type Sticker } from '../../utils/stickers.ts';
 
 const MAX_CHAR_COUNT = 2000; // message limit — unchanged (owner decision 23 Dec 2026).
 // Text over it is never cut or rejected: it sends as a .md file (v1.2.61).
@@ -76,6 +77,8 @@ interface MessageInputProps {
   /** Cloud (stored) chat: tiered big-file limits + chunked upload.
    *  Encrypted code rooms keep 3 MB end-to-end encrypted files. */
   storedChat?: boolean;
+  /** Own username: sticker packs are stored per account on device. */
+  username?: string;
 }
 
 /** Best-effort video poster frame + duration from the local file.
@@ -138,6 +141,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   allowViewOnce = false,
   serverScheduled = false,
   storedChat = false,
+  username = '',
 }) => {
   const [text, setText] = useState('');
   // Bundle staging (v1.2.65): up to 10 files, one message, one
@@ -152,7 +156,6 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const [panel, setPanel] = useState<null | 'emoji' | 'sticker' | 'gif' | 'poll' | 'approval'>(null);
   const [silent, setSilent] = useState(false);
   const [scheduleMin, setScheduleMin] = useState(0);
-  const [sendOptionsOpen, setSendOptionsOpen] = useState(false);
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState('');
   const [pollError, setPollError] = useState('');
@@ -338,16 +341,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   }, [roomCode]);
 
   useEffect(() => {
-    if (!panel && !sendOptionsOpen) return;
+    if (!panel) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (panel) setPanel(null);
-        if (sendOptionsOpen) setSendOptionsOpen(false);
-      }
+      if (e.key === 'Escape') setPanel(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [panel, sendOptionsOpen]);
+  }, [panel]);
 
   // Voice note recording state
   const [isRecording, setIsRecording] = useState(false);
@@ -556,20 +556,24 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     handleFiles(Array.from(e.dataTransfer.files || []));
   };
 
-  const handleSend = () => {
+  // minutesOverride: the 3-dot menu's "Schedule message" picks a
+  // delay and schedules the typed text right away (v1.2.74); the
+  // armed scheduleMin path stays for safety guards.
+  const handleSend = (minutesOverride?: number) => {
     const trimmed = text.trim();
     if (disabled) return;
+    const effectiveScheduleMin = minutesOverride ?? scheduleMin;
 
     // Belt-and-braces (v1.2.45): an armed schedule must never fall
     // through to an immediate send or silently drop its reply.
-    if (scheduleMin > 0 && (stagedFile || editingMessage)) {
+    if (effectiveScheduleMin > 0 && (stagedFile || editingMessage)) {
       setScheduleMin(0);
       setScheduledNote(stagedFile
         ? 'Attachments cannot be scheduled — schedule off. Press send again to send now.'
         : 'Edits cannot be scheduled — schedule off. Press again to save the edit.');
       return;
     }
-    if (scheduleMin > 0 && replyingTo) {
+    if (effectiveScheduleMin > 0 && replyingTo) {
       setScheduledNote('Scheduled messages cannot include a reply yet — send now, or cancel the reply to schedule.');
       return;
     }
@@ -607,17 +611,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       return;
     }
     const outgoing = silent ? `[[SILENT]]${trimmed}` : trimmed;
-    if (scheduleMin > 0 && !stagedFile) {
+    if (effectiveScheduleMin > 0 && !stagedFile) {
       // In-flight guard: persist is async and the composer clears only
       // after it, so a double Enter/tap queued the same text twice
       // under different ids (server dedupe cannot catch that).
       if (schedBusyRef.current) return;
       schedBusyRef.current = true;
       const item: SchedItem = {
-        id: newSchedId(), text: outgoing, at: Date.now() + scheduleMin * 60_000,
+        id: newSchedId(), text: outgoing, at: Date.now() + effectiveScheduleMin * 60_000,
         owner: owner(), attempts: 0, state: 'pending',
       };
-      const mins = scheduleMin;
+      const mins = effectiveScheduleMin;
       if (serverScheduled) {
         // Server holds it and posts at the time, app open or not.
         // Composer clears only after the server confirms.
@@ -665,6 +669,47 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     onTyping(false);
     if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
   };
+
+  // 3-dot menu send options (v1.2.74): schedule/silent moved out of
+  // the composer bar into the chat's More menu (Header dispatches).
+  const handleSendRef = useRef(handleSend); handleSendRef.current = handleSend;
+  const composerStateRef = useRef({ text, disabled, stagedFile, editingMessage, replyingTo, overTextLimit });
+  composerStateRef.current = { text, disabled, stagedFile, editingMessage, replyingTo, overTextLimit };
+  useEffect(() => {
+    const onSchedule = (e: Event) => {
+      const minutes = Number((e as CustomEvent).detail?.minutes) || 0;
+      if (!minutes) return;
+      const st = composerStateRef.current;
+      if (st.disabled) { setScheduledNote('This chat is not ready yet — wait for it to connect, then schedule.'); return; }
+      if (!st.text.trim()) {
+        setScheduledNote('Type your message first, then pick Schedule message from the 3-dot menu.');
+        textareaRef.current?.focus();
+        return;
+      }
+      if (st.stagedFile) { setScheduledNote('Attachments cannot be scheduled — remove the file to schedule this text.'); return; }
+      if (st.editingMessage) { setScheduledNote('Edits cannot be scheduled — save or cancel the edit first.'); return; }
+      if (st.replyingTo) { setScheduledNote('Scheduled messages cannot include a reply yet — cancel the reply to schedule.'); return; }
+      if (st.overTextLimit) { setScheduledNote('Long text sends as a .md file and cannot be scheduled.'); return; }
+      handleSendRef.current(minutes);
+    };
+    const onToggleSilent = () => {
+      if (composerStateRef.current.disabled) return;
+      setSilent((v) => {
+        setScheduledNote(v ? 'Silent off — the next message will notify normally.' : 'Silent on — the next message will not notify.');
+        return !v;
+      });
+    };
+    window.addEventListener(SCHEDULE_MESSAGE_EVENT, onSchedule);
+    window.addEventListener(TOGGLE_SILENT_EVENT, onToggleSilent);
+    return () => {
+      window.removeEventListener(SCHEDULE_MESSAGE_EVENT, onSchedule);
+      window.removeEventListener(TOGGLE_SILENT_EVENT, onToggleSilent);
+    };
+  }, []);
+  // Keep the 3-dot menu's silent check mark honest.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent(SILENT_STATE_EVENT, { detail: { silent } }));
+  }, [silent]);
 
   // One-tap long-text send (v1.2.61): full text as a .md attachment
   // (exact bytes), short summary as the caption. Reply and silent
@@ -986,25 +1031,6 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           </div>
         ))}
 
-        {sendOptionsOpen && (
-          <div className="mb-1.5 flex items-center gap-3 bg-[#17212B] rounded-2xl px-3 py-2 text-sm text-[#8B9BAB] border border-black/40">
-            <label className={`flex items-center gap-1.5 ${scheduleMin > 0 ? 'text-[#3390EC]' : ''}`} title="Schedule send">
-              <Clock3 className="w-[18px] h-[18px]" /> Schedule
-              <select value={scheduleMin} disabled={disabled || Boolean(stagedFile) || Boolean(editingMessage) || Boolean(replyingTo)}
-                onChange={(e) => setScheduleMin(Number(e.target.value))} aria-label="Schedule send"
-                className="bg-[#242F3D] rounded-full px-2 py-1 text-xs text-white outline-none cursor-pointer disabled:opacity-40 [&>option]:bg-[#17212B]">
-                <option value={0}>Now</option>
-                <option value={1}>in 1 min</option>
-                <option value={5}>in 5 min</option>
-                <option value={15}>in 15 min</option>
-                <option value={60}>in 1 hour</option>
-              </select>
-            </label>
-            <button type="button" onClick={() => setSilent((v) => !v)} disabled={disabled} aria-label={silent ? 'Silent on' : 'Send silently'} aria-pressed={silent}
-              className={`flex items-center gap-1.5 cursor-pointer ${silent ? 'text-[#3390EC]' : 'hover:text-white'}`}><BellOff className="w-[18px] h-[18px]" /> Silent</button>
-            <button type="button" onClick={() => setSendOptionsOpen(false)} aria-label="Close send options" className="ml-auto hover:text-white cursor-pointer px-1"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-          </div>
-        )}
         {scheduledNote && <div className="mb-1 text-[11px] text-[#8B9BAB]">🕐 {scheduledNote}</div>}
         {overTextLimit && !editingMessage && (
           <div id="send-as-md-bar" className="mb-1.5 rounded-2xl bg-[#182533] border border-[#3390EC]/50 px-3 py-2.5 text-white">
@@ -1062,30 +1088,32 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         )}
         {panel && (
           <div className="mb-2 bg-[#17212B] rounded-2xl p-3 text-white border border-black/40 shadow-xl">
-            <div className="flex items-center gap-2 mb-2 text-xs" role="tablist" aria-label="Composer pickers">
-              {([
-                ['emoji', 'Emoji'],
-                ['sticker', 'Stickers'],
-                ['gif', 'GIF'],
-                ['poll', 'Poll'],
-                ['approval', 'Approval'],
-              ] as const).map(([t, label]) => (
-                <button key={t} type="button" role="tab" aria-selected={panel === t} onClick={() => setPanel(t)}
-                  className={`px-2.5 py-1 rounded-full cursor-pointer ${panel === t ? 'bg-[#3390EC] text-white' : 'bg-white/10 text-[#8B9BAB] hover:text-white'}`}>
-                  {label}
-                </button>
-              ))}
-              <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="ml-auto text-[#8B9BAB] hover:text-white cursor-pointer px-2"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-            </div>
             {panel === 'emoji' && <div className="grid grid-cols-8 gap-1 text-2xl">
               {['😀','😂','❤️','👍','🔥','🎉','😮','😢','🙏','👏','💯','🚀','⭐','🍕','⚽','🎵','😎','🤔','👀','✅','❌','🙌','💪','🌙'].map((e) => (
                 <button key={e} type="button" className="cursor-pointer hover:scale-125 transition-transform" onClick={() => setText((t) => truncateToBoundary(t + e, MAX_COMPOSER_UNITS))}>{e}</button>))}
             </div>}
-            {panel === 'sticker' && <div className="grid grid-cols-6 gap-2 text-5xl">
-              {['😀','😂','❤️','🔥','🎉','👍','😎','🙏','💯','🚀','⭐','👏'].map((e) => (
-                <button key={e} type="button" disabled={disabled} className="cursor-pointer hover:scale-110 transition-transform disabled:opacity-40 disabled:cursor-not-allowed" title="Send sticker"
-                  onClick={() => { if (!disabled) { disarmScheduleFor('Stickers'); onSendMessage(`${consumeSilentPrefix()}[[STICKER]]${e}`, undefined, replyingTo || undefined); if (onCancelReply) onCancelReply(); setPanel(null); } }}>{e}</button>))}
-            </div>}
+            {panel === 'sticker' && (
+              <StickerPanel
+                username={username}
+                disabled={disabled}
+                onSendSticker={(sticker: Sticker) => {
+                  if (disabled) return;
+                  disarmScheduleFor('Stickers');
+                  if (sticker.kind === 'emoji' && sticker.emoji) {
+                    onSendMessage(`${consumeSilentPrefix()}[[STICKER]]${sticker.emoji}`, undefined, replyingTo || undefined);
+                  } else if (sticker.kind === 'image' && sticker.dataUrl) {
+                    onSendMessage(`${consumeSilentPrefix()}${STICKER_IMG_MARKER}`, {
+                      name: sticker.name || 'sticker.png',
+                      type: sticker.type || 'image/png',
+                      size: sticker.size || 0,
+                      dataUrl: sticker.dataUrl,
+                    }, replyingTo || undefined);
+                  }
+                  if (onCancelReply) onCancelReply();
+                  setPanel(null);
+                }}
+              />
+            )}
             {panel === 'gif' && <div>
               <div className="grid grid-cols-6 gap-2 text-5xl">
               {['🎉','🔥','👏','😂','🚀','❤️','⭐','🎵','⚽','🌈','💃','🕺'].map((e) => (
@@ -1109,6 +1137,24 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               <button type="button" disabled={disabled} className="bg-amber-400 text-black font-semibold rounded-full px-4 py-1.5 text-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 onClick={() => { if (disabled) return; if (!approvalTitle.trim()) { setApprovalError('Add a title first.'); return; } if (approvalLink.trim() && !/^https?:\/\/\S+$/.test(approvalLink.trim())) { setApprovalError('Link must start with http:// or https://'); return; } if (!onCreateApproval) { setApprovalError('Approval cards are not available in this chat.'); return; } void Promise.resolve(onCreateApproval(approvalTitle.trim(), approvalDetail.trim(), approvalLink.trim())).then((ok) => { if (ok === false) { setApprovalError('Approval card could not be created — your text is still here, try again.'); } else { disarmSilentFor('Approval cards', disarmScheduleFor('Approval cards')); if (replyingTo && onCancelReply) { onCancelReply(); setScheduledNote('Approval cards cannot include a reply — reply cleared.'); } setApprovalTitle(''); setApprovalDetail(''); setApprovalLink(''); setApprovalError(''); setPanel(null); } }); }}>Send approval card</button>
             </div>}
+            {/* Telegram-style pill tabs at the bottom of the panel. */}
+            <div className="flex justify-center mt-3">
+              <div className="inline-flex items-center gap-1 bg-[#0E1621] rounded-full p-1 text-[13px]" role="tablist" aria-label="Composer pickers">
+                {([
+                  ['emoji', 'Emoji'],
+                  ['gif', 'GIFs'],
+                  ['sticker', 'Stickers'],
+                  ['poll', 'Poll'],
+                  ['approval', 'Approval'],
+                ] as const).map(([t, label]) => (
+                  <button key={t} type="button" role="tab" aria-selected={panel === t} onClick={() => setPanel(t)}
+                    className={`px-3.5 py-1.5 rounded-full cursor-pointer font-medium ${panel === t ? 'bg-[#2B5278] text-white' : 'text-[#8B9BAB] hover:text-white'}`}>
+                    {label}
+                  </button>
+                ))}
+                <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="text-[#8B9BAB] hover:text-white cursor-pointer px-2"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+              </div>
+            </div>
           </div>
         )}
         {isRecording ? (
@@ -1180,9 +1226,6 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                   {text.length.toLocaleString()}/{silent ? MAX_CHAR_COUNT - SILENT_PREFIX_LEN : MAX_CHAR_COUNT}
                 </span>
               )}
-            <button type="button" onClick={() => setSendOptionsOpen((v) => !v)} disabled={disabled}
-              aria-label="Schedule or send silently" aria-expanded={sendOptionsOpen} title="Schedule / silent send"
-              className={`w-11 h-11 flex items-center justify-center rounded-full hover:bg-[#202B36] cursor-pointer shrink-0 ${scheduleMin > 0 || silent ? 'text-[#3390EC]' : 'text-[#8B9BAB]'}`}><Clock3 className="w-[22px] h-[22px]" /></button>
             <button
               id="attach-file-btn"
               type="button"
@@ -1213,7 +1256,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 <button
                   id="send-message-btn"
                   type="button"
-                  onClick={handleSend}
+                  onClick={() => handleSend()}
                   disabled={!canSend}
                   aria-label={editingMessage ? 'Save edit' : 'Send message'}
                   className="w-12 h-12 flex items-center justify-center rounded-full bg-[#3390EC] hover:brightness-95 text-white transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-md shrink-0 tc-fade-up tc-composer-action"

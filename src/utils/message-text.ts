@@ -116,6 +116,7 @@ export function replySnippet(text: string, forwardedFrom?: ForwardedFrom): strin
   let body = displayParts(text || '', forwardedFrom).body.trim();
   const poll = body.match(/^\[\[(?:POLL|APPROVAL):[A-Za-z0-9_-]{1,64}\]\]\s?([\s\S]*)$/);
   if (poll) body = poll[1].trim() || 'Poll';
+  if (body === '[[STICKER-IMG]]') body = 'Sticker';
   const sticker = body.match(/^\[\[(?:STICKER|GIF)\]\]([\s\S]+)$/);
   if (sticker) body = sticker[1].trim();
   return truncateToBoundary(maskSpoilers(body), 160);
@@ -147,6 +148,7 @@ export function searchableText(text: string, forwardedFrom?: ForwardedFrom): str
   let body = parsed.body;
   const poll = body.match(/^\[\[(?:POLL|APPROVAL):[A-Za-z0-9_-]{1,64}\]\]\s?([\s\S]*)$/);
   if (poll) body = poll[1];
+  if (body.trim() === '[[STICKER-IMG]]') body = 'sticker';
   const sticker = body.match(/^\[\[(?:STICKER|GIF)\]\]([\s\S]+)$/);
   if (sticker) body = sticker[1];
   body = mapOutsideCode(body, (part) => part
@@ -165,7 +167,7 @@ export function searchableText(text: string, forwardedFrom?: ForwardedFrom): str
  */
 export function firstVisibleUrl(text: string, forwardedFrom?: ForwardedFrom): string | null {
   const body = displayParts(text || '', forwardedFrom).body;
-  if (/^\[\[(?:POLL:|APPROVAL:|STICKER\]\]|GIF\]\])/.test(body)) return null;
+  if (/^\[\[(?:POLL:|APPROVAL:|STICKER\]\]|STICKER-IMG\]\]|GIF\]\])/.test(body)) return null;
   const visible = mapOutsideCode(body, (part) => part.replace(/\|\|[^|]+\|\|/g, ' '))
     .replace(/`[^`\n]+`/g, ' ');
   const match = visible.match(/https?:\/\/[^\s<>"'`]+/);

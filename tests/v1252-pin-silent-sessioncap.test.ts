@@ -51,7 +51,7 @@ describe('v1.2.52 cumulative unpin + silent instant sends + session cap', () => 
   it('silent is honoured by sticker/GIF and disarmed loudly for poll/voice/edit', () => {
     const src = read('src/client/components/MessageInput.tsx');
     expect(src).toContain('const consumeSilentPrefix = (): string => {');
-    expect(src).toContain("onSendMessage(`${consumeSilentPrefix()}[[STICKER]]${e}`, undefined, replyingTo || undefined)");
+    expect(src).toContain("onSendMessage(`${consumeSilentPrefix()}[[STICKER]]${sticker.emoji}`, undefined, replyingTo || undefined)");
     expect(src).toContain("onSendMessage(`${consumeSilentPrefix()}[[GIF]]${e}`, undefined, replyingTo || undefined)");
     expect(src).toContain("disarmSilentFor('Voice notes', disarmScheduleFor('Voice notes'));");
     expect(src).toContain("disarmSilentFor('Polls', disarmScheduleFor('Polls'));");
@@ -91,10 +91,10 @@ describe('v1.2.52 cumulative unpin + silent instant sends + session cap', () => 
     expect([...map.keys()].filter((k) => k.startsWith('session:')).length).toBe(21);
   }, 60_000);
 
-  it('version is 1.2.72 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.72'");
-    expect(read('package.json')).toContain('"version": "1.2.72"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.72');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.72'");
+  it('version is 1.2.74 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.74'");
+    expect(read('package.json')).toContain('"version": "1.2.74"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.74');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.74'");
   });
 });

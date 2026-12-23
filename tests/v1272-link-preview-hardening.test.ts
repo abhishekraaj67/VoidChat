@@ -4,8 +4,8 @@ import {
   isFetchablePreviewUrl, parseOpenGraph, getLinkPreview, fetchPreviewImage,
 } from '../worker/link-preview.ts';
 
-// v1.2.72: link-preview hardening found in the fresh sweep of v1.2.72.
-describe('v1.2.72 hostile page metadata cannot crash the preview', () => {
+// v1.2.74: link-preview hardening found in the fresh sweep of v1.2.74.
+describe('v1.2.74 hostile page metadata cannot crash the preview', () => {
   it('out-of-range and surrogate numeric entities become U+FFFD, not RangeError', () => {
     const p = parseOpenGraph(
       '<meta property="og:title" content="Boom &#999999999; &#x110000; &#55296; ok">',
@@ -29,7 +29,7 @@ describe('v1.2.72 hostile page metadata cannot crash the preview', () => {
   });
 });
 
-describe('v1.2.72 SSRF guard: IPv6 forms embedding a private IPv4', () => {
+describe('v1.2.74 SSRF guard: IPv6 forms embedding a private IPv4', () => {
   it('refuses NAT64, 6to4, Teredo and v4-translated literals', () => {
     for (const u of [
       'http://[64:ff9b::a9fe:a9fe]/', // NAT64 -> 169.254.169.254
@@ -45,7 +45,7 @@ describe('v1.2.72 SSRF guard: IPv6 forms embedding a private IPv4', () => {
   });
 });
 
-describe('v1.2.72 thumbnail proxy checks magic bytes, not just the header', () => {
+describe('v1.2.74 thumbnail proxy checks magic bytes, not just the header', () => {
   const serve = (body: Uint8Array, type: string) => async () =>
     new Response(body as BodyInit, { headers: { 'Content-Type': type } });
   it('HTML bytes declared as image/png are refused', async () => {
@@ -63,12 +63,12 @@ describe('v1.2.72 thumbnail proxy checks magic bytes, not just the header', () =
   });
 });
 
-describe('v1.2.72 version sync', () => {
-  it('version is 1.2.72 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.72'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.72"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.72');
+describe('v1.2.74 version sync', () => {
+  it('version is 1.2.74 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.74'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.74"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.74');
     expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8'))
-      .toContain("version: '1.2.72'");
+      .toContain("version: '1.2.74'");
   });
 });

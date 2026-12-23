@@ -4,10 +4,10 @@ import {
   isFetchablePreviewUrl, parseOpenGraph, getLinkPreview, fetchPreviewImage,
 } from '../worker/link-preview.ts';
 
-// v1.2.72: Telegram-style rich link preview + pill composer.
+// v1.2.74: Telegram-style rich link preview + pill composer.
 const read = (f: string) => readFileSync(f, 'utf8');
 
-describe('v1.2.72 link preview SSRF guard', () => {
+describe('v1.2.74 link preview SSRF guard', () => {
   it('allows ordinary public https links', () => {
     expect(isFetchablePreviewUrl('https://youtube.com/@Anktastic?si=x')).toBe(true);
     expect(isFetchablePreviewUrl('https://example.com/page')).toBe(true);
@@ -25,7 +25,7 @@ describe('v1.2.72 link preview SSRF guard', () => {
   });
 });
 
-describe('v1.2.72 OpenGraph parsing', () => {
+describe('v1.2.74 OpenGraph parsing', () => {
   const html = `<html><head>
     <meta property="og:site_name" content="YouTube">
     <meta property="og:title" content="Anktastic &amp; Friends">
@@ -52,7 +52,7 @@ describe('v1.2.72 OpenGraph parsing', () => {
   });
 });
 
-describe('v1.2.72 preview fetching', () => {
+describe('v1.2.74 preview fetching', () => {
   it('YouTube goes through oEmbed (title, author, thumbnail)', async () => {
     const fake = async (input: string) => {
       expect(input).toContain('youtube.com/oembed');
@@ -91,7 +91,7 @@ describe('v1.2.72 preview fetching', () => {
   });
 });
 
-describe('v1.2.72 wiring', () => {
+describe('v1.2.74 wiring', () => {
   it('route is login-gated, rate-limited, failure answers preview:null', () => {
     const index = read('worker/index.ts');
     expect(index).toContain("url.pathname === '/api/link-preview'");
@@ -126,17 +126,17 @@ describe('v1.2.72 wiring', () => {
     expect(input).toContain('w-12 h-12'); // 48px touch target outside
     expect(input).toContain('Attach: video up to 50 MB'); // limit line kept
   });
-  it('version is 1.2.72 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.72'");
-    expect(read('package.json')).toContain('"version": "1.2.72"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.72');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.72'");
+  it('version is 1.2.74 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.74'");
+    expect(read('package.json')).toContain('"version": "1.2.74"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.74');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.74'");
   });
 });
 
 import { parseCustomFolders, moveToFolder, sanitizeFolderName } from '../src/utils/chat-folders.ts';
 
-describe('v1.2.72 move to folder + delete from my list', () => {
+describe('v1.2.74 move to folder + delete from my list', () => {
   it('custom folders: create on move, reassign, remove, cap and sanitize', () => {
     let f = parseCustomFolders(null);
     f = moveToFolder(f, 'personal:abhishek', '  Kaam   wale ');

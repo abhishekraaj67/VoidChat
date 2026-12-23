@@ -150,7 +150,7 @@ describe('v1.1.9 Bugs #13-#15: Keyboard Escape, ARIA, button types, in-app Story
     expect(mi).toContain('role="tablist"');
     expect(mi).toContain('role="tab"');
     expect(mi).toContain('aria-selected={panel ===');
-    expect(mi).toContain("'GIF'");
+    expect(mi).toContain("'GIFs'");
   });
 
   it('Bug #14: Topic creation in GroupInfoPanel is gated strictly to admins', () => {

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bell, BellOff, Bookmark, Eraser, Info, LogOut, MoreVertical, Phone, Search, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, Bookmark, Check, ChevronDown, Clock3, Eraser, Info, LogOut, MoreVertical, Phone, Search, Trash2 } from 'lucide-react';
 import { getChatInitials } from '../../utils/format.ts';
 import { MUTE_CHANGED_EVENT, foldLegacyMute, isEntryMuted, setEntryMuted } from '../../utils/mute.ts';
+import { SCHEDULE_MESSAGE_EVENT, SCHEDULE_OPTIONS, SILENT_STATE_EVENT, TOGGLE_SILENT_EVENT } from '../../utils/send-options.ts';
 
 interface HeaderProps {
   roomCode: string;
@@ -31,6 +32,15 @@ export const Header: React.FC<HeaderProps> = ({
   onLeave, onBack, onOpenInfo, onClearHistory, onDeleteChat, embedded = false, username = '', entryKey = '',
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [silentOn, setSilentOn] = useState(false);
+  // Silent state is owned by the composer; it broadcasts changes so
+  // the menu can show the check mark honestly.
+  useEffect(() => {
+    const onSilent = (e: Event) => setSilentOn(Boolean((e as CustomEvent).detail?.silent));
+    window.addEventListener(SILENT_STATE_EVENT, onSilent);
+    return () => window.removeEventListener(SILENT_STATE_EVENT, onSilent);
+  }, []);
   const readMuted = () => entryKey && username ? foldLegacyMute(username, entryKey, roomCode)
     : (() => { try { return localStorage.getItem(`voidchat-muted-${roomCode}`) === '1'; } catch { return false; } })();
   const [muted, setMuted] = useState<boolean>(readMuted);
@@ -98,7 +108,7 @@ export const Header: React.FC<HeaderProps> = ({
           <Search className="w-5 h-5" />
         </button>
         <div className="relative shrink-0" ref={menuRef}>
-          <button type="button" onClick={() => setMenuOpen((v) => !v)} aria-label="More options" aria-expanded={menuOpen}
+          <button type="button" onClick={() => { setMenuOpen((v) => !v); setScheduleOpen(false); }} aria-label="More options" aria-expanded={menuOpen}
             className="w-10 h-10 rounded-full flex items-center justify-center text-[#8B9BAB] hover:bg-[#202B36] hover:text-white transition-colors cursor-pointer">
             <MoreVertical className="w-5 h-5" />
           </button>
@@ -114,6 +124,24 @@ export const Header: React.FC<HeaderProps> = ({
                 className="w-full flex items-center gap-3 px-4 py-2.5 text-[15px] text-white hover:bg-[#202B36] cursor-pointer text-left">
                 {muted ? <Bell className="w-5 h-5 text-[#8B9BAB]" /> : <BellOff className="w-5 h-5 text-[#8B9BAB]" />}
                 {muted ? 'Unmute' : 'Mute'}
+              </button>
+              <button type="button" role="menuitem" aria-expanded={scheduleOpen} onClick={() => setScheduleOpen((v) => !v)}
+                className="w-full flex items-center gap-3 px-4 py-2.5 text-[15px] text-white hover:bg-[#202B36] cursor-pointer text-left">
+                <Clock3 className="w-5 h-5 text-[#8B9BAB]" /> Schedule message
+                <ChevronDown className={`w-4 h-4 ml-auto text-[#8B9BAB] transition-transform ${scheduleOpen ? 'rotate-180' : ''}`} />
+              </button>
+              {scheduleOpen && SCHEDULE_OPTIONS.map((o) => (
+                <button key={o.minutes} type="button" role="menuitem"
+                  onClick={() => { setMenuOpen(false); setScheduleOpen(false); window.dispatchEvent(new CustomEvent(SCHEDULE_MESSAGE_EVENT, { detail: { minutes: o.minutes } })); }}
+                  className="w-full flex items-center gap-3 pl-12 pr-4 py-2 text-[15px] text-white hover:bg-[#202B36] cursor-pointer text-left">
+                  Send {o.label}
+                </button>
+              ))}
+              <button type="button" role="menuitem" aria-pressed={silentOn}
+                onClick={() => { setMenuOpen(false); window.dispatchEvent(new CustomEvent(TOGGLE_SILENT_EVENT)); }}
+                className="w-full flex items-center gap-3 px-4 py-2.5 text-[15px] text-white hover:bg-[#202B36] cursor-pointer text-left">
+                <BellOff className="w-5 h-5 text-[#8B9BAB]" /> Send silently
+                {silentOn && <Check className="w-4 h-4 ml-auto text-[#3390EC]" aria-label="Silent on" />}
               </button>
               {onClearHistory && (
                 <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onClearHistory(); }}

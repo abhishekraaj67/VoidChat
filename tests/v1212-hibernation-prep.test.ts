@@ -125,7 +125,7 @@ describe('v1.2.16 light + layout fixes', () => {
   it('link card uses flippable surface, deleted sender uses tc-sender-name', () => {
     const chat = readFileSync('src/client/components/ChatArea.tsx', 'utf8');
     expect(chat).not.toContain('bg-black/25');
-    // v1.2.72: card moved to LinkPreviewCard, same flippable surface.
+    // v1.2.74: card moved to LinkPreviewCard, same flippable surface.
     expect(readFileSync('src/client/components/LinkPreviewCard.tsx', 'utf8')).toContain('tc-link-card');
     expect(chat).not.toContain("text-[#e5a76b] font-semibold");
     const css = readFileSync('src/index.css', 'utf8');
@@ -139,10 +139,10 @@ describe('v1.2.16 light + layout fixes', () => {
     expect(panel).toContain('shrink-0 whitespace-nowrap');
   });
 
-  it('version is 1.2.72 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.72'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.72"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.72');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.72'");
+  it('version is 1.2.74 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.74'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.74"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.74');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.74'");
   });
 });

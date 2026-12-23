@@ -65,10 +65,11 @@ describe('UI guards', () => {
     expect(s).toContain('const discover = searching ?');
     expect(s).toContain('voidchat-opened-personal-');
   });
-  it('composer: schedule/silent behind clock options, not in the bar', () => {
+  it('composer: schedule/silent in the 3-dot menu, timer not in the bar (v1.2.74)', () => {
     const s = read('src/client/components/MessageInput.tsx');
-    expect(s).toContain('sendOptionsOpen');
-    expect(s).toContain('Schedule or send silently');
+    expect(s).not.toContain('sendOptionsOpen');
+    expect(s).not.toContain('Schedule or send silently');
+    expect(read('src/client/components/Header.tsx')).toContain('Schedule message');
   });
   it('discovery join uses the join response room code', () => {
     const s = read('src/services/api.ts');

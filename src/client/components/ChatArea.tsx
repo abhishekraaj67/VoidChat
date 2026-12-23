@@ -15,6 +15,10 @@ import { useBackClose } from '../../hooks/useBackClose.ts';
 import { receiptInfoRows } from '../../utils/receipts.ts';
 import { shouldCollapse } from '../../utils/collapse.ts';
 import {
+  isStickerImageBody, loadStickerState, saveStickerState, toggleFavorite,
+  addStickerToPack, createPack, validateStickerFile, type Sticker,
+} from '../../utils/stickers.ts';
+import {
   Lock,
   ShieldCheck,
   MessageSquare,
@@ -203,6 +207,48 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   // Long messages collapse automatically (v1.2.67); per-message
   // expand state, search match auto-expands so the highlight shows.
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [stickerMenuId, setStickerMenuId] = useState<string | null>(null);
+  const [stickerNote, setStickerNote] = useState('');
+  // Save a received sticker into my favorites / a pack (v1.2.74).
+  const saveReceivedSticker = async (msg: ChatMessage, where: 'favorite' | 'pack') => {
+    const att = msg.attachment;
+    if (!att) return;
+    let dataUrl = att.dataUrl;
+    if (!dataUrl && att.streamUrl) {
+      try {
+        const blob = await (await fetch(att.streamUrl)).blob();
+        dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('read failed'));
+          reader.readAsDataURL(blob);
+        });
+      } catch { /* handled below */ }
+    }
+    const sticker: Sticker = {
+      id: `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      kind: 'image', name: att.name, type: att.type, size: att.size, dataUrl,
+    };
+    const err = !dataUrl ? 'Sticker has not loaded yet — try again in a moment.'
+      : validateStickerFile({ name: att.name, type: att.type, size: att.size });
+    if (err) { setStickerNote(err); return; }
+    let state = loadStickerState(currentUserName);
+    if (where === 'favorite') {
+      state = toggleFavorite(state, sticker);
+    } else {
+      let pack = state.packs.find((pk) => pk.id !== 'starter');
+      if (!pack) {
+        const made = createPack(state, 'My stickers');
+        state = made.state;
+        pack = state.packs[state.packs.length - 1];
+      }
+      state = addStickerToPack(state, pack.id, sticker);
+    }
+    setStickerNote(saveStickerState(currentUserName, state)
+      ? (where === 'favorite' ? 'Saved to favorites.' : 'Saved to pack.')
+      : 'Device storage is full — sticker not saved.');
+    setStickerMenuId(null);
+  };
   const collapsible = (msg: ChatMessage, node: React.ReactNode, forceExpand = false): React.ReactNode => {
     if (!shouldCollapse(msg.text)) return node;
     const expanded = forceExpand || expandedIds.has(msg.id);
@@ -503,6 +549,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         const nextSameSender = Boolean(nextItem && nextItem.kind === 'message' && (nextItem as ChatMessage).senderId === msg.senderId && Math.abs((nextItem as ChatMessage).timestamp - msg.timestamp) < 5 * 60 * 1000);
         const emojiOnly = !msg.attachment && !msg.replyTo && isEmojiOnly(msg.text || '');
         const isFile = Boolean(msg.attachment);
+        const isStickerImg = Boolean(msg.attachment?.type.startsWith('image/')
+          && isStickerImageBody(displayParts(msg.text || '', msg.forwardedFrom).body));
         const attachment = msg.attachment;
         const isImage = attachment?.type.startsWith('image/');
         const fileKindLabel = isImage ? 'Photo'
@@ -721,6 +769,34 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         )}
                       </span>
                     )}
+                  </div>
+                </div>
+              ) : isStickerImg && attachment ? (
+                /* Sticker: big image, no bubble background (Telegram style). */
+                <div className="w-fit max-w-full" id={`chat-sticker-${msg.id}`}>
+                  <img
+                    src={attachment.streamUrl || attachment.dataUrl}
+                    alt={attachment.name || 'sticker'}
+                    className="w-44 h-44 sm:w-52 sm:h-52 object-contain select-none cursor-pointer"
+                    draggable={false}
+                    title="Sticker — long-press for favorite / save to pack"
+                    onContextMenu={(e) => { e.preventDefault(); setStickerMenuId((prev) => (prev === msg.id ? null : msg.id)); }}
+                    onClick={() => setStickerMenuId((prev) => (prev === msg.id ? null : msg.id))}
+                  />
+                  {stickerMenuId === msg.id && (
+                    <div className="mt-1 flex flex-wrap gap-1.5 text-[12px]" role="menu" aria-label="Sticker options">
+                      <button type="button" role="menuitem" className="px-2.5 py-1 rounded-full bg-[#182533] border border-[#242F3D] text-[#6AB3F3] hover:underline cursor-pointer"
+                        onClick={() => void saveReceivedSticker(msg, 'favorite')}>☆ Add to favorites</button>
+                      <button type="button" role="menuitem" className="px-2.5 py-1 rounded-full bg-[#182533] border border-[#242F3D] text-[#6AB3F3] hover:underline cursor-pointer"
+                        onClick={() => void saveReceivedSticker(msg, 'pack')}>Save to pack</button>
+                    </div>
+                  )}
+                  {stickerNote && stickerMenuId === null && (
+                    <div role="status" className="mt-1 text-[11px] text-[#6AB3F3]">{stickerNote}</div>
+                  )}
+                  <div className="mt-0.5 rounded-full bg-[#17212B]/80 px-2 py-0.5 text-white/85 w-fit ml-auto flex items-center gap-1 text-xs select-none">
+                    <span>{formatTimestamp(msg.timestamp)}</span>
+                    {isOwn && <DeliveryStatus msg={msg} onRetry={onRetry} />}
                   </div>
                 </div>
               ) : msg.pendingAttachment && !attachment ? (

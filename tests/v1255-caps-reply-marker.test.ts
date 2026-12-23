@@ -61,7 +61,7 @@ describe('v1.2.58 source guards', () => {
   const read = (p: string) => readFileSync(p, 'utf8');
   it('sticker/GIF carry reply and cancel it; poll disarms loudly', () => {
     const src = read('src/client/components/MessageInput.tsx');
-    expect(src).toContain('[[STICKER]]${e}`, undefined, replyingTo || undefined)');
+    expect(src).toContain('[[STICKER]]${sticker.emoji}`, undefined, replyingTo || undefined)');
     expect(src).toContain('[[GIF]]${e}`, undefined, replyingTo || undefined)');
     expect(src).toContain('Polls cannot include a reply — reply cleared.');
   });
@@ -77,10 +77,10 @@ describe('v1.2.58 source guards', () => {
     expect(src).toContain('rollbackAtts');
     expect(src).toContain('deleteAttachmentData');
   });
-  it('version is 1.2.72 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.72'");
-    expect(read('package.json')).toContain('"version": "1.2.72"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.72');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.72'");
+  it('version is 1.2.74 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.74'");
+    expect(read('package.json')).toContain('"version": "1.2.74"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.74');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.74'");
   });
 });

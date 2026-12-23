@@ -216,6 +216,7 @@ export function previewTextFor(msg: PreviewMessage, me: PreviewIdentity, showSen
   if (/^\[\[POLL:/.test(body)) body = '📊 Poll';
   const approval = body.match(/^\[\[APPROVAL:[A-Za-z0-9_-]{1,64}\]\]\s?([\s\S]*)$/);
   if (approval) body = `✅ Approval: ${approval[1].trim() || 'Approval card'}`;
+  if (body === '[[STICKER-IMG]]') body = '🖼 Sticker';
   const sticker = body.match(/^\[\[(?:STICKER|GIF)\]\]([\s\S]+)$/);
   if (sticker) body = sticker[1].trim();
   body = maskSpoilers(body);
