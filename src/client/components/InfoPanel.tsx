@@ -89,6 +89,20 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.80',
+    date: '23 December 2026',
+    notes: [
+      'Light mode: the fade at the bottom of a collapsed long message or long file preview is light now, matching the bubble — before it stayed dark and showed as a dark smudge on the white bubble',
+    ],
+  },
+  {
+    version: '1.2.79',
+    date: '23 December 2026',
+    notes: [
+      'Link preview cards stay inside the message bubble now: a long Google Drive or Docs link no longer pushes the preview card out of the bubble and off the right edge of the phone screen — the address inside the card shortens with an ellipsis instead',
+    ],
+  },
+  {
     version: '1.2.78',
     date: '23 December 2026',
     notes: [

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { parseMarkdown, inlineText } from '../src/utils/markdown.ts';
 import { shouldCollapse } from '../src/utils/collapse.ts';
 
-// v1.2.78: MD table preview + compact collapsible file card.
+// v1.2.79: MD table preview + compact collapsible file card.
 // Abhishek's screenshot (23 Dec 17:29 IST): a Hindi script table in
 // the preview crushed its columns on mobile and split words letter
 // by letter (कथावाचक -> कथावा/चक), and the preview bubble filled
@@ -12,7 +12,7 @@ import { shouldCollapse } from '../src/utils/collapse.ts';
 // on one side; long previews start collapsed with Show more/less.
 const read = (f: string) => readFileSync(f, 'utf8');
 
-describe('md table preview + compact file card v1.2.78', () => {
+describe('md table preview + compact file card v1.2.79', () => {
   it('parses the Hindi script table intact', () => {
     const blocks = parseMarkdown([
       '| समय | वाचक | संवाद | दृश्य |',
@@ -70,9 +70,9 @@ describe('md table preview + compact file card v1.2.78', () => {
   });
 
   it('version sync', () => {
-    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.78'");
-    expect(read('package.json')).toContain('"version": "1.2.78"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.78');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.78'");
+    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.80'");
+    expect(read('package.json')).toContain('"version": "1.2.80"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.80');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.80'");
   });
 });

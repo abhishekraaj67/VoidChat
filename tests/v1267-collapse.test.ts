@@ -5,7 +5,7 @@ import { shouldCollapse, COLLAPSE_CHAR_LIMIT, COLLAPSE_LINE_LIMIT } from '../src
 // Long paragraphs collapse automatically (Abhishek order, 23 Dec):
 // >700 chars or >10 lines, Show more/less, short messages untouched,
 // Long MD/text attachment previews collapse by the same threshold
-// since v1.2.78 (Abhishek: preview filled the whole screen).
+// since v1.2.79 (Abhishek: preview filled the whole screen).
 describe('v1.2.69 long-message collapse', () => {
   it('threshold is explicit: 700 chars / 10 lines', () => {
     expect(COLLAPSE_CHAR_LIMIT).toBe(700);
@@ -27,7 +27,7 @@ describe('v1.2.69 long-message collapse', () => {
     expect(area).toContain("'Show less' : 'Show more'");
     expect(area).toContain('aria-expanded={expanded}');
     expect(area).toContain('collapsible(msg, renderSpecialText(msg, roomCode, currentUserName, searchQuery), isSearchMatch)');
-    // MD/text preview collapses too since v1.2.78.
+    // MD/text preview collapses too since v1.2.79.
     const preview = readFileSync('src/client/components/AttachmentPreview.tsx', 'utf8');
     expect(preview).toContain('shouldCollapse(text)');
   });

@@ -44,10 +44,13 @@ export const LinkPreviewCard: React.FC<{ url: string }> = ({ url }) => {
   if (!preview) {
     return (
       <a href={url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
-        className="mt-2 flex gap-2.5 rounded-md bg-white/10 border-l-[3px] border-l-[#3390EC] px-2.5 py-2 hover:bg-white/15 tc-link-card">
-        <span className="min-w-0">
+        className="mt-2 flex gap-2.5 max-w-full overflow-hidden rounded-md bg-white/10 border-l-[3px] border-l-[#3390EC] px-2.5 py-2 hover:bg-white/15 tc-link-card">
+        {/* flex-1 + min-w-0 (same as the rich card): without flex-1 the
+            nowrap URL's full width became the card's width and the card
+            spilled out of the bubble past the screen edge (v1.2.79). */}
+        <span className="min-w-0 flex-1">
           <span className="block text-[13px] font-semibold text-[#6AB3F3] truncate">{host}</span>
-          <span className="block text-[13px] text-white/85 truncate">{url}</span>
+          <span className="block text-[13px] text-white/85 truncate" title={url}>{url}</span>
         </span>
       </a>
     );
@@ -56,7 +59,7 @@ export const LinkPreviewCard: React.FC<{ url: string }> = ({ url }) => {
   return (
     <a href={url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
       aria-label={`${preview.siteName || host}: ${preview.title}`}
-      className="mt-2 flex gap-3 rounded-md bg-white/10 border-l-[3px] border-l-[#3390EC] px-2.5 py-2 hover:bg-white/15 tc-link-card tc-link-rich">
+      className="mt-2 flex gap-3 max-w-full overflow-hidden rounded-md bg-white/10 border-l-[3px] border-l-[#3390EC] px-2.5 py-2 hover:bg-white/15 tc-link-card tc-link-rich">
       <span className="min-w-0 flex-1">
         <span className="block text-[13px] font-semibold text-[#6AB3F3] truncate">
           {preview.siteName || host}

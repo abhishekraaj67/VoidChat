@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-// v1.2.78: message alignment. Abhishek's screenshot (23 Dec 17:36 IST):
+// v1.2.79: message alignment. Abhishek's screenshot (23 Dec 17:36 IST):
 // "Ek side m messages nahi aaye" — own blue bubbles and incoming
 // bubbles both spanned nearly the full row on the left. Root cause:
 // the bubble wrapper carried two max-w classes (max-w-full plus
@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs';
 const read = (f: string) => readFileSync(f, 'utf8');
 const chat = read('src/client/components/ChatArea.tsx');
 
-describe('message alignment v1.2.78', () => {
+describe('message alignment v1.2.79', () => {
   it('bubble wrapper has exactly one max-w, never max-w-full beside it', () => {
     expect(chat).not.toContain('relative w-fit max-w-full');
     expect(chat).toContain("max-w-[85%] sm:max-w-[65%]");
@@ -34,8 +34,8 @@ describe('message alignment v1.2.78', () => {
     expect(chat).toContain("w-fit max-w-[85%] sm:max-w-[65%] ${isOwn ? 'self-end' : 'self-start'}");
   });
 
-  it('version is 1.2.78 everywhere it is asserted', () => {
-    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.78'");
-    expect(JSON.parse(read('package.json')).version).toBe('1.2.78');
+  it('version is 1.2.80 everywhere it is asserted', () => {
+    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.80'");
+    expect(JSON.parse(read('package.json')).version).toBe('1.2.80');
   });
 });

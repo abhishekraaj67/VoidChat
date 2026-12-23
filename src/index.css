@@ -133,6 +133,14 @@ html[data-theme="light"] [class~="bg-[#0E1621]/95"],
 html[data-theme="light"] [class~="bg-[#0E1621]/60"] { background-color: rgba(255,255,255,.96) !important; }
 html[data-theme="light"] [class~="bg-[#17212B]"],
 html[data-theme="light"] [class~="bg-[#182533]"] { background-color: #FFFFFF !important; }
+/* Collapse fades (long message + long file preview) fade into the
+   bubble/preview surface, which flips white in light mode — the dark
+   gradient start must flip too or a dark smudge sits at the bottom
+   of every collapsed long message/preview (v1.2.80). */
+html[data-theme="light"] [class~="from-[#182533]/90"],
+html[data-theme="light"] [class~="from-[#0E1621]"] {
+  background-image: linear-gradient(to top, rgba(255,255,255,.96), transparent) !important;
+}
 html[data-theme="light"] [class~="bg-[#17212B]/90"],
 html[data-theme="light"] [class~="bg-[#17212B]/85"],
 html[data-theme="light"] [class~="bg-[#17212B]/80"] { background-color: rgba(255,255,255,.88) !important; }
