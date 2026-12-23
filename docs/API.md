@@ -1,6 +1,6 @@
 # VoidChat Bot / Agent API
 
-Version 1.2.63 · Base URL: `https://voidchat.bholu12.workers.dev`
+Version 1.2.81 · Base URL: `https://voidchat.bholu12.workers.dev`
 
 A bot token lets an agent or script work inside **approved conversations
 only**. The token acts as its owner account, but every call is checked
@@ -25,15 +25,18 @@ have no server-side plaintext, so their messages read as
 - **Revoke is immediate**: the token hash index is deleted, pending
   webhook deliveries for the bot are dropped, and the next call is `401`.
 - Rate limits per bot: **120 requests/minute** overall, **30 sends/minute**
-  (text/file/approval). `429` carries `Retry-After: 60`.
+  (text/file/approval), **900 chunk writes/minute** for chunked uploads.
+  `429` carries `Retry-After: 60`.
 - Every bot action (API calls, scope denials, webhook delivered/failed,
   create/rotate/revoke/update) is written to the bot's **audit log**
   (newest 200 kept). Audit entries never contain token values or message
   bodies.
 - At most **10 active bots** per account, **50 approved conversations**
   per bot.
-- The same content rules as the app apply: text **2,000 characters max**,
-  files **3 MB max** with the same extension + MIME + signature checks.
+- The same content rules as the app apply: text **2,000 characters max**;
+  files **3 MB max inline**, or **video 50 MB / other 25 MB** via the
+  chunked upload below (cloud chats only), always with the same
+  extension + MIME + signature checks and account quota.
 
 ## Managing bots (owner session)
 
@@ -175,10 +178,12 @@ Idempotency-Key: 9b1d…-uuid
 Text over 2,000 characters is `413 message_too_long` — send long reports
 as a `.md` file instead (below), exactly like the app.
 
-### Send a file
+### Send a file (inline, up to 3 MB)
 
-Same rules as the app: 3 MB max, extension + declared MIME + file
+Same rules as the app: 3 MB max inline, extension + declared MIME + file
 signature must agree (a renamed executable is rejected with the reason).
+For anything bigger use the chunked upload below — same limits as the
+app: **video 50 MB, other files 25 MB** in cloud chats.
 
 ```http
 POST /api/v1/conversations/{id}/files
@@ -194,6 +199,75 @@ Idempotency-Key: 9b1d…-uuid
 `dataBase64` + `type`. `caption` is optional, 2,000 chars max.
 Response is the same `201 { "message": { …, "attachment":
 { "name", "size", "type" } } }` shape.
+
+### Send a big file (chunked/resumable upload)
+
+Cloud chats only (personal, group, channel, Saved): **video 50 MB,
+other files 25 MB**. Encrypted code rooms refuse chunked upload and
+keep the 3 MB inline limit so files stay end-to-end encrypted. Scope,
+membership and can-post are checked at **every** step, the file type
+is verified by extension + MIME + signature (at init on the real
+first bytes, again on the stored first chunk at complete), and the
+owner account quota (1 GB total, 500 MB/day) is reserved at init.
+Open uploads expire after 24 h; a completed upload must be sent
+within 24 h. See docs/UPLOADS.md for the storage model.
+
+```http
+POST /api/v1/conversations/{id}/uploads
+{ "uploadId": "my-upload-0001",          // optional; reuse it to resume
+  "name": "film.mp4", "size": 52428800, "type": "video/mp4",
+  "headBase64": "<base64 of the first bytes, up to ~4 KB>",
+  "poster": "data:image/jpeg;base64,…",  // optional thumbnail
+  "durationSec": 612 }                   // optional
+-> 200 { "ok": true, "uploadId": "my-upload-0001", "chunkSize": 1048576,
+         "chunks": 50, "received": [false, …], "receivedBytes": 0,
+         "state": "open" }               // resume adds "resumed": true
+```
+
+Repeating init with the same `uploadId` (same name/size) is the
+resume call: `received` says which chunks the server already holds,
+so only the missing ones travel again. Over-limit is
+`413 file_too_large` naming the real size and limit; a renamed
+executable is `400` at init, before the file travels.
+
+```http
+POST /api/v1/conversations/{id}/uploads/{uploadId}/chunks/{index}
+Content-Type: application/octet-stream
+X-Chunk-Sha256: <hex sha256 of this chunk>   // optional, verified
+<raw chunk bytes: exactly chunkSize, last chunk may be short>
+-> 200 { "ok": true, "index": 0, "receivedBytes": 1048576,
+         "receivedCount": 1, "chunks": 50 }
+
+GET  /api/v1/conversations/{id}/uploads/{uploadId}
+-> 200 { "ok": true, "state": "open", "chunks": 50,
+         "received": [true, …], "receivedBytes": …, "size": … }
+
+POST /api/v1/conversations/{id}/uploads/{uploadId}/complete
+{ "sha256": "<manifest hash, optional>" }
+-> 200 { "ok": true, "uploadId": "…", "sha256": "…",
+         "attachment": { "name": "film.mp4", "size": …, "type": "video/mp4" } }
+   // incomplete: 409 upload_conflict with "missing": [indexes]
+
+POST /api/v1/conversations/{id}/uploads/{uploadId}/abort   {}
+-> 200 { "ok": true }   // chunks deleted, quota released
+```
+
+The manifest hash is sha256 over the concatenated per-chunk sha256
+hex strings, in order. Then send the completed upload as a message —
+the usual idempotent file send, naming the upload instead of bytes:
+
+```http
+POST /api/v1/conversations/{id}/files
+Idempotency-Key: 9b1d…-uuid
+{ "uploadId": "my-upload-0001", "caption": "Badi film" }
+-> 201 { "message": { …, "attachment": { "name": "film.mp4", "size": … } } }
+```
+
+The upload is consumed exactly once: replaying the same
+Idempotency-Key returns the original response, and a fresh key with
+the same `uploadId` is `404 upload_not_found`. Successful chunk
+writes are not audit-logged one by one (50 chunks would evict the
+audit trail); init/complete/abort/send and chunk failures are.
 
 ### Mark delivered / read
 
@@ -332,19 +406,29 @@ errors from the account service are `{ "error": "message" }`.
 | 403 | `cannot_post` | Only admins/the channel owner can post here |
 | 403 | `chat_unavailable` | Personal chat is blocked (either direction) |
 | 403 | `conversation_not_accessible` | Management: you cannot approve a conversation you cannot access |
-| 404 | `not_found` / `conversation_not_found` / `message_not_found` / `approval_not_found` / `unknown_cursor` | Named thing does not exist (in that conversation) |
+| 404 | `not_found` / `conversation_not_found` / `message_not_found` / `approval_not_found` / `unknown_cursor` / `upload_not_found` | Named thing does not exist (in that conversation) |
 | 405 | `method_not_allowed` | Wrong HTTP method for the endpoint |
 | 409 | `idempotency_in_progress` | Same key is mid-send; retry shortly |
+| 409 | `upload_conflict` | Upload incomplete (see `missing`), already sent, or id reused for another file |
 | 413 | `message_too_long` | Text/caption over 2,000 characters |
+| 413 | `file_too_large` | File over its limit (video 50 MB / other 25 MB chunked, 3 MB inline); message names real size + limit |
 | 413 | `body_too_large` | Request body over the cap (file sends: 6 MB incl. base64) |
 | 422 | `idempotency_key_reuse` | Same key, different body |
 | 429 | `rate_limited` | Per-bot budget exhausted; see `Retry-After` |
 | 503 | `unavailable` | Transient server problem; safe to retry (same Idempotency-Key) |
 
 File validation failures are `400`/`413` with the specific reason in
-`message` (unsupported type, type mismatch, signature check, over 3 MB).
+`message` (unsupported type, type mismatch, signature check, over the limit).
 
 ## Changelog
+
+- **1.2.81** — Chunked/resumable big-file uploads for bots:
+  `POST …/uploads`, `…/uploads/{id}/chunks/{index}` (binary 1 MiB,
+  `X-Chunk-Sha256`), status/complete/abort, then `POST …/files`
+  with `{ uploadId, caption }`. Same limits as the app (video
+  50 MB / other 25 MB cloud chats, encrypted rooms stay 3 MB
+  inline), same type/signature/quota checks, scope gated at every
+  step, 900 chunk writes/minute. The 3 MB inline path is unchanged.
 
 - **1.2.63** — No bot API change: bot file sends stay inline at
   3 MB. Big files (video 50 MB / other 25 MB, chunked resumable

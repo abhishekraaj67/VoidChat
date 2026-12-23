@@ -820,7 +820,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const deps: BotRouteDeps = {
         accountsStub: (e) => accountsNs(e).get(accountsNs(e).idFromName('accounts')),
         roomStub: (e, code) => roomsNs(e).get(roomsNs(e).idFromName(code)),
-        verifyAuth, roomAccess, readBodyCapped, applySecurityHeaders,
+        verifyAuth, roomAccess, readBodyCapped, readBinaryCapped, applySecurityHeaders,
         corsOrigin: url.pathname.startsWith('/api/v1/') && origin ? origin : effectiveCorsOrigin,
       };
       const botRes = url.pathname.startsWith('/api/v1/')

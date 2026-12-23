@@ -174,6 +174,13 @@ export const botSendLimiter = new SlidingWindowRateLimiter({
   windowMs: 60 * 1000,
   maxRequests: 30,
 });
+// Bot chunked uploads (v1.2.81): one 50 MB video is 50 chunk writes,
+// so chunks get their own budget matching the room DO chunk cap
+// (900/min) instead of eating the 120/min general API budget.
+export const botChunkLimiter = new SlidingWindowRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 900,
+});
 
 // Link previews (v1.2.71): each uncached preview is one outbound
 // fetch; per-account budget stops preview spam turning the worker

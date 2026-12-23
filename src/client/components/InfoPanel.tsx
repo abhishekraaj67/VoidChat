@@ -89,6 +89,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.81',
+    date: '23 December 2026',
+    notes: [
+      'Bots and agents can send big files now: the bot API got the same chunked, resumable upload the app uses — video up to 50 MB and other files up to 25 MB in cloud chats, resuming from the chunks already sent if the network drops, with the same file-type and quota checks. Before, API file sends were capped at 3 MB inline. Encrypted code rooms keep the 3 MB limit so files there stay end-to-end encrypted',
+    ],
+  },
+  {
     version: '1.2.80',
     date: '23 December 2026',
     notes: [

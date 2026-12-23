@@ -57,11 +57,11 @@ describe('v1.2.51 schedule disarm + read-marker cap', () => {
     expect((map.get(`read:alice:${encodeURIComponent('saved')}`) as { ts: number }).ts).toBe(3000);
   });
 
-  it('version is 1.2.80 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.80'");
-    expect(read('package.json')).toContain('"version": "1.2.80"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.80');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.80'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.80"');
+  it('version is 1.2.81 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.81'");
+    expect(read('package.json')).toContain('"version": "1.2.81"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.81');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.81'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.81"');
   });
 });

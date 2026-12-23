@@ -50,9 +50,9 @@ describe('schedule/silent moved to the 3-dot menu', () => {
     expect(SILENT_STATE_EVENT).not.toBe(TOGGLE_SILENT_EVENT);
   });
 
-  it('version is 1.2.80 everywhere it is asserted', () => {
-    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.80'");
-    expect(read('package.json')).toContain('"version": "1.2.80"');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.80'");
+  it('version is 1.2.81 everywhere it is asserted', () => {
+    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.81'");
+    expect(read('package.json')).toContain('"version": "1.2.81"');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.81'");
   });
 });

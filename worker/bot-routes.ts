@@ -14,7 +14,8 @@
  */
 import { Env } from './types.ts';
 import { normalizeRoomCode, isValidRoomCode } from '../src/utils/room-code.ts';
-import { botApiLimiter, botSendLimiter } from './rate-limit.ts';
+import { botApiLimiter, botSendLimiter, botChunkLimiter } from './rate-limit.ts';
+import { UPLOAD_CHUNK_BYTES } from '../src/utils/file-types.ts';
 import { sha256Hex } from './bot-api.ts';
 import { computeTickStatus, sanitizeReceipts } from '../src/utils/receipts.ts';
 
@@ -25,6 +26,7 @@ export interface BotRouteDeps {
   verifyAuth(request: Request, env: Env): Promise<{ username: string; blocked: string[] } | null>;
   roomAccess(env: Env, roomCode: string, username: string): Promise<RoomAccessInfo>;
   readBodyCapped(request: Request, maxBytes: number): Promise<string | null>;
+  readBinaryCapped(request: Request, maxBytes: number): Promise<ArrayBuffer | null>;
   applySecurityHeaders(headers: Headers, allowedOrigin?: string | null): void;
   corsOrigin: string | null;
 }
@@ -391,12 +393,43 @@ async function idempotentSend(
   return ok(deps, outcome.body, outcome.status);
 }
 
-function roomErrorBody(status: number, message: string): SendOutcome {
-  const code = status === 413 ? 'message_too_long'
+function roomErrorBody(status: number, message: string, codeOverride?: string): SendOutcome {
+  const code = codeOverride || (status === 413 ? 'message_too_long'
     : status === 403 ? 'cannot_post'
     : status === 404 ? 'conversation_not_found'
-    : status >= 500 ? 'unavailable' : 'invalid_request';
+    : status >= 500 ? 'unavailable' : 'invalid_request');
   return { status, body: { error: { code, message } } };
+}
+
+/** Map a room-DO upload response onto the bot API error shape,
+ *  preserving useful fields (missing chunks on incomplete, etc.).
+ *  The internal attachment ref/poster never leave via the bot API. */
+async function uploadProxyResponse(deps: BotRouteDeps, r: Response): Promise<Response> {
+  const data = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+  if (r.ok) {
+    const body = { ...data };
+    delete body.ref;
+    if (body.attachment && typeof body.attachment === 'object') {
+      const att = { ...(body.attachment as Record<string, unknown>) };
+      delete att.ref;
+      delete att.poster;
+      body.attachment = att;
+    }
+    return ok(deps, body, r.status);
+  }
+  const message = typeof data.error === 'string' ? data.error : 'Upload failed';
+  const code = r.status === 413 ? 'file_too_large'
+    : r.status === 404 ? 'upload_not_found'
+    : r.status === 409 ? 'upload_conflict'
+    : r.status === 403 ? 'cannot_post'
+    : r.status === 429 ? 'rate_limited'
+    : r.status >= 500 ? 'unavailable' : 'invalid_request';
+  const body: Record<string, unknown> = { error: { code, message } };
+  if (Array.isArray(data.missing)) body.missing = data.missing;
+  if (Array.isArray(data.received)) body.received = data.received;
+  const res = ok(deps, body, r.status);
+  if (r.status === 429) res.headers.set('Retry-After', '60');
+  return res;
 }
 
 export async function handleBotApi(
@@ -405,13 +438,18 @@ export async function handleBotApi(
   if (!url.pathname.startsWith('/api/v1/')) return null;
   const bot = await verifyBot(request, env, deps);
   if (!bot) return err(deps, 401, 'unauthorized', 'Invalid or revoked bot token');
-  if (!botApiLimiter.check(`bot:${bot.id}`).allowed) {
+  const segments = url.pathname.split('/').filter(Boolean); // api, v1, ...
+  // Chunk writes (50 for one big video) use their own 900/min budget,
+  // matching the room DO cap, not the 120/min general API budget.
+  const isChunkWrite = request.method === 'POST' && segments[2] === 'conversations'
+    && segments[4] === 'uploads' && segments[6] === 'chunks';
+  const limiter = isChunkWrite ? botChunkLimiter : botApiLimiter;
+  if (!limiter.check(`bot:${bot.id}`).allowed) {
     await audit(deps, env, bot.id, 'api.rate_limited', undefined, 429);
     const res = err(deps, 429, 'rate_limited', 'Too many requests. Please wait a moment.');
     res.headers.set('Retry-After', '60');
     return res;
   }
-  const segments = url.pathname.split('/').filter(Boolean); // api, v1, ...
   const finish = async (action: string, conversationId: string | undefined, res: Response) => {
     await audit(deps, env, bot.id, action, conversationId, res.status,
       res.headers.get('Idempotent-Replay') ? 'replay' : undefined);
@@ -447,6 +485,87 @@ export async function handleBotApi(
   if (gate) return finish(`api.${sub || 'conversation'}`, roomCode, gate);
   const stub = deps.roomStub(env, roomCode);
   const roomHeaders = { 'Content-Type': 'application/json', 'X-Username': bot.owner };
+
+  // Chunked/resumable big-file uploads (v1.2.81): same room-DO upload
+  // machinery the app uses — video 50 MB / other 25 MB in cloud chats,
+  // encrypted rooms refuse (3 MB inline stays), extension+MIME+
+  // signature checks, account quota, owner-only records. Scope +
+  // membership + canPost were gated above for EVERY step, exactly
+  // like a send. Finish with POST files { uploadId, caption }.
+  if (sub === 'uploads') {
+    const uploadId = arg;
+    // POST uploads — init (or resume with the same uploadId)
+    if (!arg && request.method === 'POST') {
+      const raw = await deps.readBodyCapped(request, 256 * 1024);
+      if (raw === null) return finish('api.uploads.init', roomCode,
+        err(deps, 413, 'body_too_large', 'Request body too large'));
+      let body: Record<string, unknown> = {};
+      try { body = JSON.parse(raw || '{}') as Record<string, unknown>; } catch {
+        return finish('api.uploads.init', roomCode, err(deps, 400, 'invalid_json', 'Invalid JSON body'));
+      }
+      const id = typeof body.uploadId === 'string' && body.uploadId
+        ? body.uploadId : `botup-${crypto.randomUUID()}`;
+      if (!/^[A-Za-z0-9_-]{8,80}$/.test(id)) {
+        return finish('api.uploads.init', roomCode,
+          err(deps, 400, 'invalid_request', 'uploadId must be 8-80 chars of A-Za-z0-9_-'));
+      }
+      const r = await stub.fetch(new Request('https://do/upload-init', {
+        method: 'POST', headers: roomHeaders,
+        body: JSON.stringify({
+          uploadId: id, name: body.name, size: body.size, type: body.type,
+          headBase64: body.headBase64, poster: body.poster, durationSec: body.durationSec,
+        }),
+      }));
+      return finish('api.uploads.init', roomCode, await uploadProxyResponse(deps, r));
+    }
+    if (!/^[A-Za-z0-9_-]{8,80}$/.test(uploadId)) {
+      return finish('api.uploads', roomCode, err(deps, 400, 'invalid_request', 'Bad upload id'));
+    }
+    // POST uploads/{id}/chunks/{index} — one binary chunk (1 MiB)
+    if (segments[6] === 'chunks' && request.method === 'POST') {
+      const index = Number(segments[7]);
+      if (!Number.isInteger(index) || index < 0 || segments.length !== 8) {
+        return finish('api.uploads.chunk', roomCode, err(deps, 400, 'invalid_request', 'Bad chunk index'));
+      }
+      const bytes = await deps.readBinaryCapped(request, UPLOAD_CHUNK_BYTES);
+      if (bytes === null) return finish('api.uploads.chunk', roomCode,
+        err(deps, 413, 'body_too_large', `Chunk body over ${UPLOAD_CHUNK_BYTES} bytes`));
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/octet-stream', 'X-Username': bot.owner,
+      };
+      const claimed = request.headers.get('X-Chunk-Sha256');
+      if (claimed) headers['X-Chunk-Sha256'] = claimed;
+      const r = await stub.fetch(new Request(
+        `https://do/upload-chunk?uploadId=${encodeURIComponent(uploadId)}&index=${index}`,
+        { method: 'POST', headers, body: bytes }));
+      // Successful chunks are not audit-logged one by one (50 chunks
+      // would evict the 200-entry audit trail); failures are.
+      const res = await uploadProxyResponse(deps, r);
+      if (!res.ok) await audit(deps, env, bot.id, 'api.uploads.chunk', roomCode, res.status);
+      return res;
+    }
+    // GET uploads/{id} — status / resume map
+    if (!segments[6] && request.method === 'GET') {
+      const r = await stub.fetch(new Request(
+        `https://do/upload-status?uploadId=${encodeURIComponent(uploadId)}`,
+        { headers: roomHeaders }));
+      return finish('api.uploads.status', roomCode, await uploadProxyResponse(deps, r));
+    }
+    // POST uploads/{id}/complete | abort
+    if ((segments[6] === 'complete' || segments[6] === 'abort') && request.method === 'POST') {
+      const raw = await deps.readBodyCapped(request, 16 * 1024);
+      if (raw === null) return finish(`api.uploads.${segments[6]}`, roomCode,
+        err(deps, 413, 'body_too_large', 'Request body too large'));
+      let body: Record<string, unknown> = {};
+      try { body = JSON.parse(raw || '{}') as Record<string, unknown>; } catch { body = {}; }
+      const r = await stub.fetch(new Request(`https://do/upload-${segments[6]}`, {
+        method: 'POST', headers: roomHeaders,
+        body: JSON.stringify({ uploadId, sha256: body.sha256 }),
+      }));
+      return finish(`api.uploads.${segments[6]}`, roomCode, await uploadProxyResponse(deps, r));
+    }
+    return finish('api.uploads', roomCode, err(deps, 405, 'method_not_allowed', 'Method not allowed'));
+  }
 
   // GET messages (cursor / after message id)
   if (sub === 'messages' && !arg && request.method === 'GET') {
@@ -524,11 +643,25 @@ export async function handleBotApi(
           return { status: data.duplicate ? 200 : 201, body: { approval: data.approval, conversationId: roomCode } };
         }
         let postBody: Record<string, unknown>;
-        if (sub === 'files') {
+        if (sub === 'files' && typeof body.uploadId === 'string' && body.uploadId) {
+          // Completed chunked upload (v1.2.81): consume it exactly
+          // once. Idempotency-Key replay answers before this runs, and
+          // the room dedupes the derived message id, so a retry after
+          // a lost response can never post the file twice.
+          if (!/^[A-Za-z0-9_-]{8,80}$/.test(body.uploadId)) {
+            return roomErrorBody(400, 'Bad upload id');
+          }
+          postBody = {
+            messageId: derivedId,
+            text: typeof body.caption === 'string' ? body.caption : '',
+            attachment: { uploadId: body.uploadId },
+            ...(body.replyToId !== undefined ? { replyToId: body.replyToId } : {}),
+          };
+        } else if (sub === 'files') {
           const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl
             : typeof body.dataBase64 === 'string' && typeof body.type === 'string'
               ? `data:${body.type};base64,${body.dataBase64}` : '';
-          if (!dataUrl) return roomErrorBody(400, 'File send needs dataBase64 (with type) or dataUrl');
+          if (!dataUrl) return roomErrorBody(400, 'File send needs uploadId (chunked upload), dataBase64 (with type) or dataUrl');
           postBody = {
             messageId: derivedId,
             text: typeof body.caption === 'string' ? body.caption : '',
@@ -544,7 +677,12 @@ export async function handleBotApi(
           method: 'POST', headers: roomHeaders, body: JSON.stringify(postBody),
         }));
         const data = (await r.json().catch(() => ({}))) as Record<string, unknown>;
-        if (!r.ok) return roomErrorBody(r.status, typeof data.error === 'string' ? data.error : 'Could not send');
+        if (!r.ok) {
+          const uploadCode = sub === 'files' && typeof body.uploadId === 'string'
+            ? (r.status === 404 ? 'upload_not_found' : r.status === 409 ? 'upload_conflict' : undefined)
+            : undefined;
+          return roomErrorBody(r.status, typeof data.error === 'string' ? data.error : 'Could not send', uploadCode);
+        }
         return {
           status: data.duplicate ? 200 : 201,
           body: {
@@ -552,7 +690,12 @@ export async function handleBotApi(
               id: derivedId, conversationId: roomCode, sender: bot.owner,
               text: typeof postBody.text === 'string' ? postBody.text.trim() : '',
               timestamp: typeof data.timestamp === 'number' ? data.timestamp : null,
-              attachment: data.attachment ?? null,
+              attachment: (() => {
+                const att = data.attachment;
+                if (!att || typeof att !== 'object') return att ?? null;
+                const { poster: _poster, ...rest } = att as Record<string, unknown>;
+                return rest;
+              })(),
               state: 'sent', duplicate: data.duplicate === true,
             },
           },

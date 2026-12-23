@@ -1,4 +1,4 @@
-# Big files & chunked uploads (v1.2.63)
+# Big files & chunked uploads (v1.2.81)
 
 ## Limits (tiered)
 
@@ -6,7 +6,8 @@
 |---|---|---|
 | Cloud chats (personal, group, channel, Saved) | **50 MB** | **25 MB** |
 | Encrypted code rooms | 3 MB | 3 MB |
-| Bot/agent API (inline) | 3 MB | 3 MB |
+| Bot/agent API (chunked) | **50 MB** | **25 MB** |
+| Bot/agent API (inline base64) | 3 MB | 3 MB |
 
 Per account: **1 GB** total stored attachments, **500 MB/day** uploads,
 60 upload starts/hour, 900 chunk writes/minute per room. The attach
@@ -60,6 +61,14 @@ developers.cloudflare.com/workers/platform/limits).
    needed chunks. `&download=1` forces a download filename. Name,
    size and type come from server-side `attmeta`, never client
    params. Membership is required, same as history.
+
+Bot/agent API (v1.2.81) rides the same machinery: `POST
+/api/v1/conversations/{id}/uploads` (init/resume), binary
+`…/uploads/{uploadId}/chunks/{index}` with `X-Chunk-Sha256`,
+status/complete/abort, then the idempotent `POST …/files` with
+`{ uploadId, caption }` consumes it once. Bot scope, membership and
+can-post are gated at every step; chunk writes have their own
+900/minute per-bot budget. Full contract in docs/API.md.
 
 Open uploads expire after 24 h (chunks deleted, quota released, via
 the room alarm). The client keeps the `uploadId` for a file
