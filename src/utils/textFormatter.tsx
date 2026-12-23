@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 
 /** Phase 3 spoiler: ||text|| hidden until tap. */
-const Spoiler: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+const Spoiler: React.FC<{ hidden: string; children: React.ReactNode }> = ({ hidden, children }) => {
   const [shown, setShown] = useState(false);
   if (shown) return <span>{children}</span>;
   const reveal = () => setShown(true);
@@ -11,7 +11,7 @@ const Spoiler: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       onClick={(e) => { e.stopPropagation(); reveal(); }}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); reveal(); } }}
       className="bg-[#8B9BAB] text-transparent rounded px-0.5 cursor-pointer select-none"
-      title="Tap to reveal spoiler"><span aria-hidden="true">{children}</span></span>
+      title="Tap to reveal spoiler"><span aria-hidden="true">{hidden}</span></span>
   );
 };
 
@@ -23,7 +23,7 @@ function formatInline(text: string, query?: string, keyPrefix = 'fmt'): React.Re
   return (<>{parts.map((part, i) => {
     if (!part) return null;
     if (part.startsWith('**') && part.endsWith('**')) return <strong key={i}>{formatLinksAndText(part.slice(2, -2), query, `${keyPrefix}-b${i}`)}</strong>;
-    if (part.startsWith('||') && part.endsWith('||')) return <Spoiler key={i}>{formatLinksAndText(part.slice(2, -2), query, `${keyPrefix}-s${i}`)}</Spoiler>;
+    if (part.startsWith('||') && part.endsWith('||')) return <Spoiler key={i} hidden={part.slice(2, -2)}>{formatLinksAndText(part.slice(2, -2), query, `${keyPrefix}-s${i}`)}</Spoiler>;
     if (part.startsWith('*') && part.endsWith('*')) return <em key={i}>{formatLinksAndText(part.slice(1, -1), query, `${keyPrefix}-i${i}`)}</em>;
     return <React.Fragment key={i}>{formatLinksAndText(part, query, `${keyPrefix}-t${i}`)}</React.Fragment>;
   })}</>);

@@ -26,7 +26,7 @@
  * cleared chat can never resurrect from the legacy map.
  */
 import { safeGet, safeSet, safeRemove, safeKeys } from './storage.ts';
-import { displayParts, truncateToBoundary } from './message-text.ts';
+import { displayParts, truncateToBoundary, maskSpoilers } from './message-text.ts';
 
 export interface InboxPreview {
   /** One-line preview, already prefixed ("You: …" / "Name: …"). */
@@ -214,6 +214,9 @@ export function previewTextFor(msg: PreviewMessage, me: PreviewIdentity, showSen
   let body = (msg.text || '').trim();
   body = displayParts(body, msg.forwardedFrom).body.trim();
   if (/^\[\[POLL:/.test(body)) body = '📊 Poll';
+  const sticker = body.match(/^\[\[(?:STICKER|GIF)\]\]([\s\S]+)$/);
+  if (sticker) body = sticker[1].trim();
+  body = maskSpoilers(body);
   const att = msg.attachment || msg.pendingAttachment || null;
   if (msg.isViewOnce) body = '👁 View once';
   else if (msg.isVoiceNote) body = `🎤 Voice message${msg.voiceDurationSec ? ` (${Math.round(msg.voiceDurationSec)}s)` : ''}`;

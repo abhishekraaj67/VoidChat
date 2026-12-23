@@ -111,7 +111,74 @@ export function replySnippet(text: string, forwardedFrom?: ForwardedFrom): strin
   if (poll) body = poll[1].trim() || 'Poll';
   const sticker = body.match(/^\[\[(?:STICKER|GIF)\]\]([\s\S]+)$/);
   if (sticker) body = sticker[1].trim();
-  return truncateToBoundary(body, 160);
+  return truncateToBoundary(maskSpoilers(body), 160);
+}
+/** Split keeping inline-code segments (odd indexes) untouched: spoiler
+ *  markers inside `code` are literal text, exactly as the renderer
+ *  treats them, so masking/search/link scans must not touch them. */
+function mapOutsideCode(text: string, fn: (part: string) => string): string {
+  return text.split(/(`[^`\n]+`)/g).map((part, i) => (i % 2 === 1 ? part : fn(part))).join('');
+}
+
+/** Spoiler content replaced by a label: previews, pinned bar and reply
+ *  quotes are plain text, so ||secret|| there leaked the secret in full
+ *  (chat-list preview, pin bar, quote) while the bubble hid it. */
+export function maskSpoilers(text: string): string {
+  return mapOutsideCode(text || '', (part) => part.replace(/\|\|[^|]+\|\|/g, 'Spoiler'));
+}
+
+/**
+ * Text in-chat search may match: the visible body only. Raw text matched
+ * invisible wire markers (searching "silent" found every silent message,
+ * "poll" every poll) and hidden spoiler content, whose highlight then
+ * revealed it. Poll keeps its question, sticker/GIF their emoji, the
+ * forwarded-from label is visible so it stays searchable; formatting
+ * markers themselves are not words the reader can see.
+ */
+export function searchableText(text: string, forwardedFrom?: ForwardedFrom): string {
+  const parsed = displayParts(text || '', forwardedFrom);
+  let body = parsed.body;
+  const poll = body.match(/^\[\[POLL:[A-Za-z0-9_-]{1,64}\]\]\s?([\s\S]*)$/);
+  if (poll) body = poll[1];
+  const sticker = body.match(/^\[\[(?:STICKER|GIF)\]\]([\s\S]+)$/);
+  if (sticker) body = sticker[1];
+  body = mapOutsideCode(body, (part) => part
+    .replace(/\|\|[^|]+\|\|/g, ' ')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^\*\n]+)\*/g, '$1'));
+  body = body.replace(/`([^`\n]+)`/g, '$1');
+  return parsed.forwardedFrom ? `${body} ${parsed.forwardedFrom}` : body;
+}
+
+/**
+ * First URL the link card may show: visible body only, never a URL
+ * hidden inside a spoiler or inline code (the card printed it in full
+ * under the bubble), never a poll/sticker marker body. Trailing
+ * punctuation is trimmed and only http/https passes.
+ */
+export function firstVisibleUrl(text: string, forwardedFrom?: ForwardedFrom): string | null {
+  const body = displayParts(text || '', forwardedFrom).body;
+  if (/^\[\[(?:POLL:|STICKER\]\]|GIF\]\])/.test(body)) return null;
+  const visible = mapOutsideCode(body, (part) => part.replace(/\|\|[^|]+\|\|/g, ' '))
+    .replace(/`[^`\n]+`/g, ' ');
+  const match = visible.match(/https?:\/\/[^\s<>"'`]+/);
+  if (!match) return null;
+  let url = match[0];
+  const trailing = url.match(/[.,;:!?)}\]"'>|]+$/);
+  if (trailing) {
+    let cut = trailing[0];
+    if (cut.endsWith(')')) {
+      const head = url.slice(0, -cut.length);
+      const open = (head.match(/\(/g) || []).length;
+      const close = (head.match(/\)/g) || []).length;
+      if (open > close) cut = cut.slice(0, -1);
+    }
+    url = url.slice(0, url.length - cut.length);
+  }
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? url : null;
+  } catch { return null; }
 }
 export function buildSilent(text: string): string | null {
   const out = SILENT_PREFIX + text;
