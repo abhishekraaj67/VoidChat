@@ -19,7 +19,7 @@ import { formatCallDuration } from '../../utils/format.ts';
 import { clearChatHistory, removePersonalChat, createPoll, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, forwardStoredMessage, markChatRead, type HistoryEntry } from '../../services/api.ts';
 import { recordInboxPreview, clearInboxUnread, clearInboxPreview, previewTextFor, isOwnPreview } from '../../utils/inbox-preview.ts';
 import { isEntryMuted } from '../../utils/mute.ts';
-import { buildForward, displayParts, SILENT_PREFIX } from '../../utils/message-text.ts';
+import { buildForward, displayParts, replySnippet, searchableText, SILENT_PREFIX } from '../../utils/message-text.ts';
 
 interface ChatRoomPageProps {
   roomCode: string;
@@ -325,7 +325,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
     return filteredTimeline
       .filter(
         (item): item is Extract<import('../../types/protocol.ts').TimelineItem, { kind: 'message' }> =>
-          item.kind === 'message' && !item.isDeleted && Boolean(item.text?.toLowerCase().includes(query))
+          item.kind === 'message' && !item.isDeleted && searchableText(item.text || '', item.forwardedFrom).toLowerCase().includes(query)
       )
       .map((m) => m.id);
   }, [filteredTimeline, searchQuery]);
@@ -403,7 +403,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       messageId: msg.id,
       senderId: msg.senderId,
       senderName: msg.senderName,
-      snippet: displayParts(msg.text || '', msg.forwardedFrom).body.slice(0, 100),
+      snippet: replySnippet(msg.text || '', msg.forwardedFrom).slice(0, 100),
       isFile: Boolean(msg.attachment),
       fileName: msg.attachment?.name,
       isViewOnce: msg.isViewOnce,
