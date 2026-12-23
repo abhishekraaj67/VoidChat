@@ -82,6 +82,15 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.57',
+    date: '23 December 2026',
+    notes: [
+      'Search: in-chat search now matches only the text you can see — searching "silent" or "poll" no longer finds every silent or poll message, and hidden spoiler text cannot be found or highlighted',
+      'Spoilers stay hidden everywhere: chat-list preview, pinned bar, reply quotes and the link card no longer print spoiler content, and a link inside a spoiler is not clickable until you reveal it',
+      'Chat list: sticker and GIF previews show the emoji instead of a raw marker',
+    ],
+  },
+  {
     version: '1.2.56',
     date: '23 December 2026',
     notes: [
