@@ -2,9 +2,9 @@
  * Long-message collapse (Abhishek, 23 Dec 2026): long paragraphs
  * collapse automatically in chat with Show more / Show less.
  * Threshold is explicit: over 700 characters OR over 10 lines.
- * Short messages render exactly as before. Attachment Markdown
- * previews (code blocks/tables) are a separate surface and are
- * never collapsed by this rule.
+ * Short messages render exactly as before. Long file previews
+ * (Markdown/text attachments) collapse by the same threshold with
+ * their own Show more / Show less (v1.2.77).
  */
 export const COLLAPSE_CHAR_LIMIT = 700;
 export const COLLAPSE_LINE_LIMIT = 10;

@@ -84,10 +84,10 @@ describe('v1.2.58 source guards', () => {
   it('story photo error is id-guarded', () => {
     expect(read('src/client/pages/LandingPage.tsx')).toContain('storyViewIdRef.current === st.id');
   });
-  it('version is 1.2.76 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.76'");
-    expect(read('package.json')).toContain('"version": "1.2.76"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.76');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.76'");
+  it('version is 1.2.77 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.77'");
+    expect(read('package.json')).toContain('"version": "1.2.77"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.77');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.77'");
   });
 });

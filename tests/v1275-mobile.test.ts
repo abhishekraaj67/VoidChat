@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-// v1.2.76 (Abhishek, 23 Dec 2026): "Chat m reply ka option nahi h na
+// v1.2.77 (Abhishek, 23 Dec 2026): "Chat m reply ka option nahi h na
 // reaction" + "Mobile friendly bana". Reply/reaction lived only in a
 // compact hover-style toolbar; on a phone it was undiscoverable and
 // could hide under the composer. Now an explicit open (long-press /
@@ -145,10 +145,10 @@ describe('mobile foundation', () => {
     expect(read('src/client/pages/JoinRoomPage.tsx')).toContain('max-h-[var(--app-height,100dvh)] overflow-y-auto');
   });
 
-  it('version is 1.2.76 everywhere it is asserted', () => {
-    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.76'");
-    expect(read('package.json')).toContain('"version": "1.2.76"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.76');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.76'");
+  it('version is 1.2.77 everywhere it is asserted', () => {
+    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.77'");
+    expect(read('package.json')).toContain('"version": "1.2.77"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.77');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.77'");
   });
 });

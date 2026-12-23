@@ -6,7 +6,7 @@ import {
   stickerMimeFromDataUrl, type Sticker,
 } from '../src/utils/stickers.ts';
 
-// v1.2.76: sticker hardening — magic bytes over claimed type, empty
+// v1.2.77: sticker hardening — magic bytes over claimed type, empty
 // MIME no longer vanishes on reload, removed sticker leaves
 // favorites/recents too, no false "added" notes, storage-full does
 // not commit unsaved state, scroll cancels long-press.
@@ -16,7 +16,7 @@ const png = (id: string): Sticker => ({
   dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==',
 });
 
-describe('sticker hardening v1.2.76', () => {
+describe('sticker hardening v1.2.77', () => {
   it('magic bytes decide the mime, renamed files are rejected', () => {
     expect(stickerMimeFromDataUrl('data:image/png;base64,iVBORw0KGgo=')).toBe('image/png');
     expect(stickerMimeFromDataUrl('data:;base64,iVBORw0KGgo=')).toBe('image/png');
@@ -56,9 +56,9 @@ describe('sticker hardening v1.2.76', () => {
     expect(panel).toContain('onPointerCancel');
     expect(panel).toContain('Already in');
     expect(panel).toContain('change not saved');
-    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.76'");
-    expect(read('package.json')).toContain('"version": "1.2.76"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.76');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.76'");
+    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.77'");
+    expect(read('package.json')).toContain('"version": "1.2.77"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.77');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.77'");
   });
 });

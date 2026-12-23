@@ -89,6 +89,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.77',
+    date: '23 December 2026',
+    notes: [
+      'File previews are compact now: the card sits on one side like a normal message instead of filling the screen, and a long Markdown or text preview starts as a short peek with Show more / Show less, just like long messages. Tables inside a preview keep readable columns and scroll sideways instead of crushing words letter by letter — Hindi script tables stay readable on phones',
+    ],
+  },
+  {
     version: '1.2.76',
     date: '23 December 2026',
     notes: [

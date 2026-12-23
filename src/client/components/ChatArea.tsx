@@ -660,7 +660,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             {/* Message body: w-fit ensures bubble size matches content, max-w ensures it doesn't exceed viewport fraction.
                 IMPORTANT: No min-w-0 here — that would starve the bubble of natural content width inside a flex column,
                 causing short words like 'hi' or 'hello' to wrap character-by-character. */}
-            <div className={`relative w-fit max-w-full ${isChannel ? 'max-w-[92%] sm:max-w-[85%] min-w-[min(240px,92%)]' : 'max-w-[88%] sm:max-w-[75%]'}`}>
+            <div className={`relative w-fit max-w-full ${isChannel ? 'max-w-[92%] sm:max-w-[85%] min-w-[min(240px,92%)]' : isFile && !isStickerImg ? 'max-w-[85%] sm:max-w-[70%]' : 'max-w-[88%] sm:max-w-[75%]'}`}>
                 {/* Quoted Reply Preview (if message is a reply) */}
                 {msg.replyTo && (
                   <div
@@ -841,7 +841,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 /* Encrypted File Attachment Card */
                 <div
                   id={`chat-attachment-${msg.id}`}
-                  className={`rounded-2xl text-sm leading-relaxed w-full transition-all p-3 sm:p-3.5 ${
+                  className={`rounded-2xl text-sm leading-relaxed w-full max-w-[320px] sm:max-w-[400px] transition-all p-3 sm:p-3.5 ${
                     isOwn
                       ? 'bg-[#182533] border border-[#3390EC]/40 text-[#FFFFFF] shadow-sm ring-1 ring-[#3390EC]/10'
                       : 'bg-[#182533] border border-[#242F3D] hover:border-[#3390EC]/40 text-[#FFFFFF] shadow-sm'
@@ -854,7 +854,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs sm:text-sm font-semibold text-[#FFFFFF] [overflow-wrap:anywhere]" title={attachment.name}>
+                      <div className="text-xs sm:text-sm font-semibold text-[#FFFFFF] truncate" title={attachment.name}>
                         {attachment.name}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[11px] text-[#8B9BAB]">
@@ -894,7 +894,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                           {getFileIcon(extra.name, extra.type)}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="text-xs sm:text-sm font-semibold text-[#FFFFFF] [overflow-wrap:anywhere]" title={extra.name}>{extra.name}</div>
+                          <div className="text-xs sm:text-sm font-semibold text-[#FFFFFF] truncate" title={extra.name}>{extra.name}</div>
                           <div className="mt-0.5 text-[11px] text-[#8B9BAB]">
                             {formatFileSize(extra.size)}{extra.durationSec ? ` \u00b7 ${formatCallDuration(extra.durationSec)}` : ''}
                           </div>

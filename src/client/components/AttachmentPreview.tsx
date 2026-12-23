@@ -4,6 +4,7 @@ import type { EncryptedFileAttachment } from '../../types/protocol.ts';
 import { fileExt } from '../../utils/file-types.ts';
 import { decodeTextDataUrl } from '../../utils/long-text.ts';
 import { parseMarkdown, type MdBlock, type MdInline } from '../../utils/markdown.ts';
+import { shouldCollapse } from '../../utils/collapse.ts';
 
 /**
  * In-chat file preview (v1.2.61). Everything renders through React
@@ -104,14 +105,20 @@ function renderBlocks(blocks: MdBlock[], keyPrefix: string): React.ReactNode {
         );
       }
       case 'table':
+        // Wide tables scroll sideways inside their own box instead of
+        // crushing columns to fit the bubble: the table sizes to its
+        // content (w-max, at least the box width), every column keeps
+        // a readable minimum, and words wrap at spaces only — never
+        // letter-by-letter (overflow-wrap:anywhere split Hindi words
+        // like कथावाचक into कथावा/चक on phones).
         return (
-          <div key={key} className="my-1.5 overflow-x-auto rounded-lg border border-[#242F3D]">
-            <table className="w-full text-[12px] border-collapse">
+          <div key={key} className="my-1.5 max-w-full overflow-x-auto overscroll-x-contain rounded-lg border border-[#242F3D]">
+            <table className="w-max min-w-full text-[12px] border-collapse">
               <thead>
                 <tr className="bg-[#0E1621]">
                   {block.head.map((cell, j) => (
                     <th key={j} style={{ textAlign: block.align[j] || 'left' }}
-                      className="px-2 py-1.5 font-semibold border-b border-[#242F3D] whitespace-nowrap">
+                      className="min-w-[5.5rem] max-w-[13rem] px-2.5 py-1.5 font-semibold border-b border-[#242F3D] [word-break:normal] [overflow-wrap:break-word]">
                       {renderInline(cell, `${key}-h${j}`)}
                     </th>
                   ))}
@@ -122,7 +129,7 @@ function renderBlocks(blocks: MdBlock[], keyPrefix: string): React.ReactNode {
                   <tr key={r} className={r % 2 ? 'bg-white/[0.03]' : ''}>
                     {row.map((cell, j) => (
                       <td key={j} style={{ textAlign: block.align[j] || 'left' }}
-                        className="px-2 py-1 border-b border-[#242F3D]/50 [overflow-wrap:anywhere]">
+                        className="min-w-[5.5rem] max-w-[13rem] align-top px-2.5 py-1.5 border-b border-[#242F3D]/50 [word-break:normal] [overflow-wrap:break-word]">
                         {renderInline(cell, `${key}-r${r}c${j}`)}
                       </td>
                     ))}
@@ -140,13 +147,53 @@ function renderBlocks(blocks: MdBlock[], keyPrefix: string): React.ReactNode {
 /** Rendered Markdown document. Exported for tests/story use. */
 export const MarkdownView: React.FC<{ source: string }> = ({ source }) => {
   const blocks = useMemo(() => parseMarkdown(source), [source]);
-  return <div className="text-[13px] leading-relaxed text-white">{renderBlocks(blocks, 'md')}</div>;
+  return <div className="min-w-0 max-w-full text-[13px] leading-relaxed text-white">{renderBlocks(blocks, 'md')}</div>;
 };
 
-const previewBox = 'mt-2.5 rounded-lg border border-[#242F3D] bg-[#0E1621]/60 p-2.5 max-h-80 overflow-y-auto';
+const previewBox = 'mt-2.5 max-w-full rounded-lg border border-[#242F3D] bg-[#0E1621]/60 p-2.5';
 const partialNote = (
   <div className="mt-1.5 text-[11px] text-[#8B9BAB]">Preview shows the start of the file — download for the full content.</div>
 );
+
+/**
+ * Long file previews start collapsed (Abhishek, 23 Dec 2026: the
+ * preview filled the whole screen) — a short peek with a fade and
+ * Show more / Show less, same behaviour as long messages. Short
+ * previews render exactly as before, no button.
+ */
+const CollapsiblePreview: React.FC<{
+  text: string;
+  md?: boolean;
+  children: React.ReactNode;
+}> = ({ text, md, children }) => {
+  const [expanded, setExpanded] = useState(false);
+  const long = shouldCollapse(text);
+  const collapsed = long && !expanded;
+  return (
+    <div className="min-w-0 max-w-full">
+      <div
+        className={`${previewBox} relative ${collapsed ? 'max-h-36 overflow-hidden' : 'max-h-80 overflow-y-auto overflow-x-hidden'}`}
+        {...(md ? { 'data-md-preview': 'true' } : {})}
+      >
+        {children}
+        {collapsed && (
+          <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#0E1621] to-transparent pointer-events-none" />
+        )}
+      </div>
+      {long && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          data-no-longpress="true"
+          onClick={(e) => { e.stopPropagation(); setExpanded((v) => !v); }}
+          className="min-h-11 px-1 text-xs font-medium text-[#6AB3F3] hover:underline cursor-pointer"
+        >
+          {expanded ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </div>
+  );
+};
 
 /**
  * Preview area under the file header. Filename + size + Download
@@ -175,10 +222,10 @@ export const AttachmentPreview: React.FC<{ attachment: EncryptedFileAttachment }
       );
     }
     return (
-      <div className="mt-2.5 rounded-lg overflow-hidden border border-[#242F3D] bg-[#0E1621] max-h-64 flex items-center justify-center">
+      <div className="mt-2.5 rounded-lg overflow-hidden border border-[#242F3D] bg-[#0E1621] max-h-56 flex items-center justify-center">
         <img loading="lazy" src={src} alt={attachment.name}
           referrerPolicy="no-referrer" onError={() => setMediaFailed(true)}
-          className="max-h-64 max-w-full object-contain rounded-md" />
+          className="max-h-56 max-w-full object-contain rounded-md" />
       </div>
     );
   }
@@ -189,9 +236,9 @@ export const AttachmentPreview: React.FC<{ attachment: EncryptedFileAttachment }
         {src ? (<video controls preload="metadata" src={src} poster={attachment.posterDataUrl}
           aria-label={`Play video ${attachment.name}`}
           onError={() => setMediaFailed(true)}
-          className="mt-2.5 w-full max-h-72 rounded-lg border border-[#242F3D] bg-black" />
+          className="mt-2.5 w-full max-h-60 rounded-lg border border-[#242F3D] bg-black" />
         ) : attachment.posterDataUrl ? (
-          <img src={attachment.posterDataUrl} alt="" className="mt-2.5 w-full max-h-72 object-cover rounded-lg border border-[#242F3D] bg-black" />
+          <img src={attachment.posterDataUrl} alt="" className="mt-2.5 w-full max-h-60 object-cover rounded-lg border border-[#242F3D] bg-black" />
         ) : null}
         {mediaFailed && (
           <div className="mt-1.5 text-[11px] text-[#8B9BAB]">
@@ -220,22 +267,22 @@ export const AttachmentPreview: React.FC<{ attachment: EncryptedFileAttachment }
 
   if (ext === 'md' && decoded) {
     return (
-      <div className={previewBox} data-md-preview="true">
+      <CollapsiblePreview text={decoded.text} md>
         <MarkdownView source={decoded.text} />
         {decoded.truncated && partialNote}
-      </div>
+      </CollapsiblePreview>
     );
   }
 
   if (TEXT_PREVIEW_EXTS.has(ext) && decoded) {
     return (
-      <div className={previewBox}>
+      <CollapsiblePreview text={decoded.text}>
         {ext === 'html' && (
           <div className="mb-1.5 text-[11px] text-[#8B9BAB]">HTML file shown as plain text — it never runs in chat.</div>
         )}
         <pre className="text-[11px] leading-relaxed font-mono text-[#D6E4F0] whitespace-pre-wrap [overflow-wrap:anywhere]">{decoded.text}</pre>
         {decoded.truncated && partialNote}
-      </div>
+      </CollapsiblePreview>
     );
   }
 

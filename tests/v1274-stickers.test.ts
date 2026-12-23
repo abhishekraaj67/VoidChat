@@ -110,9 +110,9 @@ describe('sticker message wiring', () => {
     expect(s).toContain('Save to pack');
   });
 
-  it('version is 1.2.76 everywhere it is asserted', () => {
-    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.76'");
-    expect(read('package.json')).toContain('"version": "1.2.76"');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.76'");
+  it('version is 1.2.77 everywhere it is asserted', () => {
+    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.77'");
+    expect(read('package.json')).toContain('"version": "1.2.77"');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.77'");
   });
 });

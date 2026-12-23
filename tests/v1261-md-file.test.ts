@@ -214,8 +214,9 @@ describe('v1.2.69 safe Markdown preview', () => {
   it('work-file previews: filename visible, honest no-preview notes', () => {
     const chat = readFileSync('src/client/components/ChatArea.tsx', 'utf8');
     expect(chat).toContain('<AttachmentPreview attachment={attachment} />');
-    // Full filename wraps instead of truncating before download.
-    expect(chat).toContain('[overflow-wrap:anywhere]" title={attachment.name}');
+    // Filename one line, truncated, full name in title (compact
+    // card since v1.2.77); download keeps the exact name.
+    expect(chat).toContain('truncate" title={attachment.name}');
     expect(chat).toContain('download={attachment.name');
     const preview = readFileSync('src/client/components/AttachmentPreview.tsx', 'utf8');
     expect(preview).toContain('Preview PDF');
