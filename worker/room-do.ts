@@ -21,7 +21,7 @@ import {
   maxParticipantsForMode,
 } from '../src/types/protocol.ts';
 import { validateClientMessage, validateStoredAttachment } from './validation.ts';
-import { buildForward, hasTypedForwardMarker, hasTypedPollMarker, normalizeForwardedFrom, parsePrefixes, replySnippet, sanitizeForwardedFrom } from '../src/utils/message-text.ts';
+import { buildForward, hasTypedApprovalMarker, hasTypedForwardMarker, hasTypedPollMarker, normalizeForwardedFrom, parsePrefixes, replySnippet, sanitizeForwardedFrom } from '../src/utils/message-text.ts';
 import { SlidingWindowRateLimiter } from './rate-limit.ts';
 import { DurableObjectState } from './types.ts';
 import { ensureDataEpoch } from './data-epoch.ts';
@@ -447,6 +447,9 @@ export class RoomDurableObject {
           if (typeof e.plainText === 'string' && hasTypedPollMarker(e.plainText)) {
             return { status: 400, error: 'Polls cannot be edited' };
           }
+          if (typeof e.plainText === 'string' && hasTypedApprovalMarker(e.plainText)) {
+            return { status: 400, error: 'Approval cards cannot be edited' };
+          }
           // Legacy entry (no structured field): migrate its origin on
           // edit — the editor sends body-only text now, so without this
           // the forwarded-from label would vanish. New-era entries keep
@@ -612,6 +615,7 @@ export class RoomDurableObject {
     this.msgIndex = null;
     await this.state.storage.delete('chatlog');
     await this.state.storage.delete('polls');
+    await this.state.storage.delete('approvals');
     const msgs = await this.state.storage.list({ prefix: 'msg:' });
     for (const k of msgs.keys()) await this.state.storage.delete(k);
     const atts = await this.state.storage.list({ prefix: 'att:' });
@@ -964,7 +968,7 @@ export class RoomDurableObject {
         const text = typeof b.text === 'string' ? b.text.trim() : '';
         if (!text) return json({ error: 'Text required' }, 400);
         if (text.length > 2000) return json({ error: 'Message too long (2000 characters max)' }, 413);
-        if (hasTypedPollMarker(text) || hasTypedForwardMarker(text)) {
+        if (hasTypedPollMarker(text) || hasTypedApprovalMarker(text) || hasTypedForwardMarker(text)) {
           return json({ error: 'That marker cannot be scheduled' }, 400);
         }
         const at = typeof b.at === 'number' && Number.isFinite(b.at) ? Math.floor(b.at) : NaN;
@@ -1063,6 +1067,9 @@ export class RoomDurableObject {
       // so discussing the marker mid-text stays allowed.
       if (hasTypedPollMarker(text)) {
         return new Response(JSON.stringify({ error: 'Polls are created with the poll button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (hasTypedApprovalMarker(text)) {
+        return new Response(JSON.stringify({ error: 'Approval cards are created with the approval button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
       // Structured forward origin: the only way a new message gets a
       // "Forwarded from" label. A typed [[FWD:name]] prefix is rejected
@@ -1212,6 +1219,9 @@ export class RoomDurableObject {
       if (action === 'edit' && newText.length > 2000) return new Response(JSON.stringify({ error: 'Message too long (2000 characters max)' }), { status: 413, headers: { 'Content-Type': 'application/json' } });
       if (action === 'edit' && hasTypedPollMarker(newText)) {
         return new Response(JSON.stringify({ error: 'Polls are created with the poll button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (action === 'edit' && hasTypedApprovalMarker(newText)) {
+        return new Response(JSON.stringify({ error: 'Approval cards are created with the approval button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
       if (action === 'edit' && hasTypedForwardMarker(newText)) {
         return new Response(JSON.stringify({ error: 'Forwarded messages are created with the forward button' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
@@ -1442,6 +1452,102 @@ export class RoomDurableObject {
         this.broadcast({ type: 'poll-update', pollId, votes: poll.votes, totalVotes, version: poll.version || 0 });
       }
       return new Response(JSON.stringify({ poll, totalVotes }), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    // Approval cards (v1.2.59, Top-50 item 26): Muse-style card in
+    // chat. Server-stored like polls; first decision by someone other
+    // than the creator is final and immutable (personal + group).
+    if (url.pathname === '/approvals') {
+      if (!this.userAllowed(request.headers.get('X-Username'))) {
+        return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      }
+      const approvals = (await this.state.storage.get<Record<string, unknown>>('approvals')) || {};
+      return new Response(JSON.stringify({ approvals: Object.values(approvals) }), { headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.pathname === '/approval' && request.method === 'POST') {
+      const approvalEpoch = this.historyEpoch;
+      const senderName = (request.headers.get('X-Username') || '').slice(0, 60);
+      if (!senderName) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      if (!this.userAllowed(senderName)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      const b = (await request.json().catch(() => ({}))) as { title?: unknown; detail?: unknown; link?: unknown; requestId?: unknown };
+      const requestId = typeof b.requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(b.requestId) ? b.requestId : '';
+      const title = typeof b.title === 'string' ? b.title.trim().slice(0, 160) : '';
+      const detail = typeof b.detail === 'string' ? b.detail.trim().slice(0, 1000) : '';
+      let link = '';
+      if (typeof b.link === 'string' && b.link.trim()) {
+        try {
+          const u = new URL(b.link.trim().slice(0, 500));
+          if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('bad protocol');
+          link = u.toString();
+        } catch {
+          return new Response(JSON.stringify({ error: 'Link must be a valid http/https URL' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+        }
+      }
+      if (!title) return new Response(JSON.stringify({ error: 'Approval card needs a title' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      if (!this.isInitialized() || this.isExpired()) {
+        return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+      }
+      type ApprovalRecord = { id: string; title: string; detail: string; link: string; createdBy: string; createdAt: number; decision: null | { action: string; by: string; at: number; note: string }; version: number; clientRequestId?: string };
+      const outcome = await this.enqueueWrite(async (): Promise<{ approval: ApprovalRecord; duplicate: boolean }> => {
+        const approvals = (await this.state.storage.get<Record<string, ApprovalRecord>>('approvals')) || {};
+        if (requestId) {
+          const existing = Object.values(approvals).find((x) => x.clientRequestId === requestId && x.createdBy === senderName);
+          if (existing) return { approval: existing, duplicate: true };
+        }
+        const approvalId = `appr-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
+        const approval: ApprovalRecord = { id: approvalId, title, detail, link, createdBy: senderName, createdAt: Date.now(), decision: null, version: 0, ...(requestId ? { clientRequestId: requestId } : {}) };
+        approvals[approvalId] = approval;
+        const ids = Object.keys(approvals);
+        if (ids.length > 100) for (const id of ids.slice(0, ids.length - 100)) delete approvals[id];
+        await this.state.storage.put('approvals', approvals);
+        return { approval, duplicate: false };
+      });
+      const approval = outcome.approval;
+      await this.touchActivity();
+      const messageId = `msg-${approval.id}`;
+      const text = `[[APPROVAL:${approval.id}]] ${approval.title}`;
+      try {
+        await this.appendChatlog({ messageId, senderId: senderName, senderName, recipientId: null, iv: null, ciphertext: null, plainText: text, forwardedFrom: null, timestamp: Date.now(), storedAt: Date.now() }, approvalEpoch);
+      } catch (err) { console.error(JSON.stringify({ level: 'error', event: 'approval_chatlog_store_failed', error: String(err) })); }
+      if (!outcome.duplicate && approvalEpoch >= this.historyEpoch) {
+        this.broadcast({ type: 'stored-message', messageId, senderId: senderName, senderName, text, timestamp: Date.now(), expiresAt: this.expiresAt(), historyEpoch: approvalEpoch });
+      }
+      return new Response(JSON.stringify({ approval, ...(outcome.duplicate ? { duplicate: true } : {}) }), { status: outcome.duplicate ? 200 : 201, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.pathname === '/approval-decide' && request.method === 'POST') {
+      const username = (request.headers.get('X-Username') || '').slice(0, 60);
+      if (!username) return new Response(JSON.stringify({ error: 'Login required' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      if (!this.userAllowed(username)) return new Response(JSON.stringify({ error: 'Not a member of this chat' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      if (!this.isInitialized() || this.isExpired()) {
+        return new Response(JSON.stringify({ error: 'Chat not open' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+      }
+      const b = (await request.json().catch(() => ({}))) as { approvalId?: unknown; action?: unknown; note?: unknown };
+      const approvalId = typeof b.approvalId === 'string' ? b.approvalId.slice(0, 80) : '';
+      const action = b.action === 'approve' || b.action === 'reject' || b.action === 'changes' ? b.action : '';
+      const note = typeof b.note === 'string' ? b.note.trim().slice(0, 500) : '';
+      if (!approvalId || !action) return new Response(JSON.stringify({ error: 'Invalid decision' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      if (action === 'changes' && !note) return new Response(JSON.stringify({ error: 'Request changes needs a note' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      type ApprovalRecord = { id: string; createdBy: string; decision: null | { action: string; by: string; at: number; note: string }; version: number };
+      const result = await this.enqueueWrite(async (): Promise<{ status: number; error?: string; approval?: ApprovalRecord }> => {
+        const approvals = (await this.state.storage.get<Record<string, ApprovalRecord>>('approvals')) || {};
+        const approval = approvals[approvalId];
+        if (!approval) return { status: 404, error: 'Approval card not found' };
+        if (approval.createdBy.toLowerCase() === username.toLowerCase()) {
+          return { status: 403, error: 'You cannot decide your own approval card' };
+        }
+        if (approval.decision) return { status: 409, error: 'Already decided', approval };
+        approval.decision = { action, by: username, at: Date.now(), note };
+        approval.version = (approval.version || 0) + 1;
+        approvals[approvalId] = approval;
+        await this.state.storage.put('approvals', approvals);
+        return { status: 200, approval };
+      });
+      if (result.status !== 200 || !result.approval) {
+        return new Response(JSON.stringify({ error: result.error || 'Could not decide', ...(result.approval ? { approval: result.approval } : {}) }), { status: result.status, headers: { 'Content-Type': 'application/json' } });
+      }
+      await this.touchActivity();
+      this.broadcast({ type: 'approval-update', approvalId, decision: result.approval.decision, version: result.approval.version || 0 });
+      return new Response(JSON.stringify({ approval: result.approval }), { headers: { 'Content-Type': 'application/json' } });
     }
 
     if (url.pathname === '/ws' || url.pathname.endsWith('/ws')) {

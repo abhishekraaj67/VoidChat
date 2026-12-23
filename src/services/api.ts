@@ -701,6 +701,74 @@ export async function listPolls(roomCode: string, force = false): Promise<ChatPo
 }
 function invalidatePolls(roomCode: string): void { pollsCache.delete(normalizeRoomCode(roomCode)); }
 
+/** Approval cards (v1.2.59): Muse-style Approve/Reject/Request
+ *  changes. First decision by someone other than the creator is
+ *  final; the server enforces it, the card only renders state. */
+export type ApprovalAction = 'approve' | 'reject' | 'changes';
+export interface ApprovalDecision { action: ApprovalAction; by: string; at: number; note: string }
+export interface ChatApproval {
+  id: string; title: string; detail: string; link: string;
+  createdBy: string; createdAt: number;
+  decision: ApprovalDecision | null; version: number;
+}
+function asApproval(v: unknown): ChatApproval | null {
+  if (!isRecord(v) || typeof v.id !== 'string' || typeof v.title !== 'string') return null;
+  const d = isRecord(v.decision) ? v.decision : null;
+  const action = d && (d.action === 'approve' || d.action === 'reject' || d.action === 'changes') ? d.action : null;
+  return {
+    id: v.id,
+    title: v.title,
+    detail: typeof v.detail === 'string' ? v.detail : '',
+    link: typeof v.link === 'string' && /^https?:\/\//.test(v.link) ? v.link : '',
+    createdBy: typeof v.createdBy === 'string' ? v.createdBy : '',
+    createdAt: isFiniteNumber(v.createdAt) ? v.createdAt : 0,
+    decision: d && action ? {
+      action,
+      by: typeof d.by === 'string' ? d.by : '',
+      at: isFiniteNumber(d.at) ? d.at : 0,
+      note: typeof d.note === 'string' ? d.note : '',
+    } : null,
+    version: isFiniteNumber(v.version) ? v.version : 0,
+  };
+}
+export async function createApproval(roomCode: string, title: string, detail: string, link: string, requestId?: string): Promise<ChatApproval> {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/approval`, { method: 'POST', body: JSON.stringify({ title, detail, link, requestId }) });
+  const approval = asApproval(isRecord(data) ? data.approval : undefined);
+  if (!approval) throw new ApiError('Server returned an invalid response (no approval).');
+  invalidateApprovals(roomCode);
+  return approval;
+}
+export async function decideApproval(roomCode: string, approvalId: string, action: ApprovalAction, note = ''): Promise<ChatApproval> {
+  const data = await apiJson(`/api/rooms/${normalizeRoomCode(roomCode)}/approval-decide`, { method: 'POST', body: JSON.stringify({ approvalId, action, note }) });
+  const approval = asApproval(isRecord(data) ? data.approval : undefined);
+  if (!approval) throw new ApiError('Server returned an invalid response (no approval).');
+  invalidateApprovals(roomCode);
+  return approval;
+}
+// Same coalescing as polls: many cards, one in-flight list request.
+const approvalsCache = new Map<string, { at: number; approvals: ChatApproval[] }>();
+const approvalsInflight = new Map<string, Promise<ChatApproval[]>>();
+export async function listApprovals(roomCode: string, force = false): Promise<ChatApproval[]> {
+  const code = normalizeRoomCode(roomCode);
+  if (!force) {
+    const hit = approvalsCache.get(code);
+    if (hit && Date.now() - hit.at < 5000) return hit.approvals;
+  }
+  const pending = approvalsInflight.get(code);
+  if (pending) return pending;
+  const req = (async () => {
+    const data = await apiJson(`/api/rooms/${code}/approvals`);
+    const approvals = isRecord(data) && Array.isArray(data.approvals) ? data.approvals : [];
+    const parsed = approvals.map(asApproval).filter((a): a is ChatApproval => a !== null);
+    approvalsCache.set(code, { at: Date.now(), approvals: parsed });
+    return parsed;
+  })();
+  approvalsInflight.set(code, req);
+  try { return await req; } finally { if (approvalsInflight.get(code) === req) approvalsInflight.delete(code); }
+}
+function invalidateApprovals(roomCode: string): void { approvalsCache.delete(normalizeRoomCode(roomCode)); }
+
+
 /** Phase 4: profile / privacy / blocked / sessions / 2FA. */
 export interface Profile { username: string; displayName: string; bio: string; photo: string; emojiStatus: string; privacy: { lastSeen: string; photo: string }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number; email: string; emailPending: string }
 export async function getProfile(): Promise<Profile> {

@@ -76,10 +76,10 @@ describe('v1.2.58 source guards', () => {
     expect(src).toContain('chatlog_store_failed');
     expect(src.match(/storage\.delete\(`att:/g)?.length).toBeGreaterThanOrEqual(3);
   });
-  it('version is 1.2.58 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.58'");
-    expect(read('package.json')).toContain('"version": "1.2.58"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.58');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.58'");
+  it('version is 1.2.59 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.59'");
+    expect(read('package.json')).toContain('"version": "1.2.59"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.59');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.59'");
   });
 });

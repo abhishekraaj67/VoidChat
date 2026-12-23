@@ -82,6 +82,14 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.59',
+    date: '23 December 2026',
+    notes: [
+      'Approval cards: send a Muse-style card from the composer (Approval tab) with a title, detail and optional link \u2014 the other person taps Approve, Reject or Request changes (with a note)',
+      'Approval cards: only the other person can decide, never the sender, and the first decision is final \u2014 the card shows who decided, when, and their note, live on both sides and after reload. Works in groups too: first decision wins',
+    ],
+  },
+  {
     version: '1.2.58',
     date: '23 December 2026',
     notes: [

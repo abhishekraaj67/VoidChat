@@ -16,7 +16,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap.ts';
 import { ChatMessage, ReplyReference } from '../../types/protocol.ts';
 import { AlertCircle, RefreshCw, Phone, PhoneOff, Mic, MicOff } from 'lucide-react';
 import { formatCallDuration } from '../../utils/format.ts';
-import { clearChatHistory, removePersonalChat, createPoll, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, forwardStoredMessage, markChatRead, type HistoryEntry } from '../../services/api.ts';
+import { clearChatHistory, removePersonalChat, createPoll, createApproval, getPinnedMessages, listGroups, listChannels, listUsers, openPersonal, postStoredMessage, forwardStoredMessage, markChatRead, type HistoryEntry } from '../../services/api.ts';
 import { recordInboxPreview, clearInboxUnread, clearInboxPreview, previewTextFor, isOwnPreview } from '../../utils/inbox-preview.ts';
 import { isEntryMuted } from '../../utils/mute.ts';
 import { buildForward, displayParts, replySnippet, searchableText, SILENT_PREFIX } from '../../utils/message-text.ts';
@@ -524,6 +524,17 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
       .then(() => { showNote(''); return true; })
       .catch(() => { showNote('Poll could not be created — try again.'); return false; });
   }, [roomCode, displayName, participantId, showNote]);
+  const approvalIntentRef = useRef<{ key: string; requestId: string; at: number }>({ key: '', requestId: '', at: 0 });
+  const handleCreateApproval = useCallback((title: string, detail: string, link: string) => {
+    const key = `${title}\n${detail}\n${link}`;
+    const prev = approvalIntentRef.current;
+    if (prev.key !== key || Date.now() - prev.at > 60_000) {
+      approvalIntentRef.current = { key, at: Date.now(), requestId: globalThis.crypto?.randomUUID?.() || `appr-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` };
+    }
+    return createApproval(roomCode, title, detail, link, approvalIntentRef.current.requestId)
+      .then(() => { showNote(''); return true; })
+      .catch(() => { showNote('Approval card could not be created — try again.'); return false; });
+  }, [roomCode, showNote]);
 
   const handleOpenViewOnce = (imageUrl: string, senderName: string, messageId: string) => {
     const message = timeline.find((item) => item.kind === 'message' && item.id === messageId);
@@ -874,6 +885,7 @@ export const ChatRoomPage: React.FC<ChatRoomPageProps> = ({
             onCancelEdit={() => setEditingMessage(null)}
             onSaveEdit={handleSaveEdit}
             onCreatePoll={handleCreatePoll}
+            onCreateApproval={handleCreateApproval}
             roomCode={roomCode}
             entryKey={previewKey || ''}
             chatKind={chatKind}

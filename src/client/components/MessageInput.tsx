@@ -52,6 +52,7 @@ interface MessageInputProps {
   onCancelEdit?: () => void;
   onSaveEdit?: (messageId: string, newText: string) => void;
   onCreatePoll?: (question: string, options: string[]) => Promise<boolean> | void;
+  onCreateApproval?: (title: string, detail: string, link: string) => Promise<boolean> | void;
   roomCode?: string;
   /** Chat-list entry key: draft mirrors here so personal/Saved rows
    *  (no roomCode in the list) can show their Draft preview. */
@@ -78,6 +79,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   onCancelEdit,
   onSaveEdit,
   onCreatePoll,
+  onCreateApproval,
   roomCode = '',
   entryKey = '',
   chatKind = 'chat',
@@ -90,13 +92,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const [fileError, setFileError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   // Phase 3 composer extras
-  const [panel, setPanel] = useState<null | 'emoji' | 'sticker' | 'gif' | 'poll'>(null);
+  const [panel, setPanel] = useState<null | 'emoji' | 'sticker' | 'gif' | 'poll' | 'approval'>(null);
   const [silent, setSilent] = useState(false);
   const [scheduleMin, setScheduleMin] = useState(0);
   const [sendOptionsOpen, setSendOptionsOpen] = useState(false);
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState('');
   const [pollError, setPollError] = useState('');
+  const [approvalTitle, setApprovalTitle] = useState('');
+  const [approvalDetail, setApprovalDetail] = useState('');
+  const [approvalLink, setApprovalLink] = useState('');
+  const [approvalError, setApprovalError] = useState('');
   const [scheduledNote, setScheduledNote] = useState('');
   const [serverSched, setServerSched] = useState<ServerScheduled[]>([]);
   // Schedule honesty (v1.2.45): attachments and edits cannot be
@@ -877,6 +883,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 ['sticker', 'Stickers'],
                 ['gif', 'GIF'],
                 ['poll', 'Poll'],
+                ['approval', 'Approval'],
               ] as const).map(([t, label]) => (
                 <button key={t} type="button" role="tab" aria-selected={panel === t} onClick={() => setPanel(t)}
                   className={`px-2.5 py-1 rounded-full cursor-pointer ${panel === t ? 'bg-[#3390EC] text-white' : 'bg-white/10 text-[#8B9BAB] hover:text-white'}`}>
@@ -908,6 +915,14 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               {pollError && <p role="alert" className="text-xs text-rose-300">{pollError}</p>}
               <button type="button" disabled={disabled} className="bg-[#3390EC] rounded-full px-4 py-1.5 text-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 onClick={() => { const opts = pollOpts.split('\n').map((o) => o.trim()).filter(Boolean); if (disabled) return; if (!pollQ.trim()) { setPollError('Add a question first.'); return; } if (opts.length < 2) { setPollError('Add at least 2 options, one per line.'); return; } if (opts.length > 10) { setPollError('A poll can have at most 10 options.'); return; } if (opts.some((o) => o.length > 80)) { setPollError('Each poll option can be at most 80 characters.'); return; } if (!onCreatePoll) { setPollError('Polls are not available in this chat.'); return; } void Promise.resolve(onCreatePoll(pollQ.trim(), opts)).then((ok) => { if (ok === false) { setPollError('Poll could not be created — your question and options are still here, try again.'); } else { disarmSilentFor('Polls', disarmScheduleFor('Polls')); if (replyingTo && onCancelReply) { onCancelReply(); setScheduledNote('Polls cannot include a reply — reply cleared.'); } setPollQ(''); setPollOpts(''); setPollError(''); setPanel(null); } }); }}>Create poll</button>
+            </div>}
+            {panel === 'approval' && <div className="space-y-2">
+              <input value={approvalTitle} onChange={(e) => { setApprovalTitle(e.target.value); setApprovalError(''); }} placeholder="Approval title — what needs a decision?" aria-label="Approval title" maxLength={160} className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
+              <textarea value={approvalDetail} onChange={(e) => { setApprovalDetail(e.target.value); setApprovalError(''); }} placeholder="Detail (optional)" aria-label="Approval detail" rows={2} maxLength={1000} className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
+              <input value={approvalLink} onChange={(e) => { setApprovalLink(e.target.value); setApprovalError(''); }} placeholder="Link (optional, https://…)" aria-label="Approval link" maxLength={500} className="w-full bg-[#0E1621] rounded-lg px-3 py-2 text-sm outline-none" />
+              {approvalError && <p role="alert" className="text-xs text-rose-300">{approvalError}</p>}
+              <button type="button" disabled={disabled} className="bg-amber-400 text-black font-semibold rounded-full px-4 py-1.5 text-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                onClick={() => { if (disabled) return; if (!approvalTitle.trim()) { setApprovalError('Add a title first.'); return; } if (approvalLink.trim() && !/^https?:\/\/\S+$/.test(approvalLink.trim())) { setApprovalError('Link must start with http:// or https://'); return; } if (!onCreateApproval) { setApprovalError('Approval cards are not available in this chat.'); return; } void Promise.resolve(onCreateApproval(approvalTitle.trim(), approvalDetail.trim(), approvalLink.trim())).then((ok) => { if (ok === false) { setApprovalError('Approval card could not be created — your text is still here, try again.'); } else { disarmSilentFor('Approval cards', disarmScheduleFor('Approval cards')); if (replyingTo && onCancelReply) { onCancelReply(); setScheduledNote('Approval cards cannot include a reply — reply cleared.'); } setApprovalTitle(''); setApprovalDetail(''); setApprovalLink(''); setApprovalError(''); setPanel(null); } }); }}>Send approval card</button>
             </div>}
           </div>
         )}

@@ -80,6 +80,13 @@ export function hasTypedPollMarker(text: string): boolean {
   const rest = raw.startsWith(SILENT_PREFIX) ? raw.slice(SILENT_PREFIX.length) : raw;
   return /^\[\[POLL:/.test(rest);
 }
+/** Same guard for approval cards (v1.2.59): [[APPROVAL:id]] is minted
+ *  only by the server (/approval); a typed one would spoof a card. */
+export function hasTypedApprovalMarker(text: string): boolean {
+  const raw = text || '';
+  const rest = raw.startsWith(SILENT_PREFIX) ? raw.slice(SILENT_PREFIX.length) : raw;
+  return /^\[\[APPROVAL:/.test(rest);
+}
 export interface ForwardPayload { forwardedFrom: string; body: string }
 /**
  * Build a structured forward, or null when the body would overflow
@@ -97,7 +104,7 @@ export function buildForward(
   const from = sanitizeForwardedFrom(parsed.forwardedFrom) || sanitizeForwardedFrom(senderName);
   if (!from) return null;
   let body = parsed.body;
-  const poll = body.match(/^\[\[POLL:[A-Za-z0-9_-]{1,64}\]\]\s?([\s\S]*)$/);
+  const poll = body.match(/^\[\[(?:POLL|APPROVAL):[A-Za-z0-9_-]{1,64}\]\]\s?([\s\S]*)$/);
   if (poll) body = poll[1];
   if (!body.trim() || body.length > MAX_MESSAGE_UNITS) return null;
   return { forwardedFrom: from, body };
@@ -107,7 +114,7 @@ export function buildForward(
  *  emoji, so a quote never shows raw [[...]] markers. */
 export function replySnippet(text: string, forwardedFrom?: ForwardedFrom): string {
   let body = displayParts(text || '', forwardedFrom).body.trim();
-  const poll = body.match(/^\[\[POLL:[A-Za-z0-9_-]{1,64}\]\]\s?([\s\S]*)$/);
+  const poll = body.match(/^\[\[(?:POLL|APPROVAL):[A-Za-z0-9_-]{1,64}\]\]\s?([\s\S]*)$/);
   if (poll) body = poll[1].trim() || 'Poll';
   const sticker = body.match(/^\[\[(?:STICKER|GIF)\]\]([\s\S]+)$/);
   if (sticker) body = sticker[1].trim();
@@ -138,7 +145,7 @@ export function maskSpoilers(text: string): string {
 export function searchableText(text: string, forwardedFrom?: ForwardedFrom): string {
   const parsed = displayParts(text || '', forwardedFrom);
   let body = parsed.body;
-  const poll = body.match(/^\[\[POLL:[A-Za-z0-9_-]{1,64}\]\]\s?([\s\S]*)$/);
+  const poll = body.match(/^\[\[(?:POLL|APPROVAL):[A-Za-z0-9_-]{1,64}\]\]\s?([\s\S]*)$/);
   if (poll) body = poll[1];
   const sticker = body.match(/^\[\[(?:STICKER|GIF)\]\]([\s\S]+)$/);
   if (sticker) body = sticker[1];
@@ -158,7 +165,7 @@ export function searchableText(text: string, forwardedFrom?: ForwardedFrom): str
  */
 export function firstVisibleUrl(text: string, forwardedFrom?: ForwardedFrom): string | null {
   const body = displayParts(text || '', forwardedFrom).body;
-  if (/^\[\[(?:POLL:|STICKER\]\]|GIF\]\])/.test(body)) return null;
+  if (/^\[\[(?:POLL:|APPROVAL:|STICKER\]\]|GIF\]\])/.test(body)) return null;
   const visible = mapOutsideCode(body, (part) => part.replace(/\|\|[^|]+\|\|/g, ' '))
     .replace(/`[^`\n]+`/g, ' ');
   const match = visible.match(/https?:\/\/[^\s<>"'`]+/);

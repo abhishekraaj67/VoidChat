@@ -874,7 +874,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     }
 
     // Match /api/rooms/:code or /api/rooms/:code/(ws|info)
-    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|attachment|delete-message|edit-message|clear-history|pin|pinned|react|delete-for-me|schedule|scheduled|schedule-cancel))?$/);
+    const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(?:\/(ws|info|ensure|history|post|poll|poll-vote|polls|approval|approval-decide|approvals|attachment|delete-message|edit-message|clear-history|pin|pinned|react|delete-for-me|schedule|scheduled|schedule-cancel))?$/);
     if (match) {
       const rawCode = match[1];
       const action = match[2] || 'info';
@@ -945,7 +945,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         return new Response(JSON.stringify({ error: 'Could not create room. Please retry.' }), { status: 503, headers });
       }
 
-      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'attachment' || action === 'delete-message' || action === 'edit-message' || action === 'clear-history' || action === 'pin' || action === 'pinned' || action === 'react' || action === 'delete-for-me' || action === 'schedule' || action === 'scheduled' || action === 'schedule-cancel') {
+      if (action === 'history' || action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'polls' || action === 'approval' || action === 'approval-decide' || action === 'approvals' || action === 'attachment' || action === 'delete-message' || action === 'edit-message' || action === 'clear-history' || action === 'pin' || action === 'pinned' || action === 'react' || action === 'delete-for-me' || action === 'schedule' || action === 'scheduled' || action === 'schedule-cancel') {
         const auth = await verifyAuth(request, env);
         if (!auth) {
           const headers = new Headers({ 'Content-Type': 'application/json' });
@@ -968,7 +968,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         if (access.known && action === 'pin' && access.kind === 'channel' && !access.canPost) {
           return new Response(JSON.stringify({ error: 'Only the channel owner can pin here' }), { status: 403, headers: gateHeaders });
         }
-        if (access.known && (action === 'post' || action === 'poll' || action === 'schedule') && !access.canPost) {
+        if (access.known && (action === 'post' || action === 'poll' || action === 'approval' || action === 'schedule') && !access.canPost) {
           return new Response(JSON.stringify({ error: 'Only admins/the channel owner can post here' }), { status: 403, headers: gateHeaders });
         }
         // Block gate (personal chats): opening a chat checks blocks,
@@ -978,7 +978,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         // either side has blocked the other; history and deleting your
         // own messages stay available. Group behaviour is unchanged.
         if (/^P[0-9A-F]{11}$/.test(roomCode) &&
-            (action === 'post' || action === 'poll' || action === 'poll-vote' ||
+            (action === 'post' || action === 'poll' || action === 'poll-vote' || action === 'approval' || action === 'approval-decide' ||
              action === 'edit-message' || action === 'pin' || action === 'react' ||
              action === 'delete-message' || action === 'clear-history' || action === 'schedule')) {
           const me = auth.username.toLowerCase();

@@ -6,6 +6,7 @@ import { formatTimestamp, formatFileSize } from '../../utils/format.ts';
 import { MessageActionMenu } from './MessageActionMenu.tsx';
 import { VoiceNotePlayer } from './VoiceNotePlayer.tsx';
 import { PollCard } from './PollCard.tsx';
+import { ApprovalCard } from './ApprovalCard.tsx';
 import { renderFormattedMessageText } from '../../utils/textFormatter.tsx';
 import { useLongPress } from '../../hooks/useLongPress.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
@@ -97,6 +98,8 @@ function renderSpecialText(msg: ChatMessage, roomCode: string, username: string,
   // so a poll marker with a forward label is never a live poll card.
   const poll = parsed.forwardedFrom ? null : body.match(/^\[\[POLL:([A-Za-z0-9_-]{1,64})\]\](\s[\s\S]*)?$/);
   if (poll) return <>{prefix}<PollCard roomCode={roomCode} pollId={poll[1]} username={username} /></>;
+  const approval = parsed.forwardedFrom ? null : body.match(/^\[\[APPROVAL:([A-Za-z0-9_-]{1,64})\]\](\s[\s\S]*)?$/);
+  if (approval) return <>{prefix}<ApprovalCard roomCode={roomCode} approvalId={approval[1]} username={username} /></>;
   const sticker = body.match(/^\[\[STICKER\]\](\p{Extended_Pictographic}\uFE0F?)$/u);
   if (sticker) return <>{prefix}<span className="text-6xl leading-none">{sticker[1]}</span></>;
   const gif = body.match(/^\[\[GIF\]\](\p{Extended_Pictographic}\uFE0F?)$/u);

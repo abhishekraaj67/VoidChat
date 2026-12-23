@@ -195,6 +195,13 @@ export type ServerMessage =
       version?: number;
     }
   | {
+      /** Approval card decision applied server-side, broadcast live. */
+      type: 'approval-update';
+      approvalId: string;
+      decision: { action: string; by: string; at: number; note: string } | null;
+      version?: number;
+    }
+  | {
       type: 'room-expired';
       message: string;
     };

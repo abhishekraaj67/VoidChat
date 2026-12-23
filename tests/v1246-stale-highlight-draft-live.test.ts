@@ -21,11 +21,11 @@ describe('v1.2.50 stale row highlight + live draft preview', () => {
   });
 
   it('version 1.2.50 synced everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.58'");
-    expect(read('package.json')).toContain('"version": "1.2.58"');
-    expect(read('package-lock.json')).toContain('"version": "1.2.58"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.58');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.58'");
-    expect(read('android/app/build.gradle')).toContain('versionName "1.2.58"');
+    expect(read('src/version.ts')).toContain("'1.2.59'");
+    expect(read('package.json')).toContain('"version": "1.2.59"');
+    expect(read('package-lock.json')).toContain('"version": "1.2.59"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.59');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.59'");
+    expect(read('android/app/build.gradle')).toContain('versionName "1.2.59"');
   });
 });

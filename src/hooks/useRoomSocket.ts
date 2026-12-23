@@ -1524,6 +1524,10 @@ export function useRoomSocket({
           window.dispatchEvent(new CustomEvent('voidchat-poll-update', { detail: frame }));
           return;
         }
+        case 'approval-update': {
+          window.dispatchEvent(new CustomEvent('voidchat-approval-update', { detail: frame }));
+          return;
+        }
         case 'typing': {
           updateExpiresAt(frame.expiresAt);
           const sender = participantsRef.current.find((p) => p.id === frame.senderId);
@@ -1687,7 +1691,7 @@ export function useRoomSocket({
       lastPongAtRef.current = Date.now();
       sendFrame({ type: 'join', roomCode, participantId, displayName: displayNameRef.current, authToken: safeGet('local', 'voidchat-token') || undefined });
       // Poll updates missed while disconnected: mounted cards refetch.
-      try { window.dispatchEvent(new CustomEvent('voidchat-poll-refetch')); } catch { /* non-browser */ }
+      try { window.dispatchEvent(new CustomEvent('voidchat-poll-refetch')); window.dispatchEvent(new CustomEvent('voidchat-approval-refetch')); } catch { /* non-browser */ }
       stopHeartbeat();
       heartbeatTimerRef.current = setInterval(() => {
         if (socketGenerationRef.current !== generation) return;
