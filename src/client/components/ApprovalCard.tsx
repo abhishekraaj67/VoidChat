@@ -20,6 +20,9 @@ export const ApprovalCard: React.FC<{ roomCode: string; approvalId: string; user
   const [decideError, setDecideError] = useState('');
   const [pending, setPending] = useState<ApprovalAction | null>(null);
   const [noteOpen, setNoteOpen] = useState(false);
+  // Compact by default (v1.2.70): label/title/asked-by/buttons only;
+  // detail, link and decision note open on demand.
+  const [expanded, setExpanded] = useState(false);
   const [note, setNote] = useState('');
   const versionRef = useRef(-1);
   const liveRef = useRef(true);
@@ -93,21 +96,27 @@ export const ApprovalCard: React.FC<{ roomCode: string; approvalId: string; user
   };
 
   return (
-    <div className="w-full min-w-[min(240px,100%)] rounded-xl border border-amber-400/40 bg-black/25 p-3" onClick={(e) => e.stopPropagation()}>
+    <div className="w-full min-w-[min(240px,100%)] rounded-xl border border-amber-400/40 bg-black/25 px-3 py-2" onClick={(e) => e.stopPropagation()}>
       <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-300">Approval</div>
       <div className="font-semibold mt-0.5 [overflow-wrap:anywhere]">{card.title}</div>
-      {card.detail && <div className="text-sm opacity-90 mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{card.detail}</div>}
-      {card.link && (
+      <div className="text-[11px] opacity-70 mt-0.5">Asked by {card.createdBy}</div>
+      {(card.detail || card.link || card.decision?.note) && (
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded((o) => !o)}
+          className="mt-1 text-xs text-amber-300 underline cursor-pointer">
+          {expanded ? 'Hide details' : 'Show details'}
+        </button>
+      )}
+      {expanded && card.detail && <div className="text-sm opacity-90 mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{card.detail}</div>}
+      {expanded && card.link && (
         <a href={card.link} target="_blank" rel="noopener noreferrer" className="block text-sm text-amber-300 underline mt-1 break-all">
           {card.link}
         </a>
       )}
-      <div className="text-[11px] opacity-70 mt-1.5">Asked by {card.createdBy}</div>
       {card.decision ? (
         <div className="mt-2 text-sm">
           <span className="font-semibold">{DECISION_LABEL[card.decision.action]}</span>
           <span className="opacity-80"> by {card.decision.by} · {new Date(card.decision.at).toLocaleString()}</span>
-          {card.decision.note && <div className="mt-1 text-sm opacity-90 whitespace-pre-wrap [overflow-wrap:anywhere]">“{card.decision.note}”</div>}
+          {expanded && card.decision.note && <div className="mt-1 text-sm opacity-90 whitespace-pre-wrap [overflow-wrap:anywhere]">“{card.decision.note}”</div>}
         </div>
       ) : mine ? (
         <div className="mt-2 text-xs opacity-80" role="status">⏳ Waiting for a decision — you cannot approve your own card.</div>

@@ -89,6 +89,16 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.70',
+    date: '23 December 2026',
+    notes: [
+      'Recovery reminder is now one slim line on the chat list with a permanent dismiss (X) next to Later. When email codes are not set up on the server it offers recovery codes, which work without email, instead of a dead-end email screen',
+      'Settings sub-screens: closing one (X, Escape or tapping outside) returns to the Settings menu instead of closing Settings entirely',
+      'Approval cards are compact and collapsible: label, title, who asked and the buttons show by default; detail opens with Show details. The decision line stays visible either way',
+      'Light theme: your own bubbles are a light tint with dark text now, not dark navy. Dark/Light naming is consistent, usernames show one casing, and the attach size limit is printed under the composer instead of hiding in a tooltip',
+    ],
+  },
+  {
     version: '1.2.69',
     date: '23 December 2026',
     notes: [

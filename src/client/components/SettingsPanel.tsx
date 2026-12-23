@@ -84,7 +84,12 @@ export const SettingsPanel: React.FC<{ onClose: () => void; initialSection?: Set
       .catch(() => { if (seq === loadSeq.current) setNote('Sessions could not load — reopen Settings to retry.'); });
   };
 
-  const requestClose = () => { if (dirtyRef.current) setConfirmDiscard(true); else onClose(); };
+  const sectionRef = useRef<SettingsSection>(initialSection || 'menu');
+  sectionRef.current = section;
+  const requestClose = () => {
+    if (sectionRef.current !== 'menu') { setSection('menu'); setNote(''); return; }
+    if (dirtyRef.current) setConfirmDiscard(true); else onClose();
+  };
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
 
@@ -206,14 +211,14 @@ export const SettingsPanel: React.FC<{ onClose: () => void; initialSection?: Set
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="font-semibold text-base truncate">{profile.displayName || profile.username}</div>
-                  <div className="text-sm text-[#8B9BAB] truncate">@{profile.username}</div>
+                  <div className="text-sm text-[#8B9BAB] truncate">@{profile.username.toLowerCase()}</div>
                 </div>
               </div>
 
               <div className="py-1.5">
                 {menuRow(<UserCircle2 className="w-5 h-5" />, 'My Account', undefined, () => setSection('account'))}
                 {menuRow(<Lock className="w-5 h-5" />, 'Privacy and Security', `${profile.blocked.length} blocked`, () => setSection('privacy'))}
-                {menuRow(<MessageSquare className="w-5 h-5" />, 'Chat Settings', theme === 'dark' ? 'Night' : 'Light', () => setSection('chat'))}
+                {menuRow(<MessageSquare className="w-5 h-5" />, 'Chat Settings', theme === 'dark' ? 'Dark' : 'Light', () => setSection('chat'))}
                 {menuRow(<MonitorSmartphone className="w-5 h-5" />, 'Active Sessions', String(sessions.length), () => setSection('sessions'))}
                 {menuRow(<ShieldCheck className="w-5 h-5" />, 'Two-step verification', profile.totpEnabled ? 'On' : 'Off', () => setSection('2fa'))}
                 {menuRow(<Lock className="w-5 h-5" />, 'Change password', undefined, () => setSection('password'))}
@@ -386,6 +391,14 @@ export const SettingsPanel: React.FC<{ onClose: () => void; initialSection?: Set
                   <button type="button" disabled={!!busyAction || !pw} className="w-full py-2.5 rounded-xl bg-rose-500/15 text-sm text-rose-400 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     onClick={() => act('remove-email', async () => { await removeEmail(pw); setPw(''); setNote('Email removed — OTP login is off. Password login is unchanged.'); load(); }, 'Could not remove email')}>
                     Remove email
+                  </button>
+                </>
+              ) : profile.emailServiceConfigured === false ? (
+                <>
+                  <p className="text-sm text-amber-300">Email codes are not set up on this server yet, so an email cannot be verified right now. Username and password login works as before.</p>
+                  <p className="text-xs text-[#8B9BAB]">For a way back in that works today, save recovery codes under two-step verification.</p>
+                  <button type="button" className="w-full py-2.5 rounded-xl bg-[#3390EC] text-sm font-medium cursor-pointer" onClick={() => { setSection('2fa'); setNote(''); }}>
+                    Save recovery codes instead
                   </button>
                 </>
               ) : (

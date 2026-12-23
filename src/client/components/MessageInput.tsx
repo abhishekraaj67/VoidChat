@@ -1225,6 +1225,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             </div>
           </div>
         )}
+        {/* Attach limit always visible (touch has no tooltip). */}
+        <p className="mt-1 px-3 text-[11px] text-[#8B9BAB]">
+          {storedChat ? 'Attach: video up to 50 MB · other files up to 25 MB' : 'Attach: files up to 3 MB in encrypted rooms'}
+        </p>
       </div>
     </div>
   );

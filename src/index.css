@@ -157,8 +157,10 @@ html[data-theme="light"] [class~="hover:bg-white/15"]:hover { background-color: 
 html[data-theme="light"] [class~="hover:text-rose-100"]:hover { color: #C81E3F !important; }
 html[data-theme="light"] :focus-visible { outline-color: var(--accent-solid); }
 html[data-theme="light"] .tc-sender-name { color: color-mix(in srgb, var(--sender, #6AB3F3) 60%, black); }
-/* Own bubble stays dark blue in both themes: lighten instead. */
-html[data-theme] [class~="bg-[#2B5278]"] .tc-sender-name { color: color-mix(in srgb, var(--sender, #6AB3F3) 40%, white); }
+/* Own bubble: dark blue in dark theme, light tint in light theme. */
+html[data-theme="dark"] [class~="bg-[#2B5278]"] .tc-sender-name { color: color-mix(in srgb, var(--sender, #6AB3F3) 40%, white); }
+html[data-theme="light"] [class~="bg-[#2B5278]"] { background-color: #DCEFFB !important; }
+html[data-theme="light"] [class~="bg-[#2B5278]"] .tc-sender-name { color: color-mix(in srgb, var(--sender, #6AB3F3) 60%, black); }
 html[data-theme="light"] .text-rose-400, html[data-theme="light"] .text-rose-300,
 html[data-theme="light"] [class~="text-rose-300/80"],
 html[data-theme="light"] .text-rose-200, html[data-theme="light"] .text-red-400,
@@ -171,9 +173,9 @@ html[data-theme="light"] .text-emerald-400 { color: #0B7A55 !important; }
 html[data-theme="light"] .text-cyan-300, html[data-theme="light"] .text-cyan-400 { color: #0E7490 !important; }
 html[data-theme="light"] .text-slate-400 { color: #64748B !important; }
 /* stay white: accent buttons/badges, own bubble, selected row, avatars */
-html[data-theme="light"] :is([class~="bg-[#3390EC]"], [class~="bg-[#2B5278]"],
+html[data-theme="light"] :is([class~="bg-[#3390EC]"],
   [class~="bg-[#3E546A]"], .bg-rose-600, .bg-emerald-600).text-white,
-html[data-theme="light"] :is([class~="bg-[#3390EC]"], [class~="bg-[#2B5278]"],
+html[data-theme="light"] :is([class~="bg-[#3390EC]"],
   [class~="bg-[#3E546A]"], .bg-rose-600, .bg-emerald-600)
   :is(.text-white, [class~="text-white/85"], [class~="text-white/55"], [class~="text-white/90"]),
 html[data-theme="light"] [style*="linear-gradient"].text-white,
@@ -190,12 +192,12 @@ html[data-theme="light"] [data-selected-row="true"] :is(.text-white, b, [class~=
 html[data-theme="light"] [data-selected-row="true"] .text-rose-200 { color: #FFE4E6 !important; }
 html[data-theme="light"] [data-selected-row="true"] [data-unread-badge="true"] { background-color: #FFFFFF !important; color: var(--accent-solid) !important; }
 html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#6AB3F3]"],
-html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#3390EC]"] { color: #93C9F8 !important; }
-html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#8B9BAB]"] { color: #A9C6DE !important; }
-html[data-theme="light"] [class~="bg-[#2B5278]"] .text-rose-400 { color: #FF8FA3 !important; }
-html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="bg-white/15"] { background-color: rgba(255,255,255,.15) !important; }
-html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="bg-white/10"] { background-color: rgba(255,255,255,.10) !important; }
-html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="hover:bg-white/15"]:hover { background-color: rgba(255,255,255,.15) !important; }
+html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#3390EC]"] { color: #12679E !important; }
+html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="text-[#8B9BAB]"] { color: #4A6B84 !important; }
+html[data-theme="light"] [class~="bg-[#2B5278]"] .text-rose-400 { color: #C81E3F !important; }
+html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="bg-white/15"] { background-color: rgba(15,27,38,.08) !important; }
+html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="bg-white/10"] { background-color: rgba(15,27,38,.06) !important; }
+html[data-theme="light"] [class~="bg-[#2B5278]"] [class~="hover:bg-white/15"]:hover { background-color: rgba(15,27,38,.10) !important; }
 /* stay dark: voice call, story viewer, view-once photo, error banner */
 html[data-theme="light"] [class~="backdrop-blur-xl"] { background-color: rgba(14,22,33,.95) !important; }
 html[data-theme="light"] :is([class~="bg-black/85"], [class~="backdrop-blur-xl"],

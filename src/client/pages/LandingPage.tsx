@@ -9,7 +9,7 @@ import {
   listChannels, createChannel, ChatChannel, listStories, getStory, postStory, Story, getProfile, updateProfile, Profile, logout, manageGroup, getInboxPreviews,
 } from '../../services/api.ts';
 import { SettingsPanel } from '../components/SettingsPanel.tsx';
-import { recoveryPrompt, recoverySnoozeKey, RECOVERY_SNOOZE_MS } from '../../utils/recovery-prompt.ts';
+import { recoveryPrompt, recoverySnoozeKey, recoveryDismissKey, RECOVERY_SNOOZE_MS } from '../../utils/recovery-prompt.ts';
 import { InfoPanel, InfoSection } from '../components/InfoPanel.tsx';
 import { APP_VERSION } from '../../version.ts';
 import { useBackClose } from '../../hooks/useBackClose.ts';
@@ -70,6 +70,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [settingsSection, setSettingsSection] = useState<'email' | '2fa' | undefined>(undefined);
   const [recoveryProfile, setRecoveryProfile] = useState<Profile | null>(null);
   const [recoverySnoozedUntil, setRecoverySnoozedUntil] = useState(0);
+  const [recoveryDismissed, setRecoveryDismissed] = useState(false);
   const [infoSection, setInfoSection] = useState<InfoSection | null>(null);
   const modalOpenRef = useRef(false);
   modalOpenRef.current = Boolean(settingsOpen || infoSection);
@@ -105,6 +106,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       setEmojiStatus(p.emojiStatus); setBlockedUsers(p.blocked || []);
       setRecoveryProfile(p);
       setRecoverySnoozedUntil(Number(safeGet('local', recoverySnoozeKey(username)) || 0) || 0);
+      setRecoveryDismissed(safeGet('local', recoveryDismissKey(username)) === '1');
       try { if (p.emojiStatus) localStorage.setItem(emojiCacheKey, p.emojiStatus); else localStorage.removeItem(emojiCacheKey); } catch { /* cache only */ }
     }).catch(() => { if (alive) setError('Profile could not load — your blocked list may be out of date.'); });
     return () => { alive = false; };
@@ -392,7 +394,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           time: (g as { createdAt?: number }).createdAt, unread: 0, open: () => onOpenGroup(g),
         };
       }),
-      ...(!searching ? [...new Map([...openedPersonal, ...serverPersonal]
+      ...(!searching ? [...new Map([...serverPersonal, ...openedPersonal]
         .filter((u) => u.toLowerCase() !== me)
         .map((u) => [u.toLowerCase(), u] as const)).values()].map((u): Entry => ({
         key: `personal:${u.toLowerCase()}`, kind: 'personal', name: u, joined: true,
@@ -625,33 +627,34 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </header>
 
         {(() => {
-          const prompt = recoveryPrompt(recoveryProfile, recoverySnoozedUntil, Date.now());
+          const prompt = recoveryPrompt(recoveryProfile, recoverySnoozedUntil, Date.now(), recoveryDismissed);
           if (!prompt) return null;
           return (
-            <div role="alert" className="mx-3 mb-2 rounded-xl bg-amber-950/50 border border-amber-800/60 px-3.5 py-2.5 text-sm text-amber-100">
-              <div className="flex items-start gap-2">
-                <Mail className="w-4 h-4 mt-0.5 shrink-0 text-amber-300" aria-hidden="true" />
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold leading-5">{prompt.title}</p>
-                  <p className="text-amber-200/90 leading-5">{prompt.body}</p>
-                  <div className="mt-1.5 flex gap-2">
-                    <button type="button"
-                      onClick={() => { setSettingsSection(prompt.section); setSettingsOpen(true); }}
-                      className="rounded-full bg-[#3390EC] px-3 py-1 font-medium text-white cursor-pointer">
-                      {prompt.actionLabel}
-                    </button>
-                    <button type="button"
-                      onClick={() => {
-                        const until = Date.now() + RECOVERY_SNOOZE_MS;
-                        safeSet('local', recoverySnoozeKey(username), String(until));
-                        setRecoverySnoozedUntil(until);
-                      }}
-                      className="rounded-full px-3 py-1 text-amber-200 hover:bg-white/10 cursor-pointer">
-                      Remind me in a week
-                    </button>
-                  </div>
-                </div>
-              </div>
+            <div role="alert" title={prompt.body} className="mx-3 mb-1.5 flex items-center gap-1.5 rounded-lg bg-amber-950/50 border border-amber-800/60 pl-2.5 pr-1 py-1 text-xs text-amber-100">
+              <Mail className="w-3.5 h-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+              <span className="flex-1 min-w-0 truncate">{prompt.line}</span>
+              <button type="button"
+                onClick={() => { setSettingsSection(prompt.section); setSettingsOpen(true); }}
+                className="shrink-0 rounded-full bg-[#3390EC] px-2.5 py-1 font-medium text-white cursor-pointer">
+                {prompt.actionLabel}
+              </button>
+              <button type="button" title="Remind me in a week" aria-label="Remind me in a week"
+                onClick={() => {
+                  const until = Date.now() + RECOVERY_SNOOZE_MS;
+                  safeSet('local', recoverySnoozeKey(username), String(until));
+                  setRecoverySnoozedUntil(until);
+                }}
+                className="shrink-0 rounded-full px-2 py-1 text-amber-200 hover:bg-white/10 cursor-pointer">
+                Later
+              </button>
+              <button type="button" title="Dismiss permanently" aria-label="Dismiss recovery reminder permanently"
+                onClick={() => {
+                  safeSet('local', recoveryDismissKey(username), '1');
+                  setRecoveryDismissed(true);
+                }}
+                className="shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-amber-200 hover:bg-white/10 cursor-pointer">
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           );
         })()}
@@ -866,7 +869,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 className="w-full flex items-center gap-4 px-5 py-2.5 text-[15px] text-white hover:bg-[#202B36] cursor-pointer text-left"
               >
                 <span className="text-[#8B9BAB]"><Moon className="w-[22px] h-[22px]" /></span>
-                <span className="flex-1">Night Mode</span>
+                <span className="flex-1">Dark Mode</span>
                 <span className={`w-10 h-[22px] rounded-full p-[3px] transition-colors ${night ? 'bg-[#3390EC]' : 'bg-[#3E546A]'}`}>
                   <span className={`block w-4 h-4 rounded-full bg-white transition-transform ${night ? 'translate-x-[18px]' : ''}`} />
                 </span>
@@ -915,7 +918,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               )}
               <div className="mt-3 text-lg font-semibold">{myProfile?.displayName || username}</div>
-              <div className="text-xs text-[#6AB3F3]">@{username}</div>
+              <div className="text-xs text-[#6AB3F3]">@{username.toLowerCase()}</div>
               <div className="grid grid-cols-3 gap-2 w-full mt-4">
                 <button type="button" onClick={() => { setProfileOpen(false); setSettingsOpen(true); }}
                   className="bg-[#242F3D] hover:bg-[#202B36] rounded-xl py-2.5 flex flex-col items-center gap-1 text-xs cursor-pointer">
@@ -932,7 +935,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
               <div className="w-full text-left mt-4 pt-3 border-t border-black/30 space-y-3 text-sm">
                 <div>
-                  <div className="text-[#6AB3F3]">@{username}</div>
+                  <div className="text-[#6AB3F3]">@{username.toLowerCase()}</div>
                   <div className="text-xs text-[#8B9BAB]">Username</div>
                 </div>
                 <div>

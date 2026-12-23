@@ -7,7 +7,7 @@ describe('Telegram Desktop layout, no old-brand remnants', () => {
     const f = read('src/client/pages/LandingPage.tsx');
     for (const t of ['All chats', 'Personal', 'Channels', 'Groups', 'Contacts', 'Edit',
       'Archived chats', 'My Profile', 'New Group', 'New Channel', 'Saved Messages',
-      'Settings', 'Night Mode', 'Set Emoji Status', 'VoidChat', 'bg-[#2B5278]']) expect(f).toContain(t);
+      'Settings', 'Dark Mode', 'Set Emoji Status', 'VoidChat', 'bg-[#2B5278]']) expect(f).toContain(t);
     expect(f).not.toContain("'Bots'");
   });
   it('header is Telegram only', () => {

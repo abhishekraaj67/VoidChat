@@ -846,7 +846,7 @@ export class AuthDurableObject {
       const me = sessInfo.me;
       const key = `user:${me.username.toLowerCase()}`;
       if (url.pathname === '/profile' && request.method === 'GET') {
-        return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', emojiStatus: me.emojiStatus || '', privacy: { lastSeen: me.privacy?.lastSeen || 'everyone', photo: me.privacy?.photo || 'everyone', readReceipts: me.privacy?.readReceipts !== false }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled), recoveryCodesRemaining: me.recoveryCodeHashes?.length ?? 0, email: me.email || '', emailPending: me.pendingEmail || '', isAdmin: this.isAdmin(me.username) } });
+        return json({ profile: { username: me.username, displayName: me.displayName || me.username, bio: me.bio || '', photo: me.photo || '', emojiStatus: me.emojiStatus || '', privacy: { lastSeen: me.privacy?.lastSeen || 'everyone', photo: me.privacy?.photo || 'everyone', readReceipts: me.privacy?.readReceipts !== false }, blocked: me.blocked || [], totpEnabled: Boolean(me.totpEnabled), recoveryCodesRemaining: me.recoveryCodeHashes?.length ?? 0, email: me.email || '', emailPending: me.pendingEmail || '', emailServiceConfigured: Boolean(this.env?.RESEND_API_KEY?.trim()), isAdmin: this.isAdmin(me.username) } });
       }
       if (url.pathname === '/profile' && request.method === 'POST') {
         const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;

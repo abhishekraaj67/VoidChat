@@ -847,7 +847,7 @@ function invalidateApprovals(roomCode: string): void { approvalsCache.delete(nor
 
 
 /** Phase 4: profile / privacy / blocked / sessions / 2FA. */
-export interface Profile { username: string; displayName: string; bio: string; photo: string; emojiStatus: string; privacy: { lastSeen: string; photo: string; readReceipts: boolean }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number; email: string; emailPending: string; isAdmin?: boolean }
+export interface Profile { username: string; displayName: string; bio: string; photo: string; emojiStatus: string; privacy: { lastSeen: string; photo: string; readReceipts: boolean }; blocked: string[]; totpEnabled: boolean; recoveryCodesRemaining: number; email: string; emailPending: string; emailServiceConfigured?: boolean; isAdmin?: boolean }
 export type ReportReason = 'spam' | 'harassment' | 'inappropriate' | 'scam' | 'other';
 export interface UserReport {
   id: string; reporter: string; target: string; reason: ReportReason;
@@ -892,6 +892,7 @@ export async function getProfile(): Promise<Profile> {
       recoveryCodesRemaining: isFiniteNumber(p.recoveryCodesRemaining) ? p.recoveryCodesRemaining : 0,
       email: typeof p.email === 'string' ? p.email : '',
       emailPending: typeof p.emailPending === 'string' ? p.emailPending : '',
+      emailServiceConfigured: p.emailServiceConfigured === true,
       isAdmin: p.isAdmin === true,
     };
   });
