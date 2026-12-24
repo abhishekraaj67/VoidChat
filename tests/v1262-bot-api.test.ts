@@ -524,10 +524,10 @@ describe('v1.2.69 docs + version', () => {
       '## Changelog', '1.2.62',
     ]) expect(docs).toContain(needle);
   });
-  it('version is 1.2.88 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.88'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.88"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.88');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.88'");
+  it('version is 1.2.89 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.89'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.89"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.89');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.89'");
   });
 });

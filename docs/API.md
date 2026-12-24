@@ -1,6 +1,6 @@
 # VoidChat Bot / Agent API
 
-Version 1.2.88 · Base URL: `https://voidchat.bholu12.workers.dev`
+Version 1.2.89 · Base URL: `https://voidchat.bholu12.workers.dev`
 
 A bot token lets an agent or script work inside **approved conversations
 only**. The token acts as its owner account, but every call is checked
@@ -536,6 +536,13 @@ milte hi ek client pehle se register karke `client_id` dena hoga —
 tab tak ye hissa confirm karna hai.
 
 ## Changelog
+
+- **1.2.89** — Test-button uncertain lock: when the dialog's
+  test send stays unconfirmed even after the same-key replay,
+  the button disables itself (a fresh click would mint a new
+  `Idempotency-Key` and could duplicate the test message).
+  Definite refusals keep their server code in the client error
+  and stay retryable. No API contract change.
 
 - **1.2.88** — Test-button lost-response fix: if the test send
   lands but its response is lost (network drop / timeout / 5xx),

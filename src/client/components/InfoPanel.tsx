@@ -89,6 +89,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.89',
+    date: '24 December 2026',
+    notes: [
+      'Bots / API test button: if the test send still cannot be confirmed after the automatic replay (the message may already be in the chat), the button now locks itself instead of staying tappable — so a second tap cannot post a duplicate test message. Clear refusals (no approved chat, or several) still show their reason and can be retried after fixing the approval',
+    ],
+  },
+  {
     version: '1.2.88',
     date: '24 December 2026',
     notes: [

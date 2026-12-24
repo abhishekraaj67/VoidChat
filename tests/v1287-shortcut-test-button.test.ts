@@ -28,7 +28,7 @@ describe('v1.2.87 bina-ID test button wiring', () => {
     expect(bots).toContain('labelOf(testResult.conversationId)');
     expect(bots).toContain('message id {testResult.messageId}, tick: {testResult.state}');
     // One successful test per dialog — no accidental double-send.
-    expect(bots).toContain('disabled={testBusy || !!testResult}');
+    expect(bots).toContain('disabled={testBusy || !!testResult || testUncertain}');
     expect(bots).not.toContain('localStorage');
   });
 
@@ -47,10 +47,10 @@ describe('v1.2.87 bina-ID test button wiring', () => {
     expect(api).toContain("code === 'no_approved_conversation'");
   });
 
-  it('version is 1.2.88 everywhere it is displayed', () => {
-    expect(read('src/version.ts')).toContain('1.2.88');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.88'");
-    expect(read('docs/API.md')).toContain('Version 1.2.88');
+  it('version is 1.2.89 everywhere it is displayed', () => {
+    expect(read('src/version.ts')).toContain('1.2.89');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.89'");
+    expect(read('docs/API.md')).toContain('Version 1.2.89');
   });
 });
 

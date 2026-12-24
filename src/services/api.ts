@@ -1198,14 +1198,14 @@ export async function sendBotTestMessage(
           + `${names.length ? ` (${names.join(', ')})` : ''}. `
           + 'Test ke liye bot ko sirf ek chat (personal chat) par rakho, '
           + 'ya docs wala explicit /conversations/{id}/messages rasta use karo.',
-          res.status,
+          res.status, code,
         );
       }
       if (code === 'no_approved_conversation') {
         throw new ApiError(
           'Is bot ki koi chat approved nahi hai — pehle ek chat (personal chat) approve karo, '
           + 'phir ye bina-ID test chalega.',
-          res.status,
+          res.status, code,
         );
       }
       const text = typeof message === 'string' ? message
@@ -1233,9 +1233,15 @@ export async function sendBotTestMessage(
   // message was not sent, so those errors stand as they are.
   const responseLost = (err: unknown) =>
     err instanceof ApiError && (err.status === undefined || err.status >= 500);
+  // Code 'test_send_uncertain' (v1.2.89): the dialog must disable
+  // the button on this outcome — a fresh click would mint a NEW
+  // idempotency key and could post a second test message, which
+  // is exactly what the message below tells the user not to do.
+  // Definite refusals carry their server code and stay retryable.
   const uncertain = () => new ApiError(
     'Message gaya ho sakta hai — server ka jawab nahi mila, isliye pakka nahi keh sakte. '
     + 'Chat me dekho: test message dikhe to API chal raha hai, dobara button mat dabao.',
+    undefined, 'test_send_uncertain',
   );
   let sent: unknown;
   try {

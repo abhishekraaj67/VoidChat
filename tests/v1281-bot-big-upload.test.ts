@@ -285,17 +285,17 @@ describe('v1.2.85 bot chunked upload', () => {
     expect(inline.status).toBe(201);
   });
 
-  it('docs cover chunked upload; version is 1.2.88 everywhere', () => {
+  it('docs cover chunked upload; version is 1.2.89 everywhere', () => {
     const api = readFileSync('docs/API.md', 'utf8');
     for (const needle of [
       '/uploads', 'chunks/{index}', 'X-Chunk-Sha256', 'upload_not_found',
-      'file_too_large', '50 MB', '1.2.88',
+      'file_too_large', '50 MB', '1.2.89',
     ]) expect(api).toContain(needle);
     const uploads = readFileSync('docs/UPLOADS.md', 'utf8');
     expect(uploads).toContain('Bot/agent API (chunked)');
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.88'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.88"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.88');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.88'");
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.89'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.89"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.89');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.89'");
   });
 });

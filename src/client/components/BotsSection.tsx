@@ -47,10 +47,18 @@ export const BotsSection: React.FC = () => {
   // v1.2.87): result of sending one real bot-API message with
   // the token still on screen.
   const [testBusy, setTestBusy] = useState(false);
+  const testBusyRef = useRef(false);
   const [testResult, setTestResult] = useState<{ messageId: string; state: string; conversationId: string } | null>(null);
   const [testError, setTestError] = useState('');
+  // v1.2.89: send outcome unknown (message may already be in the
+  // chat). The button then stays disabled for this dialog — a new
+  // click would use a new idempotency key and could duplicate.
+  const [testUncertain, setTestUncertain] = useState(false);
   const [copied, setCopied] = useState('');
-  useEffect(() => { setTestResult(null); setTestError(''); setTestBusy(false); }, [reveal]);
+  useEffect(() => {
+    setTestResult(null); setTestError(''); setTestBusy(false);
+    testBusyRef.current = false; setTestUncertain(false);
+  }, [reveal]);
 
   const [openId, setOpenId] = useState('');
   const [confirmAction, setConfirmAction] = useState('');
@@ -161,18 +169,31 @@ export const BotsSection: React.FC = () => {
           {reveal.webhookSecret && secretRow('Webhook secret', reveal.webhookSecret)}
           {reveal.token && (
             <div className="space-y-2">
-              <button type="button" disabled={testBusy || !!testResult}
+              <button type="button" disabled={testBusy || !!testResult || testUncertain}
                 className="w-full min-h-11 py-2.5 rounded-xl bg-[#17212B] text-sm font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => {
+                  // Ref guard, not just disabled state: two clicks in
+                  // the same tick would each mint a new idempotency
+                  // key and post two test messages.
+                  if (testBusyRef.current || testResult || testUncertain) return;
+                  testBusyRef.current = true;
                   const token = reveal.token!;
                   setTestBusy(true); setTestError('');
                   sendBotTestMessage(token)
                     .then(setTestResult)
-                    .catch((err) => setTestError(err instanceof Error && err.message ? err.message : 'Test message could not be sent.'))
-                    .finally(() => setTestBusy(false));
+                    .catch((err) => {
+                      if (err instanceof ApiError && err.code === 'test_send_uncertain') {
+                        setTestUncertain(true);
+                      }
+                      setTestError(err instanceof Error && err.message ? err.message : 'Test message could not be sent.');
+                    })
+                    .finally(() => { testBusyRef.current = false; setTestBusy(false); });
                 }}>
                 <Send className="w-4 h-4" />
-                {testBusy ? 'Bhej raha hai…' : testResult ? 'API test ho gaya ✓' : 'Personal chat me test bhejo (bina ID)'}
+                {testBusy ? 'Bhej raha hai…'
+                  : testResult ? 'API test ho gaya ✓'
+                  : testUncertain ? 'Message gaya ho sakta hai — chat me dekho'
+                  : 'Personal chat me test bhejo (bina ID)'}
               </button>
               <p className="text-xs text-[#8B9BAB]">
                 Sends one real message through the bot API — POST /api/v1/messages, no
