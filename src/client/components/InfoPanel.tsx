@@ -89,6 +89,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.90',
+    date: '24 December 2026',
+    notes: [
+      'Settings and every other dialog no longer stretch across the whole desktop screen — a shared CSS rule was overriding each panel\'s own width (Settings is 380px) and forcing it full-width. Panels now open at their intended compact width and stay inside the screen on mobile too',
+    ],
+  },
+  {
     version: '1.2.89',
     date: '24 December 2026',
     notes: [

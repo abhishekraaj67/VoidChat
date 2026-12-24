@@ -197,13 +197,13 @@ describe('v1.2.86 one-chat shortcut', () => {
     }
   });
 
-  it('version is 1.2.89 everywhere it is displayed', () => {
+  it('version is 1.2.90 everywhere it is displayed', () => {
     const read = (p: string) => readFileSync(p, 'utf8');
-    expect(read('src/version.ts')).toContain('1.2.89');
-    expect(read('package.json')).toContain('"version": "1.2.89"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.89');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.89'");
-    expect(read('docs/API.md')).toContain('Version 1.2.89');
+    expect(read('src/version.ts')).toContain('1.2.90');
+    expect(read('package.json')).toContain('"version": "1.2.90"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.90');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.90'");
+    expect(read('docs/API.md')).toContain('Version 1.2.90');
     expect(read('docs/API.md')).toContain('/api/v1/messages');
   });
 });

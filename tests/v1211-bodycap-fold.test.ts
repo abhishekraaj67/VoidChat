@@ -99,10 +99,10 @@ describe('v1.2.16 fold overflow + poll/story/sender fixes', () => {
     expect(landing).toContain('setStoryError');
     expect(landing).toContain('{storyError && <p role="alert"');
   });
-  it('version is 1.2.89 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.89'");
-    expect(read('package.json')).toContain('"version": "1.2.89"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.89');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.89'");
+  it('version is 1.2.90 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.90'");
+    expect(read('package.json')).toContain('"version": "1.2.90"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.90');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.90'");
   });
 });

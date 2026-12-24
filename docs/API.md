@@ -1,6 +1,6 @@
 # VoidChat Bot / Agent API
 
-Version 1.2.89 · Base URL: `https://voidchat.bholu12.workers.dev`
+Version 1.2.90 · Base URL: `https://voidchat.bholu12.workers.dev`
 
 A bot token lets an agent or script work inside **approved conversations
 only**. The token acts as its owner account, but every call is checked
@@ -536,6 +536,12 @@ milte hi ek client pehle se register karke `client_id` dena hoga —
 tab tak ye hissa confirm karna hai.
 
 ## Changelog
+
+- **1.2.90** — Modal width fix: Settings and every other
+  dialog panel was stretching full-width on desktop because a
+  shared CSS rule overrode each panel's own max-width. Panels
+  are back to their intended width (Settings 380px). No API
+  contract change.
 
 - **1.2.89** — Test-button uncertain lock: when the dialog's
   test send stays unconfirmed even after the same-key replay,

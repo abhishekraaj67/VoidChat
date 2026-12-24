@@ -72,7 +72,11 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   padding-left: max(12px, env(safe-area-inset-left, 0px));
 }
 .tc-modal-panel {
-  max-width: 100%;
+  /* No max-width here: each panel carries its own Tailwind max-w-*
+     (Settings 380px, Info 480px...). A full-width cap in this file
+     loads after Tailwind and silently overrode them, stretching
+     every modal full-width on desktop (fixed v1.2.90). The w-full
+     class + backdrop padding keep panels inside small screens. */
   max-height: calc(var(--app-height, 100dvh) - 24px);
   overscroll-behavior: contain;
 }

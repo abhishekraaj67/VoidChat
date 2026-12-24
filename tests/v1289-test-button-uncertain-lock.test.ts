@@ -57,9 +57,9 @@ describe('v1.2.89 test button uncertain lock', () => {
     expect(ui).toContain('setTestUncertain(false)');
   });
 
-  it('version is 1.2.89 everywhere it is displayed', () => {
-    expect(read('src/version.ts')).toContain('1.2.89');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.89'");
-    expect(read('docs/API.md')).toContain('Version 1.2.89');
+  it('version is 1.2.90 everywhere it is displayed', () => {
+    expect(read('src/version.ts')).toContain('1.2.90');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.90'");
+    expect(read('docs/API.md')).toContain('Version 1.2.90');
   });
 });

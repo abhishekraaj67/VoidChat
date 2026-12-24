@@ -126,11 +126,11 @@ describe('v1.2.74 wiring', () => {
     expect(input).toContain('w-12 h-12'); // 48px touch target outside
     expect(input).toContain('Attach: video up to 50 MB'); // limit line kept
   });
-  it('version is 1.2.89 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.89'");
-    expect(read('package.json')).toContain('"version": "1.2.89"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.89');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.89'");
+  it('version is 1.2.90 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.90'");
+    expect(read('package.json')).toContain('"version": "1.2.90"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.90');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.90'");
   });
 });
 
