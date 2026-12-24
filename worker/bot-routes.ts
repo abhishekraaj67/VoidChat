@@ -438,7 +438,7 @@ export async function handleBotApi(
   if (!url.pathname.startsWith('/api/v1/')) return null;
   const bot = await verifyBot(request, env, deps);
   if (!bot) return err(deps, 401, 'unauthorized', 'Invalid or revoked bot token');
-  const segments = url.pathname.split('/').filter(Boolean); // api, v1, ...
+  let segments = url.pathname.split('/').filter(Boolean); // api, v1, ...
   // Chunk writes (50 for one big video) use their own 900/min budget,
   // matching the room DO cap, not the 120/min general API budget.
   const isChunkWrite = request.method === 'POST' && segments[2] === 'conversations'
@@ -463,6 +463,41 @@ export async function handleBotApi(
       err(deps, 503, 'unavailable', 'Could not list conversations. Please retry.'));
     const data = await res.json().catch(() => ({}));
     return finish('api.conversations.list', undefined, ok(deps, data));
+  }
+
+  // One-chat shortcut (v1.2.86): a bot approved for exactly ONE
+  // conversation (the usual personal-chat agent) never has to find
+  // or send a conversation id — GET/POST /api/v1/messages and
+  // /api/v1/approvals resolve to that sole approved chat and then
+  // run the exact same scope/membership/rate-limit/audit/idempotency
+  // path below. Zero approved chats, or more than one, is a clear
+  // 409 (with the approved list, so the agent can pick the explicit
+  // /conversations/{id}/... route) — never a silent guess.
+  if (segments.length === 3 && (segments[2] === 'messages' || segments[2] === 'approvals')
+    && (request.method === 'GET' || request.method === 'POST')) {
+    const approved = [...new Set(bot.conversations)];
+    if (approved.length === 0) {
+      return finish(`api.${segments[2]}.shortcut`, undefined, err(deps, 409,
+        'no_approved_conversation',
+        'This bot has no approved conversation yet. Approve one chat for it first (Settings -> Bots / API), then this endpoint works without a conversation id.'));
+    }
+    if (approved.length > 1) {
+      let conversations: unknown = approved.map((id) => ({ id, kind: 'unknown', name: null }));
+      const res = await deps.accountsStub(env).fetch(new Request(
+        `https://do/bot-conversations?botId=${encodeURIComponent(bot.id)}`)).catch(() => null);
+      if (res?.ok) {
+        const data = (await res.json().catch(() => ({}))) as { conversations?: unknown };
+        if (Array.isArray(data.conversations)) conversations = data.conversations;
+      }
+      return finish(`api.${segments[2]}.shortcut`, undefined, ok(deps, {
+        error: {
+          code: 'multiple_approved_conversations',
+          message: `This bot is approved for ${approved.length} conversations, so /api/v1/${segments[2]} cannot pick one. Use /api/v1/conversations/{id}/${segments[2]} with one of these ids.`,
+        },
+        conversations,
+      }, 409));
+    }
+    segments = ['api', 'v1', 'conversations', approved[0], segments[2]];
   }
 
   if (segments[2] !== 'conversations' || segments.length < 4) {

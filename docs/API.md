@@ -1,6 +1,6 @@
 # VoidChat Bot / Agent API
 
-Version 1.2.85 · Base URL: `https://voidchat.bholu12.workers.dev`
+Version 1.2.86 · Base URL: `https://voidchat.bholu12.workers.dev`
 
 A bot token lets an agent or script work inside **approved conversations
 only**. The token acts as its owner account, but every call is checked
@@ -13,6 +13,44 @@ Conversation ids are the room codes you already see in VoidChat
 Cloud (stored) chats are the supported surface: encrypted ad-hoc rooms
 have no server-side plaintext, so their messages read as
 `type: "encrypted"` with `text: null` and they emit no webhooks.
+
+## Sabse asaan: ek chat wala bot (no conversation id)
+
+Most agents are approved for exactly **one** chat — usually the owner's
+personal chat. For those, there is no conversation id to find first:
+
+```http
+GET  /api/v1/messages                 read that one chat
+POST /api/v1/messages                 send to that one chat
+GET  /api/v1/approvals                list its approval cards
+POST /api/v1/approvals                create an approval card in it
+```
+
+Same bodies, query params (`limit`, `after`, `before`), responses,
+`Idempotency-Key` rule, scope/membership checks, rate limits and audit
+log as the explicit `/api/v1/conversations/{id}/...` routes below —
+the shortcut only fills in the id for you. The response still carries
+`conversationId`, so you can see where it landed.
+
+```bash
+# Send (token from Settings -> Bots / API, kept in your secret store)
+curl -X POST https://voidchat.bholu12.workers.dev/api/v1/messages \
+  -H "Authorization: Bearer $VOIDCHAT_BOT_TOKEN" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{"text":"Report ready ✅"}'
+
+# Read the newest messages / poll for new ones
+curl "https://voidchat.bholu12.workers.dev/api/v1/messages?limit=20" \
+  -H "Authorization: Bearer $VOIDCHAT_BOT_TOKEN"
+```
+
+If the bot is approved for **several** chats, the shortcut refuses to
+guess: `409 multiple_approved_conversations`, with a `conversations`
+list (`id` + `kind` + `name`, personal chats named `@peer`) so the
+agent can pick the explicit route. If it is approved for **none** yet:
+`409 no_approved_conversation` — approve one chat for the bot first
+(Settings → Bots / API), then the shortcut just works.
 
 ## Security model
 
@@ -122,7 +160,7 @@ error table below.
 ```http
 GET /api/v1/conversations
 -> { "conversations": [
-     { "id": "P0123456789A", "kind": "personal", "name": null },
+     { "id": "P0123456789A", "kind": "personal", "name": "@bob" },
      { "id": "G0123456789B", "kind": "group", "name": "Team" },
      { "id": "S0123456789C", "kind": "saved", "name": "Saved Messages" } ] }
 ```
@@ -417,6 +455,8 @@ errors from the account service are `{ "error": "message" }`.
 | 403 | `conversation_not_accessible` | Management: you cannot approve a conversation you cannot access |
 | 404 | `not_found` / `conversation_not_found` / `message_not_found` / `approval_not_found` / `unknown_cursor` / `upload_not_found` | Named thing does not exist (in that conversation) |
 | 405 | `method_not_allowed` | Wrong HTTP method for the endpoint |
+| 409 | `no_approved_conversation` | Shortcut route (`/api/v1/messages`, `/api/v1/approvals`) but the bot has no approved chat yet — approve one first |
+| 409 | `multiple_approved_conversations` | Shortcut route but the bot has several approved chats; response lists them (`id` + `name`) — use `/api/v1/conversations/{id}/...` |
 | 409 | `idempotency_in_progress` | Same key is mid-send; retry shortly |
 | 409 | `upload_conflict` | Upload incomplete (see `missing`), already sent, or id reused for another file |
 | 413 | `message_too_long` | Text/caption over 2,000 characters |
@@ -496,6 +536,15 @@ milte hi ek client pehle se register karke `client_id` dena hoga —
 tab tak ye hissa confirm karna hai.
 
 ## Changelog
+
+- **1.2.86** — One-chat shortcut: `GET/POST /api/v1/messages` and
+  `GET/POST /api/v1/approvals` resolve to the bot's only approved
+  conversation, so a personal-chat agent never has to find a
+  conversation id first. Several approved chats → `409
+  multiple_approved_conversations` with the id + name list; none →
+  `409 no_approved_conversation`. Personal chats in the
+  conversations list now carry the peer's `@username` as `name`.
+  Explicit `/conversations/{id}/...` routes unchanged.
 
 - **1.2.85** — OAuth consent hardening: cross-site approve posts
   refused (Origin/Sec-Fetch-Site guard), sessions older than a day

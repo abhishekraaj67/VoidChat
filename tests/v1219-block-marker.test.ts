@@ -92,10 +92,10 @@ describe('v1.2.22 block gate + poll marker', () => {
     expect(String(h.messages[h.messages.length - 1].plainText)).toMatch(/^\[\[POLL:/);
   });
 
-  it('version is 1.2.85 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.85'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.85"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.85');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.85'");
+  it('version is 1.2.86 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.86'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.86"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.86');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.86'");
   });
 });

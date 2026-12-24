@@ -97,7 +97,7 @@ describe('v1.2.69 bot token scope', () => {
     const list = await h.call('/api/v1/conversations', { token: botToken });
     expect(list.status).toBe(200);
     const convs = ((await list.json()) as any).conversations;
-    expect(convs).toEqual([{ id: approved, kind: 'personal', name: null }]);
+    expect(convs).toEqual([{ id: approved, kind: 'personal', name: `@${bob.username}` }]);
 
     const send = await h.call(`/api/v1/conversations/${approved}/messages`, {
       token: botToken, body: { text: 'hello from bot' },
@@ -524,10 +524,10 @@ describe('v1.2.69 docs + version', () => {
       '## Changelog', '1.2.62',
     ]) expect(docs).toContain(needle);
   });
-  it('version is 1.2.85 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.85'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.85"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.85');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.85'");
+  it('version is 1.2.86 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.86'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.86"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.86');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.86'");
   });
 });

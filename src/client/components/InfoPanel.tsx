@@ -89,6 +89,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.86',
+    date: '24 December 2026',
+    notes: [
+      'Bot API asaan: a bot approved for just one chat (the usual personal-chat agent) can now read and send at /api/v1/messages and use /api/v1/approvals with no conversation id to find first — the API fills in its only approved chat. A bot with several approved chats gets a clear list to choose from instead of a guess, and the old /conversations/{id}/... routes work exactly as before',
+    ],
+  },
+  {
     version: '1.2.85',
     date: '24 December 2026',
     notes: [

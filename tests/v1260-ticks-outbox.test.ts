@@ -282,10 +282,10 @@ describe('v1.2.69 honest labels + version', () => {
     expect(settings).toContain('Read receipts');
   });
 
-  it('version is 1.2.85 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.85'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.85"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.85');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.85'");
+  it('version is 1.2.86 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.86'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.86"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.86');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.86'");
   });
 });

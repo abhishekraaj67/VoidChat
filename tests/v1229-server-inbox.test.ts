@@ -85,12 +85,12 @@ describe('v1.2.29 server inbox summary', () => {
     expect(landing).toContain('delete next[key]');
   });
 
-  it('version is 1.2.85 everywhere with its own Update Log entry', () => {
-    expect(read('src/version.ts')).toContain("'1.2.85'");
-    expect(read('package.json')).toContain('"version": "1.2.85"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.85');
+  it('version is 1.2.86 everywhere with its own Update Log entry', () => {
+    expect(read('src/version.ts')).toContain("'1.2.86'");
+    expect(read('package.json')).toContain('"version": "1.2.86"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.86');
     const info = read('src/client/components/InfoPanel.tsx');
-    expect(info).toContain("version: '1.2.85'");
+    expect(info).toContain("version: '1.2.86'");
     expect(info).toContain("version: '1.2.29'");
     expect(info.indexOf("version: '1.2.50'")).toBeLessThan(info.indexOf("version: '1.2.29'"));
   });

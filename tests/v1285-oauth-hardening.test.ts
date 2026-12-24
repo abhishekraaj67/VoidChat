@@ -15,10 +15,10 @@ import { DATA_EPOCH } from '../worker/data-epoch.ts';
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
 describe('v1.2.85 oauth hardening wiring', () => {
-  it('version is 1.2.85 everywhere it is displayed', () => {
-    expect(read('src/version.ts')).toContain('1.2.85');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.85'");
-    expect(read('docs/API.md')).toContain('Version 1.2.85');
+  it('version is 1.2.86 everywhere it is displayed', () => {
+    expect(read('src/version.ts')).toContain('1.2.86');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.86'");
+    expect(read('docs/API.md')).toContain('Version 1.2.86');
   });
 });
 

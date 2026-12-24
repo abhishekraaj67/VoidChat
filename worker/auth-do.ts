@@ -1940,13 +1940,27 @@ export class AuthDurableObject {
       const botId = url.searchParams.get('botId') || '';
       const bot = botId ? await storage.get<BotRecord>(`bot:${botId}`) : undefined;
       if (!bot || bot.revokedAt) return json({ error: 'Unknown bot' }, 404);
+      // Personal chats carry the peer's @username as the name (from
+      // the owner's registry), so an agent choosing between several
+      // approved chats sees who each id is, not just a code.
+      const personalNames = new Map<string, string>();
+      if (bot.conversations.some((c) => /^P[0-9A-F]{11}$/.test(c))) {
+        const owner = bot.owner.toLowerCase();
+        const rows = await storage.list<{ peer?: unknown }>({ prefix: `personal:${owner}:`, limit: 500 });
+        for (const row of rows.values()) {
+          if (typeof row?.peer !== 'string' || !/^[A-Za-z0-9_]{3,24}$/.test(row.peer)) continue;
+          const pair = [owner, row.peer.toLowerCase()].sort().join(':');
+          const code = `P${(await sha256Hex(`personal:${pair}`)).slice(0, 11).toUpperCase()}`;
+          personalNames.set(code, `@${row.peer}`);
+        }
+      }
       const conversations = [];
       for (const code of bot.conversations) {
         const rec = await this.roomRecord(code);
         if (rec?.kind === 'group') conversations.push({ id: code, kind: 'group', name: rec.group.name });
         else if (rec?.kind === 'channel') conversations.push({ id: code, kind: 'channel', name: rec.channel.name });
         else if (/^S[0-9A-F]{11}$/.test(code)) conversations.push({ id: code, kind: 'saved', name: 'Saved Messages' });
-        else if (/^P[0-9A-F]{11}$/.test(code)) conversations.push({ id: code, kind: 'personal', name: null });
+        else if (/^P[0-9A-F]{11}$/.test(code)) conversations.push({ id: code, kind: 'personal', name: personalNames.get(code) ?? null });
         else conversations.push({ id: code, kind: 'room', name: null });
       }
       return json({ conversations });
