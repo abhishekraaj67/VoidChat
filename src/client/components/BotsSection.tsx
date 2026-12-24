@@ -43,10 +43,11 @@ export const BotsSection: React.FC = () => {
   // One-time secrets: shown once after create/rotate/webhook-set,
   // cleared on Done. Never persisted anywhere.
   const [reveal, setReveal] = useState<{ title: string; token?: string; webhookSecret?: string; conversations?: string[] } | null>(null);
-  // API test from the token dialog (v1.2.83): result of sending one
-  // real bot-API message with the token still on screen.
+  // API test from the token dialog (v1.2.83, bina-ID shortcut
+  // v1.2.87): result of sending one real bot-API message with
+  // the token still on screen.
   const [testBusy, setTestBusy] = useState(false);
-  const [testResult, setTestResult] = useState<{ messageId: string; state: string } | null>(null);
+  const [testResult, setTestResult] = useState<{ messageId: string; state: string; conversationId: string } | null>(null);
   const [testError, setTestError] = useState('');
   const [copied, setCopied] = useState('');
   useEffect(() => { setTestResult(null); setTestError(''); setTestBusy(false); }, [reveal]);
@@ -158,29 +159,34 @@ export const BotsSection: React.FC = () => {
           </p>
           {reveal.token && secretRow('Bot token', reveal.token)}
           {reveal.webhookSecret && secretRow('Webhook secret', reveal.webhookSecret)}
-          {reveal.token && reveal.conversations && reveal.conversations.length > 0 && (
+          {reveal.token && (
             <div className="space-y-2">
               <button type="button" disabled={testBusy || !!testResult}
                 className="w-full min-h-11 py-2.5 rounded-xl bg-[#17212B] text-sm font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => {
                   const token = reveal.token!;
-                  const target = reveal.conversations![0];
                   setTestBusy(true); setTestError('');
-                  sendBotTestMessage(token, target)
+                  sendBotTestMessage(token)
                     .then(setTestResult)
                     .catch((err) => setTestError(err instanceof Error && err.message ? err.message : 'Test message could not be sent.'))
                     .finally(() => setTestBusy(false));
                 }}>
                 <Send className="w-4 h-4" />
-                {testBusy ? 'Bhej raha hai…' : testResult ? 'API test ho gaya ✓' : 'API test message bhejo'}
+                {testBusy ? 'Bhej raha hai…' : testResult ? 'API test ho gaya ✓' : 'Personal chat me test bhejo (bina ID)'}
               </button>
               <p className="text-xs text-[#8B9BAB]">
-                Sends one real message through the bot API to {labelOf(reveal.conversations[0])},
-                using only this token — so you can see the API works before closing this dialog.
+                Sends one real message through the bot API — POST /api/v1/messages, no
+                conversation id to find. The API fills in this bot's only approved chat
+                {reveal.conversations && reveal.conversations.length === 1
+                  ? <> ({labelOf(reveal.conversations[0])})</>
+                  : ''}, using only this token, so you can see the API works before
+                closing this dialog. Several approved chats? The shortcut refuses and
+                says so — it never guesses.
               </p>
               {testResult && (
                 <p role="status" className="text-xs leading-5 text-emerald-400 break-all">
-                  ✓ API chal raha hai — message id {testResult.messageId}, tick: {testResult.state}
+                  ✓ API chal raha hai{testResult.conversationId ? ` — ${labelOf(testResult.conversationId)} me gaya` : ''}
+                  , message id {testResult.messageId}, tick: {testResult.state}
                 </p>
               )}
               {testError && <p role="alert" className="text-xs leading-5 text-rose-400">{testError}</p>}

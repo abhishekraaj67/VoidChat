@@ -89,6 +89,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.87',
+    date: '24 December 2026',
+    notes: [
+      'Bots / API: the one-time token dialog test button is now "Personal chat me test bhejo (bina ID)" — it sends through the new POST /api/v1/messages shortcut with no conversation id to find, and shows which chat the message landed in, the message id and the tick state. If the bot has several approved chats the shortcut refuses with a clear message instead of guessing; the token is still used only for that call and never stored',
+    ],
+  },
+  {
     version: '1.2.86',
     date: '24 December 2026',
     notes: [

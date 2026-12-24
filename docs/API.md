@@ -1,6 +1,6 @@
 # VoidChat Bot / Agent API
 
-Version 1.2.86 · Base URL: `https://voidchat.bholu12.workers.dev`
+Version 1.2.87 · Base URL: `https://voidchat.bholu12.workers.dev`
 
 A bot token lets an agent or script work inside **approved conversations
 only**. The token acts as its owner account, but every call is checked
@@ -536,6 +536,17 @@ milte hi ek client pehle se register karke `client_id` dena hoga —
 tab tak ye hissa confirm karna hai.
 
 ## Changelog
+
+- **1.2.87** — The one-time token dialog's test button now uses
+  the one-chat shortcut: "Personal chat me test bhejo (bina ID)"
+  posts to `POST /api/v1/messages` with only the bot token
+  (`credentials: 'omit'`, `Idempotency-Key`), then shows the chat
+  it landed in, the message id and the tick state. Several
+  approved chats → the `409 multiple_approved_conversations`
+  refusal is shown in plain words in the dialog; no approved
+  chat → `409 no_approved_conversation` likewise. The explicit
+  `/conversations/{id}/messages` route is unchanged for
+  multi-chat bots.
 
 - **1.2.86** — One-chat shortcut: `GET/POST /api/v1/messages` and
   `GET/POST /api/v1/approvals` resolve to the bot's only approved

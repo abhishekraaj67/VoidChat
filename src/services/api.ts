@@ -1142,17 +1142,22 @@ export async function listBotAudit(id: string, limit = 200): Promise<BotAuditEnt
     }));
 }
 
-/** One-tap API proof from the one-time token dialog (v1.2.83):
- *  sends a test message through the real bot API with ONLY the bot
- *  token (no session cookie, no account header), so a green result
- *  means the token itself works — the browser has no console for
- *  an agent to check this by hand. The token is used in memory for
- *  this call only; it is never stored or logged here. Returns the
- *  message id and its tick state (sent / delivered / read). */
+/** One-tap API proof from the one-time token dialog (v1.2.83,
+ *  shortcut since v1.2.87): sends a test message through the real
+ *  bot API with ONLY the bot token (no session cookie, no account
+ *  header) to POST /api/v1/messages — no conversation id, the API
+ *  fills in the bot's only approved chat (the personal-chat case).
+ *  A green result means the token itself works — the browser has
+ *  no console for an agent to check this by hand. The token is
+ *  used in memory for this call only; it is never stored or
+ *  logged here. Returns the message id, its tick state
+ *  (sent / delivered / read) and which conversation it landed in.
+ *  A bot with several approved chats gets the server's 409 turned
+ *  into a plain message: this shortcut is for one-chat bots. */
 export async function sendBotTestMessage(
-  token: string, conversationId: string,
-): Promise<{ messageId: string; state: string }> {
-  const base = `${getApiBaseUrl()}/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`;
+  token: string,
+): Promise<{ messageId: string; state: string; conversationId: string }> {
+  const base = `${getApiBaseUrl()}/api/v1/messages`;
   const call = async (url: string, init: RequestInit) => {
     let res: Response;
     try {
@@ -1170,6 +1175,27 @@ export async function sendBotTestMessage(
     const data: unknown = await res.json().catch(() => ({}));
     if (!res.ok) {
       const message = isRecord(data) ? data.error : undefined;
+      const code = isRecord(message) && typeof message.code === 'string' ? message.code : '';
+      if (code === 'multiple_approved_conversations') {
+        const list = isRecord(data) && Array.isArray(data.conversations) ? data.conversations : [];
+        const names = list
+          .map((c) => (isRecord(c) && typeof c.name === 'string' && c.name ? c.name : ''))
+          .filter(Boolean);
+        throw new ApiError(
+          `Ye shortcut ek-chat bot ke liye hai — is bot ki ${list.length || 'ek se zyada'} chat approved hain`
+          + `${names.length ? ` (${names.join(', ')})` : ''}. `
+          + 'Test ke liye bot ko sirf ek chat (personal chat) par rakho, '
+          + 'ya docs wala explicit /conversations/{id}/messages rasta use karo.',
+          res.status,
+        );
+      }
+      if (code === 'no_approved_conversation') {
+        throw new ApiError(
+          'Is bot ki koi chat approved nahi hai — pehle ek chat (personal chat) approve karo, '
+          + 'phir ye bina-ID test chalega.',
+          res.status,
+        );
+      }
       const text = typeof message === 'string' ? message
         : isRecord(message) && typeof message.message === 'string' ? message.message
         : 'Request failed';
@@ -1185,12 +1211,20 @@ export async function sendBotTestMessage(
   const message = isRecord(sent) && isRecord(sent.message) ? sent.message : null;
   const messageId = message && typeof message.id === 'string' ? message.id : '';
   if (!messageId) throw new ApiError('Test message sent but no message id came back.');
+  const conversationId = message && typeof message.conversationId === 'string' ? message.conversationId
+    : isRecord(sent) && typeof sent.conversationId === 'string' ? sent.conversationId : '';
   let state = message && typeof message.state === 'string' ? message.state : 'sent';
-  try {
-    const fresh = await call(`${base}/${encodeURIComponent(messageId)}/state`, { method: 'GET' });
-    if (isRecord(fresh) && typeof fresh.state === 'string') state = fresh.state;
-  } catch { /* send already proved the token; keep its tick state */ }
-  return { messageId, state };
+  if (conversationId) {
+    try {
+      const fresh = await call(
+        `${getApiBaseUrl()}/api/v1/conversations/${encodeURIComponent(conversationId)}`
+        + `/messages/${encodeURIComponent(messageId)}/state`,
+        { method: 'GET' },
+      );
+      if (isRecord(fresh) && typeof fresh.state === 'string') state = fresh.state;
+    } catch { /* send already proved the token; keep its tick state */ }
+  }
+  return { messageId, state, conversationId };
 }
 
 /** Chats the owner can approve for a bot: Saved, joined groups,

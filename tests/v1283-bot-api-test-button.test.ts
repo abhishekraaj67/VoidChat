@@ -18,10 +18,10 @@ describe('v1.2.85 API test button wiring', () => {
   const bots = read('src/client/components/BotsSection.tsx');
   const api = read('src/services/api.ts');
 
-  it('token dialog offers the test button for the first approved chat', () => {
-    expect(bots).toContain('API test message bhejo');
-    expect(bots).toContain('sendBotTestMessage(token, target)');
-    expect(bots).toContain('reveal.conversations![0]');
+  it('token dialog offers the bina-ID test button (v1.2.87 shortcut)', () => {
+    expect(bots).toContain('Personal chat me test bhejo (bina ID)');
+    expect(bots).toContain('sendBotTestMessage(token)');
+    expect(bots).toContain('labelOf(testResult.conversationId)');
     expect(bots).toContain('conversations: r.bot.conversations');
     // Result shows message id + tick state; error is honest.
     expect(bots).toContain('message id {testResult.messageId}, tick: {testResult.state}');
@@ -35,16 +35,16 @@ describe('v1.2.85 API test button wiring', () => {
     expect(api).toContain("credentials: 'omit'");
     expect(api).toContain('Authorization: `Bearer ${token}`');
     expect(api).toContain("'Idempotency-Key': crypto.randomUUID()");
-    expect(api).toContain('/api/v1/conversations/${encodeURIComponent(conversationId)}/messages');
+    expect(api).toContain('`${getApiBaseUrl()}/api/v1/messages`');
     expect(api).toContain('/state`');
     // Token never persisted by the test path.
     expect(bots).not.toContain('localStorage');
   });
 
-  it('version is 1.2.86 everywhere it is displayed', () => {
-    expect(read('src/version.ts')).toContain('1.2.86');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.86'");
-    expect(read('docs/API.md')).toContain('Version 1.2.86');
+  it('version is 1.2.87 everywhere it is displayed', () => {
+    expect(read('src/version.ts')).toContain('1.2.87');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.87'");
+    expect(read('docs/API.md')).toContain('Version 1.2.87');
   });
 });
 
