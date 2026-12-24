@@ -89,6 +89,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.88',
+    date: '24 December 2026',
+    notes: [
+      'Bots / API test button fix: if the test message reached the chat but the server answer was lost on the way back, the dialog no longer shows a false "Network error" — it quietly replays the same send key (so no duplicate message is created) and shows the real chat name, message id and tick. If it still cannot confirm, it says plainly that the message may already have gone and to look in the chat',
+    ],
+  },
+  {
     version: '1.2.87',
     date: '24 December 2026',
     notes: [

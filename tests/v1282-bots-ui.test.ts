@@ -71,10 +71,10 @@ describe('v1.2.85 bots UI wiring', () => {
     expect(info).toContain('https://github.com/abhishekraaj67/VoidChat/blob/main/docs/API.md');
   });
 
-  it('version is 1.2.87 everywhere it is displayed', () => {
-    expect(read('src/version.ts')).toContain('1.2.87');
-    expect(info).toContain("version: '1.2.87'");
-    expect(read('docs/API.md')).toContain('Version 1.2.87');
+  it('version is 1.2.88 everywhere it is displayed', () => {
+    expect(read('src/version.ts')).toContain('1.2.88');
+    expect(info).toContain("version: '1.2.88'");
+    expect(read('docs/API.md')).toContain('Version 1.2.88');
   });
 });
 

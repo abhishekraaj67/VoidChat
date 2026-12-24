@@ -30,10 +30,10 @@ describe('v1.2.85 oauth wiring', () => {
     expect(read('src/App.tsx')).toContain("oauthReturn.startsWith('/oauth/authorize?')");
   });
 
-  it('version is 1.2.87 everywhere it is displayed', () => {
-    expect(read('src/version.ts')).toContain('1.2.87');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.87'");
-    expect(read('docs/API.md')).toContain('Version 1.2.87');
+  it('version is 1.2.88 everywhere it is displayed', () => {
+    expect(read('src/version.ts')).toContain('1.2.88');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.88'");
+    expect(read('docs/API.md')).toContain('Version 1.2.88');
   });
 });
 

@@ -1,6 +1,6 @@
 # VoidChat Bot / Agent API
 
-Version 1.2.87 · Base URL: `https://voidchat.bholu12.workers.dev`
+Version 1.2.88 · Base URL: `https://voidchat.bholu12.workers.dev`
 
 A bot token lets an agent or script work inside **approved conversations
 only**. The token acts as its owner account, but every call is checked
@@ -536,6 +536,15 @@ milte hi ek client pehle se register karke `client_id` dena hoga —
 tab tak ye hissa confirm karna hai.
 
 ## Changelog
+
+- **1.2.88** — Test-button lost-response fix: if the test send
+  lands but its response is lost (network drop / timeout / 5xx),
+  the dialog replays the SAME `Idempotency-Key` once to fetch the
+  real message id/chat/tick back — idempotency means no duplicate
+  — instead of a false "Network error". Still unconfirmed, it
+  says plainly the message may already have gone and to look in
+  the chat. No API contract change; this is the recommended
+  pattern for any send whose response is lost.
 
 - **1.2.87** — The one-time token dialog's test button now uses
   the one-chat shortcut: "Personal chat me test bhejo (bina ID)"

@@ -105,10 +105,10 @@ describe('v1.2.69 approval card', () => {
     expect(preview).toContain('Approval: Deploy v2?');
   });
 
-  it('version is 1.2.87 everywhere', () => {
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.87'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.87"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.87');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.87'");
+  it('version is 1.2.88 everywhere', () => {
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.88'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.88"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.88');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.88'");
   });
 });

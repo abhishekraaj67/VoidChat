@@ -37,7 +37,8 @@ describe('v1.2.87 bina-ID test button wiring', () => {
     expect(api).toContain('`${getApiBaseUrl()}/api/v1/messages`');
     expect(api).toContain("credentials: 'omit'");
     expect(api).toContain('Authorization: `Bearer ${token}`');
-    expect(api).toContain("'Idempotency-Key': crypto.randomUUID()");
+    expect(api).toContain('const idempotencyKey = crypto.randomUUID();');
+    expect(api).toContain("'Idempotency-Key': idempotencyKey");
     // Tick state still read back through the explicit state route.
     expect(api).toContain('/messages/${encodeURIComponent(messageId)}/state');
     // 409s become plain dialog words, not raw server text.
@@ -46,10 +47,10 @@ describe('v1.2.87 bina-ID test button wiring', () => {
     expect(api).toContain("code === 'no_approved_conversation'");
   });
 
-  it('version is 1.2.87 everywhere it is displayed', () => {
-    expect(read('src/version.ts')).toContain('1.2.87');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.87'");
-    expect(read('docs/API.md')).toContain('Version 1.2.87');
+  it('version is 1.2.88 everywhere it is displayed', () => {
+    expect(read('src/version.ts')).toContain('1.2.88');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.88'");
+    expect(read('docs/API.md')).toContain('Version 1.2.88');
   });
 });
 

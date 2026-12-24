@@ -77,10 +77,10 @@ describe('v1.2.58 source guards', () => {
     expect(src).toContain('rollbackAtts');
     expect(src).toContain('deleteAttachmentData');
   });
-  it('version is 1.2.87 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.87'");
-    expect(read('package.json')).toContain('"version": "1.2.87"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.87');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.87'");
+  it('version is 1.2.88 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.88'");
+    expect(read('package.json')).toContain('"version": "1.2.88"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.88');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.88'");
   });
 });

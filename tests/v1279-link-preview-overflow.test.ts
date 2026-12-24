@@ -31,8 +31,8 @@ describe('link preview overflow v1.2.79', () => {
     expect(read('src/utils/textFormatter.tsx')).toContain('break-all');
   });
 
-  it('version is 1.2.87 everywhere it is asserted', () => {
-    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.87'");
-    expect(JSON.parse(read('package.json')).version).toBe('1.2.87');
+  it('version is 1.2.88 everywhere it is asserted', () => {
+    expect(read('src/version.ts')).toContain("APP_VERSION = '1.2.88'");
+    expect(JSON.parse(read('package.json')).version).toBe('1.2.88');
   });
 });

@@ -42,10 +42,10 @@ describe('v1.2.50 folders + search correctness', () => {
     expect(landing).toContain('archivedUnread');
     expect(read('src/utils/storage.ts')).toContain("'voidchat-folder-'");
   });
-  it('version is 1.2.87 everywhere', () => {
-    expect(read('src/version.ts')).toContain("'1.2.87'");
-    expect(read('package.json')).toContain('"version": "1.2.87"');
-    expect(read('public/sw.js')).toContain('voidchat-1.2.87');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.87'");
+  it('version is 1.2.88 everywhere', () => {
+    expect(read('src/version.ts')).toContain("'1.2.88'");
+    expect(read('package.json')).toContain('"version": "1.2.88"');
+    expect(read('public/sw.js')).toContain('voidchat-1.2.88');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.88'");
   });
 });

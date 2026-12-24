@@ -17,7 +17,11 @@ export interface CreateRoomResponse {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public readonly status?: number) {
+  constructor(
+    message: string,
+    public readonly status?: number,
+    public readonly code?: string,
+  ) {
     super(message);
     this.name = 'ApiError';
   }
@@ -1143,7 +1147,7 @@ export async function listBotAudit(id: string, limit = 200): Promise<BotAuditEnt
 }
 
 /** One-tap API proof from the one-time token dialog (v1.2.83,
- *  shortcut since v1.2.87): sends a test message through the real
+ *  shortcut since v1.2.87, lost-response replay since v1.2.88): sends a test message through the real
  *  bot API with ONLY the bot token (no session cookie, no account
  *  header) to POST /api/v1/messages — no conversation id, the API
  *  fills in the bot's only approved chat (the personal-chat case).
@@ -1153,7 +1157,15 @@ export async function listBotAudit(id: string, limit = 200): Promise<BotAuditEnt
  *  logged here. Returns the message id, its tick state
  *  (sent / delivered / read) and which conversation it landed in.
  *  A bot with several approved chats gets the server's 409 turned
- *  into a plain message: this shortcut is for one-chat bots. */
+ *  into a plain message: this shortcut is for one-chat bots.
+ *  If the send's response is lost (network drop / 10s timeout /
+ *  5xx after the server already took the message — seen live
+ *  24 Dec: message landed, dialog said "Network error"), the
+ *  SAME Idempotency-Key is replayed once to fetch the real
+ *  message id/chat/tick back; idempotency means no duplicate.
+ *  If even the replay cannot confirm, the error says plainly the
+ *  message may already have gone and to look in the chat —
+ *  never a false "nothing was sent". */
 export async function sendBotTestMessage(
   token: string,
 ): Promise<{ messageId: string; state: string; conversationId: string }> {
@@ -1199,18 +1211,56 @@ export async function sendBotTestMessage(
       const text = typeof message === 'string' ? message
         : isRecord(message) && typeof message.message === 'string' ? message.message
         : 'Request failed';
-      throw new ApiError(text, res.status);
+      throw new ApiError(text, res.status, code || undefined);
     }
     return data;
   };
-  const sent = await call(base, {
+  // One key for the send AND any replay: the server returns the
+  // original message for a replayed key instead of double-posting.
+  const idempotencyKey = crypto.randomUUID();
+  const sendOnce = () => call(base, {
     method: 'POST',
-    headers: { 'Idempotency-Key': crypto.randomUUID() },
+    headers: { 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify({ text: 'VoidChat API test message — bot token kaam kar raha hai ✓' }),
   });
+  const messageIdOf = (data: unknown) => {
+    const m = isRecord(data) && isRecord(data.message) ? data.message : null;
+    return m && typeof m.id === 'string' ? m.id : '';
+  };
+  // A lost response is not a failed send: no status (network /
+  // timeout) or a 5xx can both mean the server took the message
+  // and only the answer died. A 4xx is a definite refusal — the
+  // message was not sent, so those errors stand as they are.
+  const responseLost = (err: unknown) =>
+    err instanceof ApiError && (err.status === undefined || err.status >= 500);
+  const uncertain = () => new ApiError(
+    'Message gaya ho sakta hai — server ka jawab nahi mila, isliye pakka nahi keh sakte. '
+    + 'Chat me dekho: test message dikhe to API chal raha hai, dobara button mat dabao.',
+  );
+  let sent: unknown;
+  try {
+    sent = await sendOnce();
+    if (!messageIdOf(sent)) throw new ApiError('Test message sent but no message id came back.');
+  } catch (err) {
+    if (!responseLost(err)) throw err;
+    // Replay the same key to learn what actually happened.
+    sent = undefined;
+    for (let attempt = 0; attempt < 2 && sent === undefined; attempt += 1) {
+      await new Promise((resolve) => { setTimeout(resolve, attempt === 0 ? 500 : 1_000); });
+      try {
+        const replayed = await sendOnce();
+        if (messageIdOf(replayed)) sent = replayed;
+      } catch (replayErr) {
+        // Original send still running server-side: wait, replay once more.
+        const inProgress = replayErr instanceof ApiError
+          && replayErr.code === 'idempotency_in_progress';
+        if (!inProgress && !responseLost(replayErr)) throw replayErr;
+      }
+    }
+    if (sent === undefined) throw uncertain();
+  }
   const message = isRecord(sent) && isRecord(sent.message) ? sent.message : null;
-  const messageId = message && typeof message.id === 'string' ? message.id : '';
-  if (!messageId) throw new ApiError('Test message sent but no message id came back.');
+  const messageId = messageIdOf(sent);
   const conversationId = message && typeof message.conversationId === 'string' ? message.conversationId
     : isRecord(sent) && typeof sent.conversationId === 'string' ? sent.conversationId : '';
   let state = message && typeof message.state === 'string' ? message.state : 'sent';
