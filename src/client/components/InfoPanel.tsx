@@ -89,6 +89,13 @@ const PRIVACY: string[] = [
 
 const UPDATES: { version: string; date: string; notes: string[] }[] = [
   {
+    version: '1.2.85',
+    date: '24 December 2026',
+    notes: [
+      'Connect to Muse hardening: the Approve page now refuses approve requests that do not come from VoidChat itself, and if your login is more than a day old it asks for your password once before a bot token can be created — the same rule Settings already had. The client registry also clears its oldest entries instead of filling up, so connecting can never get permanently blocked',
+    ],
+  },
+  {
     version: '1.2.84',
     date: '23 December 2026',
     notes: [

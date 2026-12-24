@@ -5,7 +5,7 @@ import { AuthDurableObject } from '../worker/auth-do.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 import worker from '../worker/index.ts';
 
-// v1.2.84: "API test message bhejo" button inside the one-time
+// v1.2.85: "API test message bhejo" button inside the one-time
 // token dialog. While the token is still on screen, one tap sends
 // a real bot-API message to the first approved chat and shows the
 // message id + tick state — the browser has no console, so this
@@ -14,7 +14,7 @@ import worker from '../worker/index.ts';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
-describe('v1.2.84 API test button wiring', () => {
+describe('v1.2.85 API test button wiring', () => {
   const bots = read('src/client/components/BotsSection.tsx');
   const api = read('src/services/api.ts');
 
@@ -41,10 +41,10 @@ describe('v1.2.84 API test button wiring', () => {
     expect(bots).not.toContain('localStorage');
   });
 
-  it('version is 1.2.84 everywhere it is displayed', () => {
-    expect(read('src/version.ts')).toContain('1.2.84');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.84'");
-    expect(read('docs/API.md')).toContain('Version 1.2.84');
+  it('version is 1.2.85 everywhere it is displayed', () => {
+    expect(read('src/version.ts')).toContain('1.2.85');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.85'");
+    expect(read('docs/API.md')).toContain('Version 1.2.85');
   });
 });
 
@@ -90,7 +90,7 @@ function harness() {
   return { call, signup };
 }
 
-describe('v1.2.84 test message through the real bot API', () => {
+describe('v1.2.85 test message through the real bot API', () => {
   it('send returns message id + tick state, state endpoint agrees, replay does not double-post', async () => {
     const h = harness();
     const me = await h.signup('agent');

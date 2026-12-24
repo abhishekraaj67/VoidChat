@@ -23,7 +23,7 @@ export interface RoomAccessInfo { allowed?: boolean; canPost?: boolean; known?: 
 export interface BotRouteDeps {
   accountsStub(env: Env): { fetch(r: Request): Promise<Response> };
   roomStub(env: Env, roomCode: string): { fetch(r: Request): Promise<Response> };
-  verifyAuth(request: Request, env: Env): Promise<{ username: string; blocked: string[] } | null>;
+  verifyAuth(request: Request, env: Env): Promise<{ username: string; blocked: string[]; sessionCreatedAt?: number } | null>;
   roomAccess(env: Env, roomCode: string, username: string): Promise<RoomAccessInfo>;
   readBodyCapped(request: Request, maxBytes: number): Promise<string | null>;
   readBinaryCapped(request: Request, maxBytes: number): Promise<ArrayBuffer | null>;

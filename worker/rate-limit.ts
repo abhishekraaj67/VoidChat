@@ -177,6 +177,12 @@ export const botSendLimiter = new SlidingWindowRateLimiter({
 // Bot chunked uploads (v1.2.81): one 50 MB video is 50 chunk writes,
 // so chunks get their own budget matching the room DO chunk cap
 // (900/min) instead of eating the 120/min general API budget.
+// OAuth consent submits (v1.2.85): an approve can mint a bot token
+// and, on an old session, carries a password guess — keep it tight.
+export const oauthConsentLimiter = new SlidingWindowRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 10,
+});
 export const botChunkLimiter = new SlidingWindowRateLimiter({
   windowMs: 60 * 1000,
   maxRequests: 900,

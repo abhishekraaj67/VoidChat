@@ -6,7 +6,7 @@ import { AuthDurableObject } from '../worker/auth-do.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 import worker from '../worker/index.ts';
 
-// v1.2.84: bot API chunked/resumable big-file uploads. Same limits
+// v1.2.85: bot API chunked/resumable big-file uploads. Same limits
 // and checks as the app (video 50 MB / other 25 MB cloud, encrypted
 // rooms refuse), scope gated at every step, idempotent final send,
 // old 3 MB inline path unchanged. Real worker router + both DOs.
@@ -73,7 +73,7 @@ function makeVideo(size: number): Uint8Array {
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const CHUNK = 1024 * 1024;
 
-describe('v1.2.84 bot chunked upload', () => {
+describe('v1.2.85 bot chunked upload', () => {
   it('file over 3 MB uploads in chunks, resumes, completes, sends once', async () => {
     const h = harness();
     const alice = await h.signup('alice');
@@ -285,17 +285,17 @@ describe('v1.2.84 bot chunked upload', () => {
     expect(inline.status).toBe(201);
   });
 
-  it('docs cover chunked upload; version is 1.2.84 everywhere', () => {
+  it('docs cover chunked upload; version is 1.2.85 everywhere', () => {
     const api = readFileSync('docs/API.md', 'utf8');
     for (const needle of [
       '/uploads', 'chunks/{index}', 'X-Chunk-Sha256', 'upload_not_found',
-      'file_too_large', '50 MB', '1.2.84',
+      'file_too_large', '50 MB', '1.2.85',
     ]) expect(api).toContain(needle);
     const uploads = readFileSync('docs/UPLOADS.md', 'utf8');
     expect(uploads).toContain('Bot/agent API (chunked)');
-    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.84'");
-    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.84"');
-    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.84');
-    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.84'");
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("'1.2.85'");
+    expect(readFileSync('package.json', 'utf8')).toContain('"version": "1.2.85"');
+    expect(readFileSync('public/sw.js', 'utf8')).toContain('voidchat-1.2.85');
+    expect(readFileSync('src/client/components/InfoPanel.tsx', 'utf8')).toContain("version: '1.2.85'");
   });
 });

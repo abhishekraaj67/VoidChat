@@ -5,7 +5,7 @@ import { AuthDurableObject } from '../worker/auth-do.ts';
 import { RoomDurableObject } from '../worker/room-do.ts';
 import worker from '../worker/index.ts';
 
-// v1.2.84: "Connect to Muse" OAuth 2.0 provider. Dynamic client
+// v1.2.85: "Connect to Muse" OAuth 2.0 provider. Dynamic client
 // registration, consent page (login required, owner picks chats),
 // one-time 5-minute code, PKCE S256 mandatory, token exchange
 // returns the ordinary scoped vcbot_ token — so the token lands in
@@ -13,7 +13,7 @@ import worker from '../worker/index.ts';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
-describe('v1.2.84 oauth wiring', () => {
+describe('v1.2.85 oauth wiring', () => {
   it('worker routes oauth + discovery, docs carry the connect section', () => {
     const index = read('worker/index.ts');
     expect(index).toContain("url.pathname.startsWith('/oauth/')");
@@ -30,10 +30,10 @@ describe('v1.2.84 oauth wiring', () => {
     expect(read('src/App.tsx')).toContain("oauthReturn.startsWith('/oauth/authorize?')");
   });
 
-  it('version is 1.2.84 everywhere it is displayed', () => {
-    expect(read('src/version.ts')).toContain('1.2.84');
-    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.84'");
-    expect(read('docs/API.md')).toContain('Version 1.2.84');
+  it('version is 1.2.85 everywhere it is displayed', () => {
+    expect(read('src/version.ts')).toContain('1.2.85');
+    expect(read('src/client/components/InfoPanel.tsx')).toContain("version: '1.2.85'");
+    expect(read('docs/API.md')).toContain('Version 1.2.85');
   });
 });
 
@@ -120,7 +120,7 @@ async function setup() {
   return { h, me, other, roomCode, client, verifier, challenge, authorizeQuery };
 }
 
-describe('v1.2.84 oauth flow end to end', () => {
+describe('v1.2.85 oauth flow end to end', () => {
   it('register -> consent -> code -> token -> bot API works, scoped to the approved chat', async () => {
     const s = await setup();
 

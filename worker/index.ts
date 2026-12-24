@@ -72,7 +72,7 @@ function isOriginAllowed(origin: string | null, url: URL): boolean {
   return false;
 }
 
-type AuthInfo = { username: string; blocked: string[] };
+type AuthInfo = { username: string; blocked: string[]; sessionCreatedAt?: number };
 async function verifyAuth(request: Request, env: Env): Promise<AuthInfo | null> {
   const stub = accountsNs(env).get(accountsNs(env).idFromName('accounts'));
   let res: Response;

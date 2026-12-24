@@ -567,9 +567,10 @@ export class AuthDurableObject {
     }
     // Internal only (never routed publicly by the worker): token -> username.
     if (url.pathname === '/verify') {
-      const me = await authUser();
-      if (!me) return json({ error: 'Login required' }, 401);
-      return json({ username: me.username, blocked: me.blocked || [] });
+      const sess = await authSession();
+      if (!sess) return json({ error: 'Login required' }, 401);
+      return json({ username: sess.me.username, blocked: sess.me.blocked || [],
+        sessionCreatedAt: sess.sessionCreatedAt });
     }
     if (url.pathname === '/exists') {
       const u = (url.searchParams.get('u') || '').toLowerCase();
@@ -1984,9 +1985,18 @@ export class AuthDurableObject {
       if (!['none', 'client_secret_post', 'client_secret_basic'].includes(method)) {
         return json({ error: 'invalid_client_metadata', error_description: 'Unsupported token_endpoint_auth_method' }, 400);
       }
-      const clients = await storage.list({ prefix: 'oauthclient:' });
+      const clients = await storage.list<{ createdAt?: number }>({ prefix: 'oauthclient:' });
       if (clients.size >= 200) {
-        return json({ error: 'invalid_client_metadata', error_description: 'Client registry is full' }, 429);
+        // Registration is unauthenticated, so a hard cap is a
+        // permanent DoS: 200 junk clients would block every real
+        // connect forever. A client record is only needed while a
+        // connect flow is in flight (the issued bot token stands
+        // alone), so evict the oldest records to make room — an
+        // evicted in-flight flow just re-registers.
+        const oldest = [...clients.entries()]
+          .sort((a, b) => (a[1]?.createdAt || 0) - (b[1]?.createdAt || 0))
+          .slice(0, clients.size - 199);
+        for (const [key] of oldest) await storage.delete(key);
       }
       const clientId = `vcclient_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
       const secret = method === 'none' ? null : generateWebhookSecret().replace('vcwhsec_', 'vcsecret_');
@@ -2055,6 +2065,21 @@ export class AuthDurableObject {
       if (!owner) return json({ error: 'Unknown user' }, 404);
       const conv = this.parseBotConversations(b.conversations);
       if (!conv.ok) return json({ error: conv.error }, 400);
+      // Re-auth parity with Settings bot creation (v1.2.82): on a
+      // session older than a day the consent page must re-prove the
+      // password, so a long-lived stolen session cannot mint a bot
+      // token through OAuth either. The worker computes
+      // reauthRequired from the verified session age; the password
+      // itself is checked here against the account hash.
+      if (b.reauthRequired === true
+        && !(verifyPassword && await verifyPassword(owner, b.password))) {
+        return json({ error: 'Re-auth required: enter your password to continue' }, 401);
+      }
+      // Expired codes nobody exchanged would otherwise pile up.
+      const stale = await storage.list<{ expiresAt?: number }>({ prefix: 'oauthcode:' });
+      for (const [key, rec] of stale.entries()) {
+        if (!rec?.expiresAt || Date.now() > rec.expiresAt) await storage.delete(key);
+      }
       const code = `vccode_${crypto.randomUUID().replace(/-/g, '')}${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
       await storage.put(`oauthcode:${await sha256Hex(`voidchat-oauth-code:${code}`)}`, {
         owner: owner.username,

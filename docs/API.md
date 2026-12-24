@@ -1,6 +1,6 @@
 # VoidChat Bot / Agent API
 
-Version 1.2.84 · Base URL: `https://voidchat.bholu12.workers.dev`
+Version 1.2.85 · Base URL: `https://voidchat.bholu12.workers.dev`
 
 A bot token lets an agent or script work inside **approved conversations
 only**. The token acts as its owner account, but every call is checked
@@ -496,6 +496,13 @@ milte hi ek client pehle se register karke `client_id` dena hoga —
 tab tak ye hissa confirm karna hai.
 
 ## Changelog
+
+- **1.2.85** — OAuth consent hardening: cross-site approve posts
+  refused (Origin/Sec-Fetch-Site guard), sessions older than a day
+  must re-prove the password on the consent page before a bot token
+  can be minted, consent submits rate-limited, and a full client
+  registry evicts its oldest entries instead of blocking connects
+  forever. Expired authorization codes are pruned on create.
 
 - **1.2.84** — "Connect to Muse" OAuth 2.0 provider: discovery,
   dynamic client registration, consent page (login + chat picker +

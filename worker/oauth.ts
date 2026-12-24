@@ -18,12 +18,18 @@
  */
 import { Env } from './types.ts';
 import { BotRouteDeps, ownerCanApprove } from './bot-routes.ts';
-import { botApiLimiter } from './rate-limit.ts';
+import { botApiLimiter, oauthConsentLimiter } from './rate-limit.ts';
 import { normalizeRoomCode, isValidRoomCode } from '../src/utils/room-code.ts';
 
 export interface OAuthDeps extends BotRouteDeps { clientIp: string }
 
 const SCOPE = 'voidchat.bot';
+// Same re-auth rule as Settings bot creation (v1.2.82): a session
+// older than a day (or of unknown age) must re-prove the password
+// before an approve can mint a bot token.
+function needsReauth(auth: { sessionCreatedAt?: number }): boolean {
+  return !auth.sessionCreatedAt || Date.now() - auth.sessionCreatedAt >= 24 * 3600_000;
+}
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -53,7 +59,7 @@ function htmlRes(deps: OAuthDeps, title: string, inner: string, status = 200): R
     `h1{font-size:20px;margin:8px 0 4px}p{color:#A8B8C8;font-size:14px;line-height:1.5}` +
     `label{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid #22384F;` +
     `border-radius:12px;margin:8px 0;min-height:44px;cursor:pointer}` +
-    `input[type=text]{width:100%;box-sizing:border-box;padding:12px;border-radius:12px;` +
+    `input[type=text],input[type=password]{width:100%;box-sizing:border-box;padding:12px;border-radius:12px;` +
     `border:1px solid #22384F;background:#17212B;color:#fff;font-size:16px}` +
     `input[type=checkbox]{width:20px;height:20px;accent-color:#2AABEE}` +
     `.row{display:flex;gap:12px;margin-top:20px}` +
@@ -216,6 +222,11 @@ export async function handleOAuth(
       `<p>Bot ka naam</p><input type="text" name="bot_name" maxlength="60" ` +
       `value="${esc(verdict.client.clientName.slice(0, 60))}" required>` +
       `<p>Bot kin chat me chalega? (kam se kam ek chuno)</p>${chatRows}` +
+      (needsReauth(auth)
+        ? `<p>Suraksha ke liye apna VoidChat password dobara dalo ` +
+          `(ye login ek din se purana hai)</p>` +
+          `<input type="password" name="password" autocomplete="current-password" required>`
+        : '') +
       `<div class="row"><button class="deny" name="decision" value="deny" type="submit">Deny</button>` +
       `<button class="approve" name="decision" value="approve" type="submit">Approve</button></div>` +
       `</form><p><small>Baad me Settings → Bots / API se bot band (revoke) kar sakte ho, ` +
@@ -224,6 +235,23 @@ export async function handleOAuth(
 
   // --- Authorize: consent submit (POST) ---
   if (path === '/oauth/authorize' && request.method === 'POST') {
+    // CSRF guard beyond SameSite=Lax: a browser form POST always
+    // carries Origin, and a cross-site one must never approve a
+    // consent with the victim's cookie. Sec-Fetch-Site is the
+    // second signal when present. (A non-browser caller with a
+    // stolen cookie can forge both — that is what the password
+    // re-auth on old sessions is for.)
+    const origin = request.headers.get('Origin');
+    const fetchSite = request.headers.get('Sec-Fetch-Site');
+    if ((origin && origin !== url.origin)
+      || (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none')) {
+      return htmlRes(deps, 'Connect failed',
+        '<h1>Connect nahi ho paya</h1><p>Ye request VoidChat page se nahi aayi.</p>', 403);
+    }
+    if (!oauthConsentLimiter.check(`oauth-consent:${deps.clientIp}`).allowed) {
+      return htmlRes(deps, 'Connect failed',
+        '<h1>Thoda ruko</h1><p>Bahut zyada koshish ho gayi. Ek minute baad dobara try karo.</p>', 429);
+    }
     const raw = await deps.readBodyCapped(request, 32 * 1024);
     if (raw === null) return htmlRes(deps, 'Connect failed', '<h1>Request bahut badi hai</h1>', 413);
     const form = new URLSearchParams(raw);
@@ -261,6 +289,7 @@ export async function handleOAuth(
       body: JSON.stringify({
         owner: auth.username, clientId: p.clientId, redirectUri: p.redirectUri,
         codeChallenge: p.codeChallenge, conversations, botName, scope: p.scope,
+        reauthRequired: needsReauth(auth), password: form.get('password') || '',
       }),
     })).catch(() => null);
     const data = res ? (await res.json().catch(() => ({}))) as { code?: string; error?: string } : {};
